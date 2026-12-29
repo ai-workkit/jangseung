@@ -202,6 +202,7 @@ import { runCreate } from './session-create';
 import { isDeniedPath, watchProjectFiles, type FileWatcher } from './file-watch';
 import { ACCESS_PATH, createPreviewGateway, previewHost, safePreviewPath, type PreviewAccess, type PreviewTarget } from './preview-gateway';
 import { findProject } from './projects';
+import { mergeRestoreNotice, parseRestoreNotice, restoreNoticeText, type RestoreNotice } from './restore-notice';
 import { generatedFilePaths, overlayGeneratedFiles } from './project-registry';
 import { notifyAgentsChanged, pulseAfterCalls } from './agents-pulse';
 import { forgetPeer, MergePreviewBook, previewAfterCheckpoint, type PreviewParty } from './merge-preview';
@@ -323,6 +324,8 @@ interface Session {
   bootingSince?: string;
   /** 터미널의 CLI가 모르는 채 바뀐 사실(실행의 변경을 되돌렸다). 다음 요청의 맥락에 덧붙여 알린다 */
   terminalNotes?: string[];
+  /** 사람이 체크포인트로 되돌렸는데 CLI에 아직 알리지 못한 것. 저장한다(restore-notice.ts) */
+  restoreNotice?: RestoreNotice;
   /**
    * 감시가 찾은 위반(관문 파일 변조, 훅 없이 뜬 CLI, 이슈 #695). 열린 실행이 없을 때 받으면 여기 담아 두었다가
    * 그 뒤 처음 끝나는 실행을 실패로 닫고 되돌린다. 세션이 멈추면 지운다
@@ -1407,6 +1410,9 @@ export async function resumeSession(id: string): Promise<SessionSnapshot> {
     // 움직였으면(문서·직접 수정 체크포인트) 지금 값을 그 시점의 것으로 믿고 채운다
     session.git = data.git && !localEdits && !resumeDocsCheckpoint ? data.git : await initialGitMemory(checkpoints);
     if (resumedKept.length > 0) session.keptAgentChanges = resumedKept;
+    // 멈추기 전에 되돌리고 알리지 못한 것
+    const restoreNotice = parseRestoreNotice(data.restoreNotice);
+    if (restoreNotice) session.restoreNotice = restoreNotice;
     // 게이트를 거쳐 만든 체크포인트 목록을 이어 간다. 모양이 틀리면 아무것도 믿지 않는다
     if (Array.isArray(data.gatedCheckpoints)) session.gatedCheckpoints = data.gatedCheckpoints.filter((sha): sha is string => typeof sha === 'string');
 
@@ -2851,6 +2857,11 @@ export function restoreCheckpoint(id: string, sha: string): void {
       // restore()가 아직 체크포인트로 남기지 않은 변경을 버리기 전에 되살릴 수 있게 백업한다(ADR-099).
       // 지금 체크포인트를 가리켰으면(isHead) 보통 버릴 파일이 없어 이 단계는 사실상 아무것도 하지 않는다
       const { files, backup } = await session.checkpoints.restore(sha);
+      // 파일이 바뀐 순간 CLI에 알릴 것을 담아 둔다. 아래 단계에서 실패하거나 스튜디오가 멈춰도 남게 incomplete로 먼저 적는다
+      const pending = session.restoreNotice;
+      const notice = { sha: target.sha, title: target.message.split('\n')[0]!, files, rewound: !isHead, databases: false, incomplete: true };
+      const changed = !isHead || files.length > 0;
+      if (changed) noteRestore(session, mergeRestoreNotice(pending, notice));
       // 되돌린 파일에 studio.yaml(생성 파일 포함, 도그푸딩 마찰 127)이 있으면 재시작 전에 project를 다시 읽는다
       if (files.includes(SPEC_FILE)) await reloadSessionProject(session);
       // 파일만 되돌리면 이미 적용된 마이그레이션이 DB에 남아 서비스가 기동하지 못하므로 DB도 같은 시점으로 맞춘다.
@@ -2868,8 +2879,10 @@ export function restoreCheckpoint(id: string, sha: string): void {
       await rememberGit(session, target.sha);
       // 되돌렸으므로 남긴 에이전트 변경은 이제 없다
       session.keptAgentChanges = undefined;
-      // 이후 요청이 사라진 변경을 전제로 하지 않도록 대화에도 남긴다. 지금 체크포인트를 가리켰으면
-      // "되돌렸다"는 말 대신 무엇을 다시 맞췄는지만 말한다(뒤의 체크포인트가 사라진 게 아니므로)
+      // 이후 요청이 사라진 변경을 전제로 하지 않도록 다음 요청의 CLI에 알린다. 지금 체크포인트를 가리켜 버린 파일도
+      // 되돌린 데이터베이스도 없으면 알릴 것이 없다
+      const databases = database.states.some((state) => state.action === 'restored');
+      if (changed || databases) noteRestore(session, mergeRestoreNotice(pending, { ...notice, databases, incomplete: false }));
       if (session.snapshot.mode === 'demo') {
         // 데모 시나리오는 앞 단계의 파일을 전제로 하므로, 남은 요청 체크포인트 수에 맞춰 다음 요청을 다시 정한다.
         // 내 폴더 세션의 직접 수정 체크포인트는 요청이 아니므로 세지 않는다
@@ -5883,6 +5896,7 @@ function persistedBody(session: Session): PersistedBody {
     // 키를 더하지 않으면 저장 파일의 바이트가 그대로다(옛 파일과 같다)
     ...(session.keptAgentChanges && session.keptAgentChanges.length > 0 ? { keptAgentChanges: session.keptAgentChanges } : {}),
     ...(session.gatedCheckpoints && session.gatedCheckpoints.length > 0 ? { gatedCheckpoints: session.gatedCheckpoints } : {}),
+    ...(session.restoreNotice ? { restoreNotice: session.restoreNotice } : {}),
   };
 }
 
@@ -7720,6 +7734,20 @@ function terminalVerification(session: Session, run: ActiveRun & { terminal: Ter
   return prepared;
 }
 
+function noteRestore(session: Session, notice: RestoreNotice): void {
+  session.restoreNotice = notice;
+  schedulePersist(session);
+}
+
+/** 알릴 되돌리기가 있으면 글을 돌려주고 비운다 */
+function takeRestoreNotice(session: Session): string | undefined {
+  const notice = session.restoreNotice;
+  if (!notice) return undefined;
+  session.restoreNotice = undefined;
+  schedulePersist(session);
+  return restoreNoticeText(notice);
+}
+
 /** 요청의 시작(UserPromptSubmit 훅) */
 async function terminalPromptSubmitted(id: string, input: HookInput): Promise<{ blocked?: string; note?: string }> {
   const session = terminalSession(id);
@@ -7768,7 +7796,9 @@ async function terminalPromptSubmitted(id: string, input: HookInput): Promise<{ 
         if (readOnlyAfterWork(false, opened.terminal.verification !== undefined, changedBefore)) opened.terminal.readOnlyAfterWork = true;
       }
     }
-    return opened.terminal.readOnly || decision.readOnly ? { note: TERMINAL_READ_ONLY_NOTE } : {};
+    // 되돌린 뒤 도구 호출이 먼저 실행을 열었으면 이 요청이 되돌린 뒤의 첫 요청이다
+    const attached = [takeRestoreNotice(session), opened.terminal.readOnly || decision.readOnly ? TERMINAL_READ_ONLY_NOTE : undefined].filter(Boolean);
+    return attached.length > 0 ? { note: attached.join('\n') } : {};
   }
   // "/"로 시작하는 명령은 CLI 안에서 끝나는 것이 많다(/model, /clear). 실행은 실제로 작업이 시작될 때 연다
   if (decision.kind === 'nothing') return {};
@@ -7778,6 +7808,8 @@ async function terminalPromptSubmitted(id: string, input: HookInput): Promise<{ 
   if ('busy' in run) return { blocked: run.busy };
   // CLI가 모르는 채 되돌려진 변경이 있으면 이 요청의 맥락에 덧붙여 알린다(한 번만)
   const notes = session.terminalNotes?.splice(0) ?? [];
+  const restored = takeRestoreNotice(session);
+  if (restored) notes.push(restored);
   if (run.terminal.readOnly) notes.push(TERMINAL_READ_ONLY_NOTE);
   if (run.terminal.allowCheckChanges) notes.push(TERMINAL_CHECK_CHANGES_NOTE);
   return notes.length > 0 ? { note: notes.join('\n') } : {};

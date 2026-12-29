@@ -157,6 +157,7 @@ vi.mock('./session-terminal', () => ({
 import { sessionFile, stateDirOf } from './session-store';
 import { agentRows, restoreAgentLedger } from './terminal-agents';
 import { authenticateModelProxyToken } from './model-proxy';
+import { CheckpointStore } from '@jangseung/agent';
 import { ensureModelProxyListener } from './model-proxy-listener';
 import { cancelRun, createSession, getSnapshot, setTerminalCheckChanges, rememberedGitForTest, restoreCheckpoint, resumeSession, sessionCapabilities, sessionGateRepeat, sessionHistory, sessionTerminalActivity, sessionTerminalAgents, sessionTerminalTarget, setGitMemoryForTest, setTerminalBoard, setTerminalTaskContext, stopSession, subscribe, terminalGatewayHandlersForTest } from './sessions';
 
@@ -3389,5 +3390,172 @@ describe('관문이 붙이는 도구 목록과 세션 시작 글은 같은 프�
     expect(await attached.gateway.note()).toBe(await plain.gateway.note());
     await stopSession(plain.id);
     await stopSession(attached.id);
+  }, 30_000);
+});
+
+describe('체크포인트로 되돌린 사실을 다음 요청의 CLI에 한 번 알린다', () => {
+  async function restoreTo(session: Opened, sha: string, outcome: 'restored' | 'restore_failed' = 'restored'): Promise<void> {
+    const count = session.ofType(outcome).length;
+    restoreCheckpoint(session.id, sha);
+    const started = Date.now();
+    while (session.ofType(outcome).length <= count) {
+      if (Date.now() - started > 10_000) throw new Error(`${outcome} 이벤트가 오지 않았습니다`);
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+  }
+
+  /** 요청 하나로 체크포인트를 하나 남긴다 */
+  async function checkpoint(session: Opened, request: string, content: string): Promise<string> {
+    await session.gateway.prompt({ prompt: request });
+    await write(session, 'api/src/Order.java', content);
+    await session.gateway.stop({ last_assistant_message: '네' });
+    return getSnapshot(session.id)!.checkpoints[0]!.sha;
+  }
+
+  /** 다음 요청의 맥락에 덧붙는 글. 연 실행은 닫는다 */
+  async function ask(session: Opened, prompt = '이어서 해줘'): Promise<string | undefined> {
+    const { note } = await session.gateway.prompt({ prompt });
+    await session.gateway.stop({ last_assistant_message: '네' });
+    return note;
+  }
+
+  async function ready(id: string): Promise<void> {
+    const started = Date.now();
+    while (getSnapshot(id)?.status !== 'ready') {
+      if (Date.now() - started > 10_000) throw new Error(`세션이 준비되지 않았습니다 (${getSnapshot(id)?.status})`);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+  }
+
+  const count = (text: string | undefined, part: string) => (text ?? '').split(part).length - 1;
+
+  it('어느 체크포인트로 되돌렸고 그 뒤 변경이 버려졌는지 다음 요청에 한 번만 알린다. 터미널에는 아무것도 보내지 않는다', async () => {
+    const session = await open();
+    const first = await checkpoint(session, '주문에 메모 필드 추가', 'class Order { String memo; }\n');
+    await checkpoint(session, '주문에 가격 필드 추가', 'class Order { String memo; int price; }\n');
+    await restoreTo(session, first);
+
+    const note = await ask(session);
+    expect(note).toContain(`체크포인트 ${first.slice(0, 7)}`);
+    expect(note).toContain('주문에 메모 필드 추가');
+    expect(note).toContain('그 뒤의 체크포인트와 변경은 버렸습니다');
+    expect(note).toContain('api/src/Order.java');
+    expect(note).toContain('다시 읽으세요');
+    expect(await ask(session)).toBeUndefined();
+    expect(fake.warnings).toEqual([]);
+    expect(fake.interrupts).toEqual([]);
+    await stopSession(session.id);
+  }, 30_000);
+
+  /** DB를 선언하지 않은 프로젝트는 지금 체크포인트 되돌리기를 거절하므로 DB를 선언한다 */
+  async function declareDatabase(): Promise<void> {
+    await writeFile(path.join(fake.root, 'studio.yaml'), `${studioYaml()}databases:\n  db: { engine: postgres, database: app, user: app }\n`);
+    await writeFile(path.join(fake.root, 'compose.yaml'), 'services:\n  api: { build: ./api }\n  db: { image: "postgres:17-alpine" }\n');
+  }
+
+  it('알리기 전에 두 번 되돌리면 마지막 체크포인트 하나를 알리고, 지금 체크포인트를 한 번 더 눌러도 버린 사실이 남는다', async () => {
+    await declareDatabase();
+    const session = await open();
+    const start = getSnapshot(session.id)!.checkpoints[0]!.sha;
+    const first = await checkpoint(session, '주문에 메모 필드 추가', 'class Order { String memo; }\n');
+    await checkpoint(session, '주문에 가격 필드 추가', 'class Order { String memo; int price; }\n');
+    await restoreTo(session, first);
+    await restoreTo(session, start);
+    await edit(session, 'api/src/Extra.java', 'class Extra {}\n');
+    await restoreTo(session, start);
+
+    const note = await ask(session);
+    expect(count(note, '로 되돌렸습니다')).toBe(1);
+    expect(note).toContain(`체크포인트 ${start.slice(0, 7)}`);
+    expect(note).not.toContain(first.slice(0, 7));
+    expect(note).toContain('그 뒤의 체크포인트와 변경은 버렸습니다');
+    expect(note).toContain('api/src/Extra.java');
+    expect(await ask(session)).toBeUndefined();
+    await stopSession(session.id);
+  }, 30_000);
+
+  it('지금 체크포인트로 되돌리면 버린 파일이 있을 때만 알린다', async () => {
+    await declareDatabase();
+    const session = await open();
+    const head = getSnapshot(session.id)!.checkpoints[0]!.sha;
+    await restoreTo(session, head);
+    expect(await ask(session)).toBeUndefined();
+
+    await edit(session, 'api/src/Extra.java', 'class Extra {}\n');
+    await restoreTo(session, head);
+    const note = await ask(session);
+    expect(note).toContain('api/src/Extra.java');
+    expect(note).not.toContain('그 뒤의 체크포인트');
+    await stopSession(session.id);
+  }, 30_000);
+
+  it('파일을 되돌리지 못한 되돌리기는 알리지 않는다', async () => {
+    const session = await open();
+    const start = getSnapshot(session.id)!.checkpoints[0]!.sha;
+    await checkpoint(session, '주문에 메모 필드 추가', 'class Order { String memo; }\n');
+    const broken = vi.spyOn(CheckpointStore.prototype, 'restore').mockRejectedValueOnce(new Error('git 실패'));
+    await restoreTo(session, start, 'restore_failed');
+    broken.mockRestore();
+    expect(await ask(session)).toBeUndefined();
+    await stopSession(session.id);
+  }, 30_000);
+
+  it('파일은 되돌렸는데 그 뒤 단계가 실패하면 그 사실까지 알린다', async () => {
+    const session = await open();
+    const start = getSnapshot(session.id)!.checkpoints[0]!.sha;
+    await checkpoint(session, '주문에 메모 필드 추가', 'class Order { String memo; }\n');
+    // 파일을 되돌린 뒤의 단계(여기서는 목록 다시 읽기)가 실패한다
+    const broken = vi.spyOn(CheckpointStore.prototype, 'list').mockRejectedValueOnce(new Error('git 실패'));
+    await restoreTo(session, start, 'restore_failed');
+    broken.mockRestore();
+    expect(await fileOf(session)).toBe(ORIGINAL);
+    const note = await ask(session);
+    expect(note).toContain(`체크포인트 ${start.slice(0, 7)}`);
+    expect(note).toContain('끝까지 마치지 못했습니다');
+    await stopSession(session.id);
+  }, 30_000);
+
+  it('알리기 전에 세션을 멈췄다 이어서 작업해도 한 번 알리고, 알린 뒤에는 저장 파일에서 지운다', async () => {
+    const session = await open();
+    const start = getSnapshot(session.id)!.checkpoints[0]!.sha;
+    await checkpoint(session, '주문에 메모 필드 추가', 'class Order { String memo; }\n');
+    await restoreTo(session, start);
+    const stored = async () => JSON.parse(await readFile(sessionFile(stateDirOf(getSnapshot(session.id)!)), 'utf8')) as { restoreNotice?: { sha: string } };
+    await stopSession(session.id);
+    expect((await stored()).restoreNotice?.sha).toBe(start);
+
+    await resumeSession(session.id);
+    await ready(session.id);
+    const gateway = terminalGatewayHandlersForTest(session.id);
+    expect((await gateway.prompt({ prompt: '이어서 해줘' })).note).toContain(`체크포인트 ${start.slice(0, 7)}`);
+    await gateway.stop({ last_assistant_message: '네' });
+    await stopSession(session.id);
+    expect((await stored()).restoreNotice).toBeUndefined();
+  }, 30_000);
+
+  it('CLI가 떠 있지 않을 때 되돌린 것은 세션 시작 글이나 "/" 명령이 가져가지 않고, 첫 요청이 받는다', async () => {
+    const session = await open();
+    await edit(session, 'api/src/Order.java', 'class Order { String memo; }\n');
+    await session.gateway.prompt({ prompt: '주문에 메모 필드 추가' });
+    await session.gateway.stop({ last_assistant_message: '네' });
+    const start = getSnapshot(session.id)!.checkpoints.at(-1)!.sha;
+    await session.gateway.sessionEnd({});
+    await restoreTo(session, start);
+
+    expect(await session.gateway.note()).not.toContain('되돌렸습니다');
+    expect((await session.gateway.prompt({ prompt: '/model' })).note).toBeUndefined();
+    expect(await ask(session)).toContain(`체크포인트 ${start.slice(0, 7)}`);
+    await stopSession(session.id);
+  }, 30_000);
+
+  it('도구 호출이 먼저 실행을 연 뒤에 온 요청에도 알린다', async () => {
+    const session = await open();
+    const start = getSnapshot(session.id)!.checkpoints[0]!.sha;
+    await checkpoint(session, '주문에 메모 필드 추가', 'class Order { String memo; }\n');
+    await restoreTo(session, start);
+    await write(session, 'api/src/Extra.java', 'class Extra {}\n');
+    expect(await ask(session)).toContain(`체크포인트 ${start.slice(0, 7)}`);
+    expect(await ask(session)).toBeUndefined();
+    await stopSession(session.id);
   }, 30_000);
 });

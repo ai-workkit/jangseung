@@ -61,6 +61,8 @@ export interface PersistedSession {
    * 커밋의 트레일러는 에이전트가 직접 만든 커밋에도 적힐 수 있어서 따로 기억한다. 이 필드가 생기기 전 기록에는 없다 — 그때는 아무것도 믿지 않는다
    */
   gatedCheckpoints?: string[];
+  /** 체크포인트로 되돌렸는데 세션 터미널의 CLI에 아직 알리지 못한 것(restore-notice.ts). 모양이 틀리면 버린다 */
+  restoreNotice?: unknown;
 }
 
 export function sessionFile(stateDir: string): string {
