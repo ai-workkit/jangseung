@@ -12295,7 +12295,7 @@ SIGTERM을 무시하는 가짜 CLI(`ignoreSigterm`, 취소 신호가 CLI에 가�
 ## 1240. 저장소를 옮긴 뒤 Homebrew가 tap 이름을 bot-loop로 바꾸고 신뢰가 풀려 v0.5.0의 jangseung update가 실패한다
 - 증상: 2026-12-23 v0.6.0을 낸 뒤 v0.5.0 설치본에서 `jangseung update`가 돌리는 `brew upgrade --cask dj258255/jangseung/jangseung`이 `Cask 'dj258255/jangseung/jangseung' is unavailable`로 실패했다(종료 1). 그 뒤 `brew info --cask jangseung`은 `Refusing to load cask bot-loop/jangseung/jangseung from untrusted tap bot-loop/jangseung`이다(#1970).
 - 원인: Homebrew가 자동 갱신(`Updated 1 tap (bot-loop/jangseung)`) 중에 tap 저장소가 옮겨진 것을 보고 로컬 tap을 `bot-loop/homebrew-jangseung`으로 바꾸고 설치 기록의 `source.tap`도 `bot-loop/jangseung`으로 고친다. 그러면 v0.5.0이 고정해 쓰는 옛 이름이 사라진다. Homebrew 7은 믿는 tap을 이름으로 적어 두는데(`~/.homebrew/trust.json`) 새 이름은 거기 없어서 새 이름으로도 거절한다. 1238에서는 GitHub의 301 넘김만 보고 tap 쪽도 그대로 될 것이라 짐작했고, 실제 brew로 돌려 보지 않았다.
-- 대응: 한 번만 `brew trust bot-loop/jangseung` 뒤 `brew upgrade --cask bot-loop/jangseung/jangseung`. 0.6.0부터는 `jangseung update`가 설치 기록의 tap 이름(`bot-loop/jangseung`)으로 올린다(#1964). 같은 일이 깨비 tap(`dj258255/homebrew-tap` → `bot-loop/homebrew-tap`)에도 일어나 `brew trust bot-loop/tap`이 필요하다.
+- 대응: 한 번만 `brew trust bot-loop/jangseung` 뒤 `brew upgrade --cask bot-loop/jangseung/jangseung`. 0.6.0부터는 `jangseung update`가 설치 기록의 tap 이름(`bot-loop/jangseung`)으로 올린다(#1964). 같은 일이 깨비 tap(`dj258255/homebrew-tap` → `bot-loop/homebrew-tap`)에도 일어나 `brew trust bot-loop/tap`이 필요하다. **2026-12-29부터 이 명령은 쓰지 않음**: 조직 이름이 바뀌었으니 1244의 명령을 씀.
 - 교훈: 저장소를 옮기면 GitHub의 넘김만이 아니라 받는 쪽 도구(brew의 tap 이름·신뢰 목록)가 그 넘김을 어떻게 다루는지를 실제로 돌려 보고 안내한다. 한 컴퓨터에서 한 번 봤다.
 
 ## 1241. 설치본의 jangseung update가 저장소 체크아웃에서 띄운 개발용 스튜디오를 보고 멈추라고 했다(#1972)
@@ -12317,10 +12317,15 @@ SIGTERM을 무시하는 가짜 CLI(`ignoreSigterm`, 취소 신호가 CLI에 가�
 - 남긴 것: `minimatch`(보통 둘, 개발용 린트)는 의존하는 쪽이 새 주 판을 받지 않아 올리지 않았다. `hono`의 낮음 하나(AWS Lambda 어댑터, 쓰지 않음)는 고친 판이 아직 2주가 되지 않았다.
 - 교훈: 판본을 고정(`=`)한 의존성은 저절로 오르지 않고, 이 저장소에는 공지를 알려 주는 장치가 없다. 릴리스 전에 npm과 Rust 공지를 함께 조회한다.
 
-## 1244. 체크포인트로 되돌린 뒤 터미널의 CLI가 사라진 변경을 전제로 이어 갔다
+## 1244. 조직 이름을 ai-workkit으로 바꾼 뒤 옛 판의 jangseung update가 올리지 못할 것으로 예상된다
+- 확인한 것(2026-12-29): GitHub 조직 `bot-loop`의 이름을 `ai-workkit`으로 바꾼 뒤 `https://github.com/bot-loop/jangseung/releases/latest`는 새 주소로 301 넘김이다. 새 판 확인은 태그 주소로 바로 넘기는 응답만 받으므로 v0.6.0의 확인은 "모름"이 되고 알림이 오지 않는다.
+- 예상(brew로 돌려 보지 않음): 1240처럼 Homebrew가 자동 갱신 중에 로컬 tap 이름과 설치 기록의 `source.tap`을 `ai-workkit/jangseung`으로 바꾸고, 새 이름은 믿는 tap이 아니어서 신뢰가 풀린다. v0.6.0의 `update`는 아는 tap에 새 이름이 없어, 기록이 이미 바뀌었으면 "모르는 tap"이라며 올리지 않고, 아직 옛 이름이면 옛 이름으로 `brew upgrade`를 부르다가 실패한다.
+- 대응: 한 번만 `brew trust ai-workkit/jangseung` 뒤 `brew upgrade --cask ai-workkit/jangseung/jangseung`. 코드는 새 판 확인 주소를 바꾸고 아는 tap에 `ai-workkit/jangseung`을 더했다. 놓아준 이름 `bot-loop`의 tap이면 올리지 않고 위 두 명령을 안내한다(다음 판부터). 올릴 판이 나오기 전에는 `brew upgrade`가 올릴 것이 없다. `brew`가 tap 이름을 옮기지 못한다고 하면 `brew untap bot-loop/jangseung` 뒤 `brew tap ai-workkit/jangseung`으로 새로 받는다(Homebrew 7.0.22의 코드로 확인, 돌려 보지 않음).
+- 교훈: 설치본에 조직 이름을 상수로 넣으면 이름을 바꿀 때마다 이미 낸 판이 뒤처진다. 옛 판 사용자가 직접 칠 명령을 문서에 먼저 둔다.
+
+## 1245. 체크포인트로 되돌린 뒤 터미널의 CLI가 사라진 변경을 전제로 이어 갔다
 - 증상: 체크포인트로 되돌려도 떠 있는 CLI의 다음 요청 맥락에는 아무것도 붙지 않았다. `restoreCheckpoint`의 주석은 "대화에도 남긴다"고 적혀 있었지만 전달하는 코드는 없었다. 실제 CLI가 이 때문에 틀린 코드를 쓴 것은 재지 않았다.
 - 원인: 채팅식 경로를 지우면서(ADR-251 덧붙임) 읽는 곳이 없던 `noteForModel`을 함께 지웠고, 터미널 경로의 알림(`terminalNotes`)에는 되돌리기를 담는 자리가 없었다.
 - 고침: 파일을 되돌린 직후 알릴 것을 세션에 담고(`session.json`의 `restoreNotice`), 다음 요청 훅의 덧붙임으로 한 번 보낸다. 두 번 되돌리면 마지막 대상 하나에 버린 것을 합친다. 파일을 되돌리지 못하면 담지 않는다.
 - 남긴 것: 요청 훅이 없는 CLI에는 가지 않는다. 보관본을 손으로 되살린 것은 알지 못한다.
 - 교훈: "알려 준다"는 주석은 그 글이 CLI의 맥락에 닿는지 시험으로 확인한다.
-
