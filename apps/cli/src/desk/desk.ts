@@ -18,6 +18,8 @@ import { insideFailed, insideLoaded, type InsideState } from './inside';
 import { isPinId, pinFailed, pinLoaded, pinTitle, renderPin, scrollPin, type PinState } from './pinned';
 import { changesFailed, changesLoaded, openChanges, type ChangesEffect, type ChangesState, type DeskComment } from './changes';
 import { loadComments, saveComments } from './comments-store';
+import { captureScreenText, cleanField, cleanNoteText, createNoteRedactor, createNoteStore, noteSession, screenKind, type DeskNoteStore, type NewDeskNote, type NoteRedact, type PaneCapture } from './notes';
+import { cliVersion } from '../install-mode';
 import { applyListing, listingFailed, type FolderEffect, type FolderState } from './folder';
 import { PaneTerminal } from './pane';
 import { ExecServer, deskExecDir, type ExecHost, type ShellInfo } from './exec-socket';
@@ -292,6 +294,8 @@ export interface DeskLayoutStore {
 }
 
 export interface DeskAppOptions {
+  /** 메모(#1982, 앞글쇠 다음 b)를 남길 곳. version은 jangseung 판, env는 가릴 비밀 값과 홈 경로를 읽는다. 없으면 남기지 않는다 */
+  notes?: { store: DeskNoteStore; version?: string; env?: NodeJS.ProcessEnv; appRoot?: string };
   /** 쓰던 요청 글을 남기는 곳(실제로는 desk-drafts.json). 없으면 남기지 않는다 */
   draftStore?: DeskDraftStore;
   /** 쓰던 글 저장을 미루는 시간(ms). 기본 300 */
@@ -540,6 +544,7 @@ export async function desk(options: DeskOptions, env: NodeJS.ProcessEnv = proces
     ...(config.prefix ? { prefix: config.prefix } : {}),
     layoutStore: { load: () => loadDeskLayout(dir), save: (layout) => saveDeskLayout(dir, layout) },
     draftStore: createDraftStore(dir),
+    notes: { store: createNoteStore(dir), appRoot: join(import.meta.dirname, '../../../..'), version: cliVersion(join(import.meta.dirname, '../../../..')), env },
     commentStore: { load: (id) => loadComments(dir, id), save: (id, comments) => saveComments(dir, id, comments) },
     warnings,
     execDir: deskExecDir(env),
@@ -638,6 +643,15 @@ export class DeskApp {
   /** 칸 종류마다 지금 열린 입력이 어느 글에 붙었는가(붙을 때 한 번만 저장한 글로 채운다) */
   readonly #draftApplied = new Map<string, string>();
   readonly #commentStore: DeskCommentStore;
+  readonly #noteOptions: DeskAppOptions['notes'];
+  /** 메모 입력을 열 때마다 새로 만든다(시크릿 파일은 바뀔 수 있다) */
+  #redact: NoteRedact | undefined;
+  /** 이번 메모의 화면 글에서 버린 것 */
+  #noteDropped: 'all' | 'some' | undefined;
+  /** 이번 메모를 남기지 못하는 까닭 */
+  #noteBlocked: string | undefined;
+  /** 메모 입력을 연 때의 화면과 상태(#1982) */
+  #noteCapture: Omit<NewDeskNote, 'text'> | undefined;
   /** 배치를 저장하지 못한 것을 이미 알렸다(같은 알림을 되풀이하지 않는다) */
   #layoutWarned = false;
   /** 나갈 때 배치를 저장하지 못했으면 화면을 되돌린 뒤 보일 글 */
@@ -707,6 +721,7 @@ export class DeskApp {
     this.#draftDebounceMs = options.draftDebounceMs ?? 300;
     this.#draftMaxBytes = options.draftMaxBytes ?? MAX_DRAFT_BYTES;
     this.#commentStore = options.commentStore ?? memoryComments();
+    this.#noteOptions = options.notes;
     this.#spawnShell = options.spawnShell ?? spawnWithNodePty;
     this.#shellEnv = options.shellEnv ?? process.env;
     this.#shellCwd = options.shellCwd ?? process.cwd();
@@ -966,6 +981,83 @@ export class DeskApp {
     return !(state.help || state.settings || state.records || state.detail || state.requirements || state.runtime || state.fleets || state.plans || state.folder || state.switcher || state.tree || state.inside);
   }
 
+  /** 메모를 열 때의 화면과 상태를 가려서 떠 둔다(#1982). 적는 동안 화면이 바뀌어도 본 것이 남는다 */
+  #captureNote(): void {
+    this.#noteCapture = undefined;
+    const notes = this.#noteOptions;
+    this.#noteBlocked = undefined;
+    this.#redact = undefined;
+    if (!notes) return;
+    let redact: NoteRedact;
+    try {
+      redact = createNoteRedactor(notes.env ?? process.env, { ...(notes.appRoot ? { appRoot: notes.appRoot } : {}) });
+    } catch (error) {
+      // 가릴 값을 다 알지 못하면 아무것도 뜨지 않는다
+      this.#noteBlocked = messageOf(error);
+      this.#say(`이 메모는 저장하지 않습니다: ${this.#noteBlocked}`);
+      return;
+    }
+    this.#redact = redact;
+    const size = this.#io.size();
+    const state = this.#state;
+    let screenText: string[];
+    const report: { dropped?: 'all' | 'some' } = {};
+    try {
+      screenText = captureScreenText(state, this.#size(), this.#paneCaptures(), redact, report);
+    } catch (error) {
+      screenText = [`[화면 글을 뜨지 못했습니다: ${cleanField(redact, messageOf(error))}]`];
+    }
+    const session = noteSession(state, redact);
+    this.#noteDropped = report.dropped;
+    this.#noteCapture = {
+      version: 1,
+      createdAt: new Date().toISOString(),
+      jangseung: notes.version ?? '모름',
+      terminal: { cols: size.cols, rows: size.rows },
+      screen: screenKind(state),
+      ...(session ? { session } : {}),
+      screenText,
+    };
+  }
+
+  #saveNote(text: string): void {
+    const capture = this.#noteCapture;
+    this.#noteCapture = undefined;
+    if (!this.#noteOptions || !this.#redact || !capture) {
+      this.#say(this.#noteBlocked ? `메모를 남기지 않았습니다: ${this.#noteBlocked}` : '메모를 남길 곳이 없습니다');
+      return;
+    }
+    try {
+      const id = this.#noteOptions.store.save({ ...capture, text: cleanNoteText(this.#redact, text) });
+      const dropped = this.#noteDropped ? ` · 화면 글${this.#noteDropped === 'some' ? ' 일부' : '은'} 빠짐(비밀값 의심)` : '';
+      this.#say(`메모를 남겼습니다(${id})${dropped} · 목록은 jangseung notes`);
+    } catch (error) {
+      this.#say(`메모를 남기지 못했습니다: ${messageOf(error)}`);
+    }
+  }
+
+  /** 칸마다의 가리기 전 글. 그리는 자리(#render)와 같은 제목과 알림을 쓴다 */
+  #paneCaptures(): PaneCapture[] {
+    const placed = placePanes(this.#size().cols, this.#size().rows, this.#state).panes;
+    return this.#state.slots.map((id, slot) => {
+      const rect = placed.find((entry) => entry.slot === slot)?.rect;
+      const fallback = rect ? terminalSize(rect) : { cols: 80, rows: 24 };
+      if (!id) return { ...fallback };
+      // 활동 기록 칸은 상태의 글로 그린다(가린 상태를 받는다)
+      if (isPinId(id)) return { ...fallback, text: renderPin(this.#state, id, fallback), title: pinTitle(this.#state, id) };
+      const pane = this.#panes.get(id);
+      const note = this.#notes.get(id);
+      const shell = isShellId(id) ? this.#shells.get(id) : undefined;
+      // 폴더 이름만 떼기 전에 가린다(홈 폴더면 사용자 이름이 남는다)
+      const dir = shell ? (this.#redact?.(shell.dir) ?? '') : '';
+      return {
+        ...(pane ? { text: pane.textToViewportEnd(), cols: pane.viewCols, rows: pane.rows } : fallback),
+        ...(shell ? { title: `셸 · 검증 밖${shell.scriptOpen ? ' · 스크립트에 열림' : ''} · ${basename(dir) || dir}` } : {}),
+        ...(note ? { note } : {}),
+      };
+    });
+  }
+
   #send(id: string, data: string): void {
     // 활동 기록 칸은 터미널이 아니다. 키 처리 쪽이 이미 거르지만, 보내는 자리 한 곳에서도 막는다
     if (isPinId(id)) return;
@@ -1007,6 +1099,12 @@ export class DeskApp {
       case 'layout':
         this.#slotsChanged();
         this.#saveLayout();
+        return;
+      case 'note-open':
+        this.#captureNote();
+        return;
+      case 'note-save':
+        this.#saveNote(effect.text);
         return;
       case 'usage':
         void this.#fetchUsage({ refresh: effect.refresh, force: effect.refresh });

@@ -29,6 +29,8 @@
  * 에이전트 안 화면의 p는 활동 기록을 칸 하나에 고정한다(pinned.ts). 그 칸에는 키와 붙여넣기를 터미널로 보내지 않는다
  * 지금 변경 화면(#924, 앞글쇠 다음 d, 스페이스 화면에서는 d만)도 같은 덮는 화면이다. 앞글쇠가 아닌 키(c 의견, x 해결, S 묶어 넣기 …)와 붙여넣기는
  * 그 화면이 받고(changes.ts), 앞글쇠 다음 다른 화면 키는 지금 변경을 닫고 그 일을 한다. 앞글쇠 다음 d는 닫는다
+ * 메모(#1982, 앞글쇠 다음 b)는 어느 화면에서든 그 화면을 닫지 않고 아래 줄에 한 줄 입력을 연다. 열려 있는 동안 키·붙여넣기·마우스는 칸으로 가지 않는다.
+ * 앞글쇠를 화면이 받는 곳(설정·기록·세션 자세히·요구사항·도움말·입력 줄·복사 모드)에서는 앞글쇠를 잠시 들고 있다가, b가 아니면 앞글쇠와 그 키를 그 화면에 그대로 넘긴다
  */
 import { openAgentTree, treeKey, type AgentTreeState } from './agent-tree';
 import { needsYou, passed, staleFailure } from './cards';
@@ -192,6 +194,12 @@ export interface DeskState {
   confirm?: ConfirmState;
   /** 세션 이름을 쓰는 중 */
   rename?: { id: string; text: string };
+  /** 메모 한 줄을 쓰는 중(#1982). 다른 화면 위에 열린다 */
+  note?: { text: string };
+  /** 앞글쇠를 화면이 받는 곳에서 눌렀다. 다음 키가 b면 메모를 열고 아니면 화면에 넘긴다 */
+  heldPrefix?: boolean;
+  /** 앞글쇠를 누르며 지운 아래 줄 알림. 메모를 열면 되살려 그 화면 글에 담는다 */
+  dismissed?: string;
   /** 알린 뒤 아직 보지 않은 세션(사이드바에 !로 보인다, #864). desk.ts가 채우고 지운다 */
   flagged?: string[];
   /** 끝났지만 아직 보지 않은 세션(#922). desk.ts가 채우고, 그 칸을 보면 지운다 */
@@ -283,6 +291,10 @@ export type Effect =
   | { type: 'project-remove'; id: string; name: string }
   | { type: 'session'; action: SessionAction; id: string }
   | { type: 'rename'; id: string; label: string }
+  /** 메모 입력을 열었다(#1982). desk가 이때의 화면과 상태를 떠 둔다 */
+  | { type: 'note-open' }
+  /** 적은 메모를 남긴다. 세션 CLI에는 아무것도 보내지 않는다 */
+  | { type: 'note-save'; text: string }
   /** 사용량을 읽는다(#889). refresh면 스튜디오에 다시 읽기를 청하고, 아니면 받은 지 오래됐을 때만 묻는다 */
   | { type: 'usage'; refresh: boolean }
   /** 마우스(#874). x·y는 화면 좌표(0부터), button은 SGR 단추 값(64·65는 휠), release는 뗌 */
@@ -347,7 +359,9 @@ function nextKey(input: string, at: number): string {
 
 export function handleInput(start: DeskState, chunk: string, final = false): { state: DeskState; effects: Effect[] } {
   let state: DeskState = start.pending ? { ...start, pending: undefined } : start;
-  const input = (start.pending ?? '') + chunk;
+  let input = (start.pending ?? '') + chunk;
+  /** 들고 있던 앞글쇠를 화면에 넘기는 자리(다시 들지 않는다) */
+  let passAt = -1;
   const effects: Effect[] = [];
   let forward = '';
   const flush = () => {
@@ -378,7 +392,7 @@ export function handleInput(start: DeskState, chunk: string, final = false): { s
       flush();
       at += PASTE_START.length;
       // 앞글쇠를 누른 채 붙여 넣었으면 앞글쇠는 버린다
-      state = { ...state, prefix: false, browsing: false, sidePastAt: undefined, pasting: { sent: false } };
+      state = { ...state, prefix: false, browsing: false, heldPrefix: undefined, sidePastAt: undefined, pasting: { sent: false } };
       continue;
     }
     if (!final && input[at] === ESC && INCOMPLETE_ESCAPE.test(input.slice(at))) {
@@ -389,10 +403,34 @@ export function handleInput(start: DeskState, chunk: string, final = false): { s
     if (mouse) {
       flush();
       at += mouse[0].length;
+      if (state.note) continue;
       // 묻거나 쓰는 중(도움말·확인·이름·새 요청·설정·요구사항·기록·세션 자세히·작업 나누기·여러 AI 비교·실행)의 마우스는 버린다. 앞글쇠 뒤의 마우스는 앞글쇠를 푼다
       if (state.help || state.confirm || state.rename || state.prompt || state.settings || state.requirements || state.records || state.detail || state.plans || state.fleets || state.runtime || state.folder || state.changes || state.switcher || state.tree || state.inside) continue;
       if (state.prefix) state = { ...state, prefix: false, browsing: false, sidePastAt: undefined, ...(state.message === BROWSING ? { message: undefined } : {}) };
       effects.push({ type: 'mouse', button: Number(mouse[1]), x: Number(mouse[2]) - 1, y: Number(mouse[3]) - 1, release: mouse[4] === 'm' });
+      continue;
+    }
+    if (state.note) {
+      const key = nextKey(input, at);
+      at += key.length;
+      state = noteKey(state, key, effects);
+      continue;
+    }
+    if (state.heldPrefix) {
+      state = { ...state, heldPrefix: undefined };
+      if (nextKey(input, at) === NOTE_KEY) {
+        at += NOTE_KEY.length;
+        state = openNote(state, effects);
+        continue;
+      }
+      input = input.slice(0, at) + prefixOf(state) + input.slice(at);
+      passAt = at;
+      continue;
+    }
+    if (at !== passAt && input[at] === prefixOf(state) && takesAllKeys(state)) {
+      flush();
+      state = { ...state, heldPrefix: true, dismissed: undefined };
+      at += 1;
       continue;
     }
     if (state.settings) {
@@ -561,6 +599,7 @@ export function handleInput(start: DeskState, chunk: string, final = false): { s
       const key = nextKey(input, at);
       at += key.length;
       state = commandKey(state, key, effects);
+      if (!state.prefix && state.dismissed !== undefined) state = { ...state, dismissed: undefined };
       continue;
     }
     if (state.view === 'space' && input[at] !== prefixOf(state)) {
@@ -588,7 +627,7 @@ export function handleInput(start: DeskState, chunk: string, final = false): { s
     if (char === prefixOf(state)) {
       flush();
       // 새 앞글쇠는 고른 세션에서 시작한다(지난 세션 줄에 남은 커서를 잇지 않는다)
-      state = { ...state, prefix: true, message: undefined, sidePastAt: undefined };
+      state = { ...state, prefix: true, message: undefined, dismissed: state.message, sidePastAt: undefined };
       at += 1;
       continue;
     }
@@ -625,6 +664,7 @@ function heldTail(text: string, marker: string): number {
 function pasteContent(state: DeskState, content: string, ended: boolean, effects: Effect[]): DeskState {
   const pasting = state.pasting!;
   const next: DeskState = ended ? { ...state, pasting: undefined } : { ...state, pasting: { sent: pasting.sent || content.length > 0 } };
+  if (state.note) return { ...next, note: { text: noteAppend(state.note.text, content.replace(/\r\n?|\n/g, ' ').replace(/[\x00-\x1f\x7f]/g, '')) } };
   // 빠른 전환 목록이면 거르기에 넣는다(#922)
   if (state.switcher) return { ...next, switcher: switcherPaste(state.switcher, content) };
   // 에이전트 나무 목록과 에이전트 안은 글을 받지 않는다(칸으로도 가지 않는다)
@@ -701,8 +741,48 @@ export function reselect(before: readonly DeskItem[], selected: number, after: r
   return Math.max(0, Math.min(selected, sessions.length - 1));
 }
 
+/** 메모를 여는 키(#1982, 앞글쇠 다음) */
+const NOTE_KEY = 'b';
+/** 입력 칸의 상한. 넘는 붙여넣기는 통째로 받지 않는다: 중간에서 자르면 잘린 비밀값이 가려지지 않는다 */
+const MAX_NOTE_INPUT = 64 * 1024;
+
+function noteAppend(text: string, more: string): string {
+  return text.length + more.length > MAX_NOTE_INPUT ? text : text + more;
+}
+
+/** 앞글쇠까지 화면이 받는 곳 */
+function takesAllKeys(state: DeskState): boolean {
+  return Boolean(state.settings || state.requirements || state.records || state.detail || state.help || state.copy || state.confirm || state.rename || state.prompt);
+}
+
+/** 보던 화면은 그대로 두고 메모 입력을 연다 */
+function openNote(state: DeskState, effects: Effect[]): DeskState {
+  effects.push({ type: 'note-open' });
+  const message = state.message === undefined || state.message === BROWSING ? state.dismissed : state.message;
+  return { ...state, note: { text: '' }, prefix: false, browsing: false, sidePastAt: undefined, dismissed: undefined, message };
+}
+
+function noteKey(state: DeskState, key: string, effects: Effect[]): DeskState {
+  const note = state.note!;
+  if (key === ESC || key === '\x03') return { ...state, note: undefined, message: '메모를 남기지 않았습니다' };
+  if (key === '\r') {
+    const text = note.text.trim();
+    if (!text) return state;
+    effects.push({ type: 'note-save', text });
+    return { ...state, note: undefined };
+  }
+  if (key === '\x7f' || key === '\b') return { ...state, note: { text: [...note.text].slice(0, -1).join('') } };
+  if (key === '\x15') return { ...state, note: { text: '' } };
+  if (key.startsWith(ESC)) return state;
+  const char = key === '\n' ? ' ' : key;
+  if (char.codePointAt(0)! < 32) return state;
+  return { ...state, note: { text: noteAppend(note.text, char) } };
+}
+
 function commandKey(start: DeskState, key: string, effects: Effect[]): DeskState {
   let state = start;
+  // 메모는 덮는 화면을 닫지 않는다(그때의 화면을 남긴다)
+  if (key === NOTE_KEY) return openNote(state, effects);
   // 사이드바를 고르거나 고른 줄에 답하는 키가 아니면 지난 세션 줄에서 벗어난 것이다
   if (state.sidePastAt && ![UP, UP_APP, DOWN, DOWN_APP, LEFT, LEFT_APP, RIGHT, RIGHT_APP, '\r', '\n', 'p', 'r', ',', prefixOf(state)].includes(key)) state = { ...state, sidePastAt: undefined };
   if (state.plans && key !== 't' && key !== '?' && key !== ESC && key !== prefixOf(state)) {

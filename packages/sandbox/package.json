@@ -5,7 +5,8 @@
   "private": true,
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./credential-shapes": "./src/credential-shapes.ts"
   },
   "scripts": {
     "test": "vitest run",
