@@ -203,3 +203,67 @@ describe('평범한 화면 글은 버리지 않는다(#1982)', () => {
     expect(redact(lines.join('\n'))).not.toBeUndefined();
   });
 });
+
+describe('의심되면 남기지 않는다: 두 번째 보안 검토 재현(#1982)', () => {
+  const redact = createNoteRedactor({});
+  const boxed = (...rows: string[]) => rows.map((row) => `│ ${row.padEnd(48)} │`).join('\n');
+  /** 버렸거나, 남겼어도 조각이 없다 */
+  const gone = (text: string, ...pieces: string[]) => {
+    const out = redact(text);
+    expect(pieces.filter((piece) => out?.includes(piece)), JSON.stringify(text)).toEqual([]);
+  };
+
+  it('1. 따옴표로 둘러싼 여러 낱말 값이 나뉘어도 뒷부분이 남지 않는다', () => {
+    for (const quote of ['"', "'"]) {
+      gone(`password: ${quote}correct horse\n  battery staple${quote}`, 'battery staple');
+      gone(boxed(`password: ${quote}correct horse`, `battery staple${quote}`), 'battery staple');
+      gone(`password: ${quote}correct horse\n  battery staple`, 'battery staple');
+    }
+    gone('"token": "첫째 낱말\n  둘째낱말"', '둘째낱말');
+    gone('password: Zk4p한글\n  rT2mVx', 'rT2mVx');
+  });
+
+  it('2. 이름이나 키워드 중간에서 잘리면 구분자와 상관없이 버린다', () => {
+    const cases: Array<[string, string, string]> = [
+      ['pass', 'word: Zk4pQw9rT2', 'Zk4pQw9rT2'],
+      ['API_KE', 'Y=Zk4pQw9rT2', 'Zk4pQw9rT2'],
+      ['Autho', 'rization: Digest Zk4pQw9rT2', 'Zk4pQw9rT2'],
+      ['x-api-', 'key: Zk4pQw9rT2', 'Zk4pQw9rT2'],
+      ['Bear', 'er Zk4pQw9rT2mVx7Lb', 'Zk4pQw9rT2mVx7Lb'],
+    ];
+    for (const [first, second, secret] of cases) {
+      gone(`${first}\n${second}`, secret);
+      gone(`${first}\n     ${second}`, secret);
+      gone(boxed(first, second), secret);
+    }
+  });
+
+  it('3. 가림 표시와 사용량 수의 예외는 조각 전체와 사용량 이름에만', () => {
+    gone('password: ***Zk4p\n  rT2mVx7', 'Zk4p', 'rT2mVx7');
+    gone('password: [X 가림]Zk4p\n  rT2mVx7', 'rT2mVx7');
+    gone('password: 12345678\n  abcdEFGH', 'abcdEFGH');
+    gone('API_TOKEN: 1234\n  5678abcd', '5678abcd');
+    gone('client_secret: 1234\n  Zk4pQw', 'Zk4pQw');
+    gone('token: 123456\n  7890abcdef', '7890abcdef');
+    gone('client_secret: 1234\n  qwertyui', 'qwertyui');
+    gone('API_TOKEN: 1234\n  qwertyui', 'qwertyui');
+    gone('max_tokens: 4096\n  Zk4pQw9rT2', 'Zk4pQw9rT2');
+  });
+
+  it('주소 속 계정 정보가 나뉘어도 뒷부분이 남지 않는다', () => {
+    gone('postgres://admin:Zk4pQw9r\n  T2mVx7Lb@db:5432/shop', 'T2mVx7Lb');
+    gone('postgres://ad\n  min:Zk4pQw9rT2mVx7Lb@db:5432/shop', 'Zk4pQw9rT2mVx7Lb');
+    gone(boxed('https://ci:Zk4pQw9r', 'T2mVx7Lb@example.com/repo.git'), 'T2mVx7Lb');
+  });
+
+  it.each([
+    ['Claude Code 사용량', '  token: 123\n  Total tokens: 12.5k\n  Next step'],
+    ['사용량 줄', '  input tokens: 1,234\n  output tokens: 56\n  done'],
+    ['max_tokens 코드', '  max_tokens: 4096,\n  stream: true,'],
+    ['가려진 값 뒤의 글', '  password: ***\n  Authorization: ***'],
+    ['주소만 있는 줄', '  http://localhost:3000/api\n  team@example.com\n  https://example.com:8443\n  다음 줄'],
+    ['따옴표 값이 한 줄', '  password: "example value"\n  done'],
+  ])('남는다: %s', (_name, text) => {
+    expect(redact(text)).not.toBeUndefined();
+  });
+});

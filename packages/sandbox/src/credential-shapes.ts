@@ -20,7 +20,7 @@ const CREDENTIAL_PATTERNS: ReadonlyArray<readonly [RegExp, string]> = [
 ];
 
 /** 비밀을 뜻하는 낱말이 든 이름(넓게 맞춘다) */
-const SECRET_NAME = /password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|credential|auth/i;
+export const SECRET_NAME = /password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|credential|auth/i;
 /** 이름 하나와 구분자. 이름의 첫 글자에서만 시작한다(뒤돌아보기) — 이름 한가운데에서 다시 시작하면 긴 이름에서 제곱 시간이 된다 */
 const ASSIGN_HEAD = /(?<![A-Za-z0-9_.-])([A-Za-z0-9_.-]+)["']?\s*[:=]\s*/g;
 const ASSIGN_VALUE = /"[^"\n]*"|'[^'\n]*'|[^\s,;&)"']+/y;
@@ -54,14 +54,22 @@ export function redactCredentialShapes(value: string): string {
 }
 
 /** 조각을 이어 붙인 글에서는 뒤쪽 낱말 경계를 믿을 수 없다. 개인 키는 부르는 쪽이 따로 본다 */
-const JOINED_SHAPES: readonly RegExp[] = [...CREDENTIAL_PATTERNS.slice(1, -2).map(([pattern]) => pattern), /\bBearer\s*[A-Za-z0-9._~+/=-]{8,}/gi];
+const JOINED_SHAPES: readonly RegExp[] = [
+  ...CREDENTIAL_PATTERNS.slice(1, -2).map(([pattern]) => pattern),
+  /\bBearer\s*[A-Za-z0-9._~+/=-]{8,}/gi,
+  // 주소 속 계정 정보. 글자를 주소에 쓰는 것으로 좁혀 뒤에 붙은 다른 글까지 먹지 않는다
+  /:\/\/[A-Za-z0-9._~%!$&'()*+,;=-]*:[A-Za-z0-9._~%!$&'()*+,;=:-]*@/g,
+];
 const JOINED_HEADER = /(?:authorization|x-api-key|api-key)["']?\s*[:=]\s*/gi;
-const JOINED_VALUE = /[!-~]+/y;
+/** 따옴표로 시작하면 닫는 따옴표(없으면 글 끝)까지가 값이다. 빈칸과 ASCII 밖 글자를 포함한다 */
+const JOINED_VALUE = /\[[^\]]*가림\]\S*|"[^"]*"?|'[^']*'?|\S+/y;
 
 export interface JoinedRange {
   kind: 'shape' | 'assign' | 'header';
   /** 찾은 자리(이름 포함) */
   start: number;
+  /** 이름·키워드가 끝나는 위치(끝 제외). 값 모양만으로 찾은 것은 start와 같다 */
+  nameEnd: number;
   /** 값의 범위(끝 제외) */
   from: number;
   to: number;
@@ -85,8 +93,8 @@ export function joinedCredentialRanges(text: string, partStarts: ReadonlySet<num
         continue;
       }
       // Bearer는 낱말이 아니라 뒤의 토큰이 값이다
-      const word = /^Bearer\s*/i.exec(found[0])?.[0].length ?? 0;
-      ranges.push({ kind: 'shape', start: at, from: at + word, to });
+      const prefix = /^(Bearer)\s*/i.exec(found[0]);
+      ranges.push({ kind: 'shape', start: at, nameEnd: at + (prefix?.[1]!.length ?? 0), from: at + (prefix?.[0].length ?? 0), to });
     }
   }
   for (const [kind, source] of [['assign', ASSIGN_HEAD], ['header', JOINED_HEADER]] as const) {
@@ -94,7 +102,8 @@ export function joinedCredentialRanges(text: string, partStarts: ReadonlySet<num
     for (let found = head.exec(text); found; found = head.exec(text)) {
       if (kind === 'assign' && !SECRET_NAME.test(found[1]!)) continue;
       JOINED_VALUE.lastIndex = head.lastIndex;
-      if (JOINED_VALUE.exec(text)) ranges.push({ kind, start: found.index, from: head.lastIndex, to: JOINED_VALUE.lastIndex });
+      const nameEnd = found.index + (found[1] ?? /^[A-Za-z-]+/.exec(found[0])![0]).length;
+      if (JOINED_VALUE.exec(text)) ranges.push({ kind, start: found.index, nameEnd, from: head.lastIndex, to: JOINED_VALUE.lastIndex });
     }
   }
   return ranges;

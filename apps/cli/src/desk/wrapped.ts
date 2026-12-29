@@ -3,7 +3,7 @@
  * 여기서는 아무것도 고치지 않는다: 원문의 조각을 빈칸 없이 이은 판본을 검사해, 의심되면 부르는 쪽이 글을 통째로 버린다
  */
 import type { Redactor } from '@jangseung/sandbox';
-import { joinedCredentialRanges } from '@jangseung/sandbox/credential-shapes';
+import { joinedCredentialRanges, SECRET_NAME } from '@jangseung/sandbox/credential-shapes';
 
 /** 조각을 가르는 자리: 상자·블록 그리기 글자, 세로줄, CLI가 결과 앞에 붙이는 꺾쇠, 두 칸 넘는 빈칸(여백) */
 const SEPARATOR = /[\u2500-\u259f|\u23bf\u23d0]|\s{2,}/g;
@@ -71,26 +71,47 @@ function streamsOf(lines: readonly string[]): Stream[] {
 
 const compact = (value: string) => value.replace(/\s+/g, '');
 
-/** 이미 가린 표시와 사용량 같은 수는 뒷줄로 이어지는 비밀로 보지 않는다 */
-const MASKED = /^["']?(?:(?:Bearer|Basic|token)\s*)?(?:\*|\[[^\]]*가림\])/;
+/** 조각이 여기서 끝날 때까지 가림 표시(와 닫는 기호)뿐인 값 */
+const MASKED = /^["']?(?:(?:Bearer|Basic|token)\s*)?(?:\*{3,}|\[[^\]]*가림\])["')\]}>;,.]*/;
+/** 토큰 사용량을 세는 이름. API_TOKEN·access_token처럼 비밀을 담는 이름은 넣지 않는다 */
+const USAGE_NAME = /^(?:(?:max|total|input|output|cached?|read|write|creation|completion|prompt|reasoning|thinking)[_-]?)*tokens?$/i;
 const COUNT = /^["']?\d[\d.,]*[kKmM%]?[)\]]?[,;]?["']?$/;
+/** 수 뒤의 조각이 값의 나머지처럼 보이는가 */
+const CONTINUATION = /\d|[a-z][A-Z]|^[A-Za-z0-9+/=_.~-]{16,}$/;
 
 function suspiciousShape(stream: Stream): boolean {
   const { text, part, starts, boxed } = stream;
   const crossesBox = (from: number, to: number) => boxed.slice(part[from]! + 1, part[to]! + 1).some(Boolean);
-  return joinedCredentialRanges(text, starts).some(({ kind, start, from, to }) => {
+  const pieceEnd = (at: number) => {
+    let end = at;
+    while (end < text.length && part[end] === part[at]) end += 1;
+    return end;
+  };
+  return joinedCredentialRanges(text, starts).some(({ kind, start, nameEnd, from, to }) => {
     const first = part[from]!;
     const last = part[to - 1]!;
-    let end = from;
-    while (end < to && part[end] === first) end += 1;
-    const head = text.slice(from, end);
+    if (kind !== 'shape') {
+      const masked = MASKED.exec(text.slice(from));
+      const after = from + (masked?.[0].length ?? 0);
+      if (masked && (after === text.length || starts.has(after))) return false;
+    }
+    // 이름·키워드가 잘리면 줄 단위 규칙은 값을 모른다. 앞 줄의 낱말이 이름에 붙은 것이면 마지막 조각에 비밀 낱말이 온전하다
+    if (nameEnd > start && part[start] !== part[nameEnd - 1]) {
+      let tail = nameEnd - 1;
+      while (tail > start && part[tail - 1] === part[nameEnd - 1]) tail -= 1;
+      if (kind !== 'assign' || !SECRET_NAME.test(text.slice(tail, nameEnd))) return true;
+    }
     if (kind === 'shape') return first !== last || (part[start] !== first && crossesBox(start, from));
-    if (MASKED.test(head)) return false;
     // Authorization류는 방식을 모르니, 값이 든 조각 뒤에 조각이 있으면 이어졌을 수 있다
     if (kind === 'header') return first < boxed.length - 1;
-    if (COUNT.test(head)) return false;
+    const end = Math.min(to, pieceEnd(from));
+    let name = nameEnd - 1;
+    while (name > start && part[name - 1] === part[nameEnd - 1]) name -= 1;
+    if (USAGE_NAME.test(text.slice(name, nameEnd)) && COUNT.test(text.slice(from, end))) {
+      return to > end && CONTINUATION.test(text.slice(end, Math.min(to, pieceEnd(end))));
+    }
     // 뒤 조각에서 가져온 것이 닫는 기호뿐이면 비밀이 이어진 것이 아니다
-    if (first !== last && !/[A-Za-z0-9]/.test(text.slice(end, to))) return false;
+    if (first !== last && /^[)\]}>;,.]+$/.test(text.slice(end, to))) return false;
     return first !== last || (part[start] !== first && crossesBox(start, from));
   });
 }
