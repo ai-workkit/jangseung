@@ -256,13 +256,41 @@ describe('의심되면 남기지 않는다: 두 번째 보안 검토 재현(#198
     gone(boxed('https://ci:Zk4pQw9r', 'T2mVx7Lb@example.com/repo.git'), 'T2mVx7Lb');
   });
 
+  it('마지막 검토: 토큰만 있는 계정 정보·특수문자·:// 앞 끊김', () => {
+    gone('https://Zk4pQw9r\n  T2mVx7Lb@example.com/repo.git', 'T2mVx7Lb');
+    gone('postgres://admin:Zk4p^{Qw9r}\n  T2m#Vx7Lb@db/shop', 'T2m#Vx7Lb');
+    gone('postgres\n  ://Zk4pQw9rT2mVx7Lb@db/shop', 'Zk4pQw9rT2mVx7Lb');
+    gone(boxed('postgres', '://admin:Zk4pQw9rT2mVx7Lb@db/shop'), 'Zk4pQw9rT2mVx7Lb');
+  });
+
+  it('마지막 검토: 이스케이프와 이어 붙은 따옴표 값', () => {
+    gone('password: "ab\\"cd efgh\n  Zk4pQw9r"', 'Zk4pQw9r');
+    gone("password: 'ab'\\''cd\n  Zk4pQw9r'", 'Zk4pQw9r');
+    gone('password: ab"cd"Zk4p\n  Qw9rT2mV', 'Qw9rT2mV');
+    gone('password: "ab""cd\n  Zk4pQw9r"', 'Zk4pQw9r');
+    // 나뉘지 않은 한 줄의 이스케이프
+    gone('password: "ab\\"Zk4pQw9r"', 'Zk4pQw9r');
+    gone('password: "abcZk4pQw9r\\"', 'Zk4pQw9r');
+  });
+
+  it('마지막 검토: 잘린 이름은 사용량으로 보지 않고, 남은 조각을 모두 본다', () => {
+    gone('API_\n  TOKEN: 1234\n  qwertyui', 'qwertyui');
+    gone('max_\n  tokens: 1234\n  qwertyui', 'qwertyui');
+    gone('token: 1234\n  ab\n  Zk4pQw9r', 'Zk4pQw9r');
+    gone(boxed('token: 1234', 'ab', 'cd', 'Zk4pQw9r'), 'Zk4pQw9r');
+  });
+
+  it('닫힌 따옴표 값 뒤에 줄이 있으면 이어 붙은 값일 수 있어 버린다(감수하는 과잉)', () => {
+    expect(redact('  password: "example value"\n  done')).toBeUndefined();
+    expect(redact('  password: "example value"')).not.toBeUndefined();
+  });
+
   it.each([
     ['Claude Code 사용량', '  token: 123\n  Total tokens: 12.5k\n  Next step'],
     ['사용량 줄', '  input tokens: 1,234\n  output tokens: 56\n  done'],
     ['max_tokens 코드', '  max_tokens: 4096,\n  stream: true,'],
     ['가려진 값 뒤의 글', '  password: ***\n  Authorization: ***'],
     ['주소만 있는 줄', '  http://localhost:3000/api\n  team@example.com\n  https://example.com:8443\n  다음 줄'],
-    ['따옴표 값이 한 줄', '  password: "example value"\n  done'],
   ])('남는다: %s', (_name, text) => {
     expect(redact(text)).not.toBeUndefined();
   });

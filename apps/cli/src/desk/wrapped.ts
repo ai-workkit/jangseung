@@ -105,10 +105,10 @@ function suspiciousShape(stream: Stream): boolean {
     // Authorization류는 방식을 모르니, 값이 든 조각 뒤에 조각이 있으면 이어졌을 수 있다
     if (kind === 'header') return first < boxed.length - 1;
     const end = Math.min(to, pieceEnd(from));
-    let name = nameEnd - 1;
-    while (name > start && part[name - 1] === part[nameEnd - 1]) name -= 1;
-    if (USAGE_NAME.test(text.slice(name, nameEnd)) && COUNT.test(text.slice(from, end))) {
-      return to > end && CONTINUATION.test(text.slice(end, Math.min(to, pieceEnd(end))));
+    // 잘린 이름은 사용량 이름인지 알 수 없다
+    if (part[start] === part[nameEnd - 1] && USAGE_NAME.test(text.slice(start, nameEnd)) && COUNT.test(text.slice(from, end))) {
+      for (let at = end; at < to; at = pieceEnd(at)) if (CONTINUATION.test(text.slice(at, Math.min(to, pieceEnd(at))))) return true;
+      return false;
     }
     // 뒤 조각에서 가져온 것이 닫는 기호뿐이면 비밀이 이어진 것이 아니다
     if (first !== last && /^[)\]}>;,.]+$/.test(text.slice(end, to))) return false;

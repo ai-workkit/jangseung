@@ -23,7 +23,8 @@ const CREDENTIAL_PATTERNS: ReadonlyArray<readonly [RegExp, string]> = [
 export const SECRET_NAME = /password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|credential|auth/i;
 /** 이름 하나와 구분자. 이름의 첫 글자에서만 시작한다(뒤돌아보기) — 이름 한가운데에서 다시 시작하면 긴 이름에서 제곱 시간이 된다 */
 const ASSIGN_HEAD = /(?<![A-Za-z0-9_.-])([A-Za-z0-9_.-]+)["']?\s*[:=]\s*/g;
-const ASSIGN_VALUE = /"[^"\n]*"|'[^'\n]*'|[^\s,;&)"']+/y;
+/** 따옴표 값은 이스케이프한 따옴표를 건너 닫는 따옴표까지. 역슬래시로 끝나는 값(`"C:\"`)은 뒤의 갈래가 받는다 */
+const ASSIGN_VALUE = /"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|"[^"\n]*"|'[^'\n]*'|[^\s,;&)"']+/y;
 
 /**
  * password: "값"·API_KEY=값 같은 대입의 값을 가린다. 이름과 빈칸의 길이에 상한이 없다(상한은 그 길이를 넘겨 쓰는 것으로 비켜 갈 수 있다).
@@ -57,12 +58,12 @@ export function redactCredentialShapes(value: string): string {
 const JOINED_SHAPES: readonly RegExp[] = [
   ...CREDENTIAL_PATTERNS.slice(1, -2).map(([pattern]) => pattern),
   /\bBearer\s*[A-Za-z0-9._~+/=-]{8,}/gi,
-  // 주소 속 계정 정보. 글자를 주소에 쓰는 것으로 좁혀 뒤에 붙은 다른 글까지 먹지 않는다
-  /:\/\/[A-Za-z0-9._~%!$&'()*+,;=-]*:[A-Za-z0-9._~%!$&'()*+,;=:-]*@/g,
+  // 주소 속 계정 정보(redactCredentials보다 좁지 않게). 스킴의 끝 글자부터 봐서 `://` 앞에서 끊긴 것은 잡고, 앞 줄 낱말이 스킴에 붙은 것은 세지 않는다
+  /[a-z0-9+.-]:\/\/[^\s/@]+@/gi,
 ];
 const JOINED_HEADER = /(?:authorization|x-api-key|api-key)["']?\s*[:=]\s*/gi;
 /** 따옴표로 시작하면 닫는 따옴표(없으면 글 끝)까지가 값이다. 빈칸과 ASCII 밖 글자를 포함한다 */
-const JOINED_VALUE = /\[[^\]]*가림\]\S*|"[^"]*"?|'[^']*'?|\S+/y;
+const JOINED_VALUE = /\[[^\]]*가림\]\S*|(?:"(?:\\.|[^"\\])*"?|'(?:\\.|[^'\\])*'?|[^\s"'])+/y;
 
 export interface JoinedRange {
   kind: 'shape' | 'assign' | 'header';
