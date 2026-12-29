@@ -111,6 +111,7 @@ export const HELP: ReadonlyArray<readonly [string, string]> = [
   ['p', '사이드바에서 고른 세션 멈추기(한 번 묻습니다. 기록과 작업 복사본은 남습니다)'],
   ['r', '멈춘 세션 이어서 작업, 켜지 못한(오류) 세션은 샌드박스 다시 켜기(한 번 묻습니다)'],
   [',', '고른 세션 이름 바꾸기(비우면 이름을 지웁니다)'],
+  ['b', '메모 남기기: 쓰다가 본 문제를 한 줄로 적고 Enter. 그때의 화면 글과 세션 상태를 비밀값·홈 경로를 가려 이 컴퓨터에 남깁니다(올리지 않음, CLI에 보내지 않음). 어느 화면에서든 됩니다. 목록은 jangseung notes'],
   ['q', 'desk 나가기(세션과 CLI는 계속 돕니다)'],
   ['Ctrl-b', 'Ctrl-b 글자를 CLI로 보내기'],
   ['?', '이 도움말'],
@@ -245,6 +246,18 @@ function relabel(state: DeskState, text: string): string {
 }
 
 export function renderScreen(state: DeskState, size: { cols: number; rows: number }, panes: readonly PaneView[]): { lines: string[]; cursor?: { x: number; y: number } } {
+  const frame = renderBody(state, size, panes);
+  if (!state.note) return frame;
+  // 메모 입력 줄(#1982)은 어느 화면 위에서든 맨 아래 줄이다. 길면 끝부분을 보인다
+  const head = ' 메모(Enter 남김 · Esc 그만둠)> ';
+  const text = tailFit(state.note.text, size.cols - 1 - stringWidth(head));
+  const lines = [...frame.lines];
+  while (lines.length < size.rows) lines.push(' '.repeat(size.cols));
+  lines[size.rows - 1] = fit(head + text, size.cols);
+  return { lines, cursor: { x: Math.min(size.cols - 1, stringWidth(head + text)), y: size.rows - 1 } };
+}
+
+function renderBody(state: DeskState, size: { cols: number; rows: number }, panes: readonly PaneView[]): { lines: string[]; cursor?: { x: number; y: number } } {
   const { cols, rows } = size;
   const layout = placePanes(cols, rows, state);
   const hidden = state.sidebarHidden === true;

@@ -7,6 +7,7 @@ import { deskConfigDir } from './desk/config';
 import { desk } from './desk/desk';
 import { logoutRemote } from './desk/remote-desk';
 import { launch, LAUNCH_MODES, type LaunchMode } from './commands/launch';
+import { notes } from './commands/notes';
 import { sandboxPrune } from './commands/sandbox';
 import { studio } from './commands/start';
 import { stop } from './commands/stop';
@@ -28,6 +29,7 @@ const USAGE = `사용법:
   jangseung ls|new|send|keys|wait|read|status|events ... · jangseung stop --session <세션>  (스크립트로 세션 제어, 아래)
   jangseung desk [--port <n> | --url <주소>] [--no-notify] [--no-mouse]
   jangseung desk logout --url <주소>
+  jangseung notes [show <id>]
   jangseung boot-probe <프로젝트 경로> [--json]
   jangseung workflow <프로젝트 경로> [--pi-env]
   jangseung verify <프로젝트 경로> [--allow-breaking] [--keep] [--logs]
@@ -77,6 +79,10 @@ desk:
   logout      jangseung desk logout --url <주소>: 서버의 세션을 끝내고 저장된 쿠키를 지운다
   --no-notify 벨과 OS 알림을 내지 않는다(사이드바 표시와 아래 줄 알림은 그대로)
   --no-mouse  마우스를 받지 않는다(터미널의 글 고르기를 그대로 쓴다)
+
+notes:
+  desk에서 앞글쇠(Ctrl-b) 다음 b로 남긴 메모의 목록을 새것부터 보여 준다. 메모는 ~/.config/jangseung/desk-notes/에 본인만 읽게 남는다
+  show <id>   이슈에 붙일 글(마크다운)을 stdout에 낸다. 어디에도 올리지 않는다. 가림 규칙이 모르는 비밀값이 있을 수 있으니 읽어 보고 붙인다
 
 update:
   설치본(brew install --cask)이면 새 판이 있는지 보고 brew upgrade --cask jangseung으로 올린다. 저장소에서 실행 중이면 아무것도 바꾸지 않고 안내만 한다
@@ -235,6 +241,10 @@ async function main(argv: string[]): Promise<number> {
     });
     // 끝난 뒤에도 남은 연결(끊는 중인 통로)이 프로세스를 붙잡지 않게 바로 끝낸다
     process.exit(code);
+  }
+
+  if (command === 'notes') {
+    return notes(positionals.slice(1), { env: process.env, out: (line) => console.log(line), err: (line) => console.error(line) });
   }
 
   if (command === 'update') {

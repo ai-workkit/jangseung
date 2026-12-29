@@ -219,6 +219,28 @@ export class PaneTerminal {
     return { lines, viewportStart };
   }
 
+  /**
+   * 지난 줄부터 지금 보이는 화면 끝까지의 글(서식 없음, desk 메모 #1982). 가림이 잘린 값을 놓치지 않게 이어진 줄을 한 줄로 잇는다.
+   * 이어짐 표시가 없어도 앞 줄이 오른쪽 끝까지 찼으면 잇는다(CLI가 스스로 줄을 나눈 긴 값)
+   */
+  textToViewportEnd(): string[] {
+    const buffer = this.#term.buffer.active;
+    let end = Math.min(buffer.length, (this.#copy ? this.#copy.top : buffer.viewportY) + this.#term.rows);
+    while (end < buffer.length && buffer.getLine(end)?.isWrapped) end += 1;
+    const lines: string[] = [];
+    let full = false;
+    for (let at = 0; at < end; at++) {
+      const line = buffer.getLine(at);
+      if (!line) continue;
+      const raw = line.translateToString(false);
+      const joins = lines.length > 0 && (line.isWrapped || full);
+      full = !raw.endsWith(' ');
+      if (joins) lines[lines.length - 1] += raw;
+      else lines.push(raw);
+    }
+    return lines.map((text) => text.trimEnd());
+  }
+
   /** lines()의 폭. 복사 모드면 들어갈 때 떠 둔 폭이다 */
   get viewCols(): number {
     return this.#copy?.cols ?? this.#term.cols;
