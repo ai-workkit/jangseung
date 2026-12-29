@@ -78,9 +78,34 @@ export type NoteRedact = (text: string, rows?: number) => string | undefined;
 const SECRET_ENV_NAME = /password|passwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|credential|auth|^(?:JANGSEUNG|B_STUDIO)_SECRET_/i;
 const PATH_ENV_NAME = /(?:^|_)(?:PWD|SOCK|PATH|FILE|DIR|HOME)$/i;
 /** 앞부분만 남은 토큰(서버나 CLI가 줄을 잘랐다). 접두가 뚜렷한 것만, 짧아도 가린다 */
-const CUT_SHAPES = /\b(?:gh[pousr]_|github_pat_|sk-ant-|sk_live_|sk_test_|xox[baprs]-|AKIA)[A-Za-z0-9_-]{4,}/g;
+const CUT_SHAPES = /\b(?:gh[pousr]_|github_pat_|sk-ant-|sk_live_|sk_test_|xox[baprs]-|AKIA)[A-Za-z0-9_-]{4,}|\bglpat-[A-Za-z0-9_-]{4,}|\bnpm_[A-Za-z0-9]{8,}(?![A-Za-z0-9_])/g;
 
 const escapeRegExp = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * 여러 줄짜리 아는 값을 가린다. 값끼리 겹칠 수 있어(앞부분이 같거나 끝이 맞물림) 원문에서 모든 자리를 먼저 찾아 합친 뒤 바꾼다.
+ * 줄바꿈 수는 지킨다
+ */
+function redactMultiline(text: string, values: ReadonlyArray<readonly [string, string]>): string {
+  const found: Array<{ from: number; to: number; name: string }> = [];
+  for (const [name, value] of values) {
+    for (let at = text.indexOf(value); at >= 0; at = text.indexOf(value, at + 1)) found.push({ from: at, to: at + value.length, name });
+  }
+  found.sort((a, b) => a.from - b.from || b.to - a.to);
+  const merged: typeof found = [];
+  for (const range of found) {
+    const last = merged.at(-1);
+    if (last && range.from < last.to) last.to = Math.max(last.to, range.to);
+    else merged.push({ ...range });
+  }
+  let out = '';
+  let end = 0;
+  for (const { from, to, name } of merged) {
+    out += `${text.slice(end, from)}[${name} 가림]${text.slice(from, to).replace(/[^\n]/g, '')}`;
+    end = to;
+  }
+  return out + text.slice(end);
+}
 
 function homeRedactor(env: NodeJS.ProcessEnv): (text: string) => string {
   const homes = new Set<string>();
@@ -191,7 +216,7 @@ export function createNoteRedactor(env: NodeJS.ProcessEnv, options: { appRoot?: 
     try {
       const original = plain(text);
       // 여러 줄을 줄이는 가림(여러 줄짜리 아는 값, 개인 키)은 줄 수를 지키며 먼저 한다. 그래야 남길 줄의 자리가 가린 글에서도 같다
-      const lined = redactPrivateKeys(multiline.reduce((result, [name, value]) => result.split(value).join(`[${name} 가림]${value.replace(/[^\n]/g, '')}`), original));
+      const lined = redactPrivateKeys(redactMultiline(original, multiline));
       const total = lined.split('\n').length;
       const visibleFrom = rows === undefined ? 0 : Math.max(0, total - rows);
       const unmasked = homes.reduce((value, dir) => value.split(dir).join('~'), values.redact(lined));

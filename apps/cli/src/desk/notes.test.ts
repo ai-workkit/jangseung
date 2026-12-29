@@ -321,3 +321,23 @@ describe('독립 검토의 한 줄 규칙(#1982)', () => {
     }
   });
 });
+
+describe('겹치는 여러 줄 값과 잘린 토큰', () => {
+  it('짧은 값이 긴 값의 앞부분이거나 끝이 겹쳐도 남는 조각이 없다', () => {
+    const short = 'Kq2wMn8vLp\nHt5rBd3yXc';
+    const long = `${short}\nJf7sGa1zEu`;
+    const overlap = 'Ht5rBd3yXc\nVn4tPe6kRo';
+    for (const env of [{ A_TOKEN: short, B_TOKEN: long }, { A_TOKEN: short, B_TOKEN: overlap }]) {
+      const text = createNoteRedactor(env)(`앞\n${short}\n${env.B_TOKEN === long ? 'Jf7sGa1zEu' : 'Vn4tPe6kRo'}\n뒤`) ?? '';
+      expect(text).not.toContain('Jf7sGa1zEu');
+      expect(text).not.toContain('Vn4tPe6kRo');
+      expect(text).not.toContain('Kq2wMn8vLp');
+    }
+  });
+
+  it('잘려 앞부분만 남은 npm_·glpat- 토큰은 가리고, npm_ 환경 변수 이름은 남긴다', () => {
+    const redact = createNoteRedactor({});
+    for (const cut of [`npm_${'Qz7Lm2Nx9Rt4'}`, `glpat-${'Qz7Lm2Nx'}`]) expect(redact(`값 ${cut}…`)).toBe('값 ***…');
+    for (const plain of ['npm_config_registry', 'npm_package_version', 'npm_lifecycle_event']) expect(redact(plain)).toBe(plain);
+  });
+});
