@@ -31,7 +31,7 @@
  * 그 화면이 받고(changes.ts), 앞글쇠 다음 다른 화면 키는 지금 변경을 닫고 그 일을 한다. 앞글쇠 다음 d는 닫는다
  */
 import { openAgentTree, treeKey, type AgentTreeState } from './agent-tree';
-import { needsYou, staleFailure } from './cards';
+import { needsYou, passed, staleFailure } from './cards';
 import { changesKey, changesPaste, type ChangesEffect, type ChangesState } from './changes';
 import { fleetsKey, fleetsPaste, openFleets, type FleetsEffect, type FleetsState } from './fleets';
 import { folderKey, folderPaste, openFolder, type FolderEffect, type FolderState } from './folder';
@@ -45,7 +45,7 @@ import type { PaneLayout } from './screen';
 import { openRuntime, runtimeKey, runtimePaste, type RuntimeEffect, type RuntimeState } from './runtime';
 import { requirementsKey, requirementsPaste, type RequirementsEffect, type RequirementsState } from './requirements';
 import { openSettings, settingsKey, settingsPaste, type SettingsEffect, type SettingsState } from './settings';
-import { byUrgency, deskSessions, deskSpaces, sideAgents, sideTargets, urgencyRank, type SideFold } from './sidebar';
+import { byUrgency, deskSessions, deskSpaces, endedLongAgo, sideAgents, sideSpace, sideTargets, urgencyRank, type PastView, type SideFold } from './sidebar';
 import { openSwitcher, switcherKey, switcherPaste, type SwitcherState } from './switcher';
 import type { Sprite } from './sprite';
 import type { Theme } from './theme';
@@ -110,7 +110,7 @@ export function promptProjects<T extends { id: string; name: string; folder?: st
 export const SHELL_TAKEN = '이 칸에는 셸이 돌고 있습니다. 다른 칸을 고르거나 Ctrl-b x로 셸을 끝낸 뒤 엽니다';
 
 /** 사이드바를 고르는 중의 안내 */
-export const BROWSING = '사이드바 고르는 중: ↑↓ 옮기기 · →← 서브에이전트 펴고 접기 · Enter 열기(서브에이전트 줄은 활동 기록) · 다른 글쇠는 Ctrl-b 다음과 같습니다';
+export const BROWSING = '사이드바 고르는 중: ↑↓ 옮기기 · →← 서브에이전트·지난 세션 펴고 접기 · Enter 열기(서브에이전트 줄은 활동 기록) · 다른 글쇠는 Ctrl-b 다음과 같습니다';
 
 export interface PromptState {
   step: 'project' | 'request';
@@ -164,6 +164,10 @@ export interface DeskState {
   sideClosed?: string[];
   /** 사이드바에서 고른 서브에이전트 줄(그 줄이 보이는 동안만 쓴다). 고른 세션 id와 DeskAgent.id */
   sideAgent?: { session: string; agent: string };
+  /** 사이드바에서 지난 세션 묶음을 편 스페이스 이름(#1980). 저장하지 않는다 */
+  sidePastOpen?: string[];
+  /** 사이드바에서 고른 줄이 지난 세션 줄일 때 그 스페이스와 그때 고른 세션 id(고른 세션이 바뀌면 무효) */
+  sidePastAt?: { space: string; session: string };
   /** 칸에 고정한 활동 기록(#1411). 칸 id(pin:…)마다. 칸에서 빠지면 지운다. 저장하지 않는다 */
   pins?: Record<string, PinState>;
   prompt?: PromptState;
@@ -370,7 +374,7 @@ export function handleInput(start: DeskState, chunk: string, final = false): { s
       flush();
       at += PASTE_START.length;
       // 앞글쇠를 누른 채 붙여 넣었으면 앞글쇠는 버린다
-      state = { ...state, prefix: false, browsing: false, pasting: { sent: false } };
+      state = { ...state, prefix: false, browsing: false, sidePastAt: undefined, pasting: { sent: false } };
       continue;
     }
     if (!final && input[at] === ESC && INCOMPLETE_ESCAPE.test(input.slice(at))) {
@@ -383,7 +387,7 @@ export function handleInput(start: DeskState, chunk: string, final = false): { s
       at += mouse[0].length;
       // 묻거나 쓰는 중(도움말·확인·이름·새 요청·설정·요구사항·기록·세션 자세히·작업 나누기·여러 AI 비교·실행)의 마우스는 버린다. 앞글쇠 뒤의 마우스는 앞글쇠를 푼다
       if (state.help || state.confirm || state.rename || state.prompt || state.settings || state.requirements || state.records || state.detail || state.plans || state.fleets || state.runtime || state.folder || state.changes || state.switcher || state.tree || state.inside) continue;
-      if (state.prefix) state = { ...state, prefix: false, browsing: false, ...(state.message === BROWSING ? { message: undefined } : {}) };
+      if (state.prefix) state = { ...state, prefix: false, browsing: false, sidePastAt: undefined, ...(state.message === BROWSING ? { message: undefined } : {}) };
       effects.push({ type: 'mouse', button: Number(mouse[1]), x: Number(mouse[2]) - 1, y: Number(mouse[3]) - 1, release: mouse[4] === 'm' });
       continue;
     }
@@ -579,7 +583,8 @@ export function handleInput(start: DeskState, chunk: string, final = false): { s
     const char = input[at]!;
     if (char === prefixOf(state)) {
       flush();
-      state = { ...state, prefix: true, message: undefined };
+      // 새 앞글쇠는 고른 세션에서 시작한다(지난 세션 줄에 남은 커서를 잇지 않는다)
+      state = { ...state, prefix: true, message: undefined, sidePastAt: undefined };
       at += 1;
       continue;
     }
@@ -694,6 +699,8 @@ export function reselect(before: readonly DeskItem[], selected: number, after: r
 
 function commandKey(start: DeskState, key: string, effects: Effect[]): DeskState {
   let state = start;
+  // 사이드바를 고르거나 고른 줄에 답하는 키가 아니면 지난 세션 줄에서 벗어난 것이다
+  if (state.sidePastAt && ![UP, UP_APP, DOWN, DOWN_APP, LEFT, LEFT_APP, RIGHT, RIGHT_APP, '\r', '\n', 'p', 'r', ',', prefixOf(state)].includes(key)) state = { ...state, sidePastAt: undefined };
   if (state.plans && key !== 't' && key !== '?' && key !== ESC && key !== prefixOf(state)) {
     // 다른 화면이나 칸을 다루는 키는 작업 나누기를 닫고 한다(#893)
     effects.push({ type: 'plans', effect: { type: 'close' } });
@@ -892,6 +899,9 @@ function commandKey(start: DeskState, key: string, effects: Effect[]): DeskState
   if (key === RIGHT || key === RIGHT_APP) return sideFold(state, true);
   if (key === LEFT || key === LEFT_APP) return sideFold(state, false);
   if (key === '\r' || key === '\n') {
+    const space = sidePastOf(state);
+    // 지난 세션 줄의 Enter는 펴고 접는다
+    if (space !== undefined) return setSidePast(state, space, !state.sidePastOpen?.includes(space));
     const item = sessions[state.selected];
     if (!item) return done;
     // 사이드바에서 서브에이전트 줄을 골랐으면 그 활동 기록으로 간다. 세션 줄의 Enter는 그대로 칸에 연다
@@ -948,6 +958,8 @@ function commandKey(start: DeskState, key: string, effects: Effect[]): DeskState
     return done;
   }
   if (key === 'p' || key === 'r' || key === ',') {
+    // 지난 세션 줄에 서 있으면 화면에 고른 것으로 보이지 않는 세션을 건드리지 않는다
+    if (sidePastOf(state) !== undefined) return { ...done, message: '세션 줄을 고른 뒤에 누릅니다(지난 세션 줄은 →나 Enter로 폅니다)' };
     const item = sessions[state.selected];
     if (!item) return { ...done, message: '사이드바에 고를 세션이 없습니다' };
     if (key === ',') return { ...done, rename: { id: item.id, text: '' } };
@@ -968,7 +980,7 @@ function nextWaiting(state: DeskState, now = Date.now()): string | undefined {
   const unseen = new Set(state.unseenDone ?? []);
   const flagged = new Set(state.flagged ?? []);
   // 7일 넘게 지난 실패는 확인 필요와 같이 건너뛴다(표시해 둔 것은 간다)
-  const candidates = byUrgency(deskSessions(state.items), unseen).filter((item) => flagged.has(item.id) || (urgencyRank(item, unseen.has(item.id)) >= 2 && !staleFailure(item, now)));
+  const candidates = byUrgency(deskSessions(state.items), unseen).filter((item) => flagged.has(item.id) || (unseen.has(item.id) && passed(item)) || (urgencyRank(item, unseen.has(item.id)) >= 2 && !staleFailure(item, now)));
   if (candidates.length === 0) return undefined;
   const current = state.focus < state.layout ? state.slots[state.focus] : undefined;
   const at = candidates.findIndex((item) => item.id === current);
@@ -976,29 +988,62 @@ function nextWaiting(state: DeskState, now = Date.now()): string | undefined {
 }
 
 /** 사이드바가 펴고 접는 상태 */
-export function sideFoldOf(state: Pick<DeskState, 'sideOpen' | 'sideClosed'>): SideFold {
-  return { ...(state.sideOpen ? { open: state.sideOpen } : {}), ...(state.sideClosed ? { closed: state.sideClosed } : {}) };
+export function sideFoldOf(state: Pick<DeskState, 'sideOpen' | 'sideClosed' | 'sidePastOpen'>): SideFold {
+  return { ...(state.sideOpen ? { open: state.sideOpen } : {}), ...(state.sideClosed ? { closed: state.sideClosed } : {}), ...(state.sidePastOpen ? { past: state.sidePastOpen } : {}) };
 }
 
 /** 사이드바에서 고른 서브에이전트 줄의 id. 고른 세션 아래에 지금 그 줄이 보일 때만 있다 */
-export function sideAgentOf(state: Pick<DeskState, 'items' | 'selected' | 'sideAgent' | 'sideOpen' | 'sideClosed'>): string | undefined {
+export function sideAgentOf(state: Pick<DeskState, 'items' | 'selected' | 'sideAgent' | 'sideOpen' | 'sideClosed' | 'sidePastOpen'>): string | undefined {
   const picked = state.sideAgent;
   const item = deskSessions(state.items)[state.selected];
   if (!picked || !item || picked.session !== item.id) return undefined;
   return sideAgents(item, sideFoldOf(state))?.agents.some((agent) => agent.id === picked.agent) ? picked.agent : undefined;
 }
 
-/** 사이드바 ↑↓(앞글쇠 다음): 세션 줄과 펴진 서브에이전트 줄을 차례로 지난다 */
+/** 지난 세션 묶음을 가르는 데 쓰는 지금 상태 */
+function pastViewOf(state: DeskState, now = Date.now()): PastView {
+  return { pinned: new Set(state.slots.filter((id, slot): id is string => id !== undefined && slot < state.layout)), kept: new Set([...(state.flagged ?? []), ...(state.unseenDone ?? [])]), now };
+}
+
+/** 사이드바에서 고른 줄이 지난 세션 줄이면 그 스페이스 이름. 그 줄이 지금 보일 때만 있다 */
+export function sidePastOf(state: DeskState): string | undefined {
+  const picked = state.sidePastAt;
+  const sessions = deskSessions(state.items);
+  const item = sessions[state.selected];
+  // 사이드바를 고르는 동안(앞글쇠가 이어지는 동안)에만 있다
+  if (!state.prefix || !picked || !item || picked.session !== item.id || picked.space !== item.projectName) return undefined;
+  const space = deskSpaces(state.items).find((entry) => entry.name === picked.space)!;
+  return sideSpace(sessions, space, state.selected, sideFoldOf(state), pastViewOf(state)).past > 0 ? picked.space : undefined;
+}
+
+/** 지난 세션 묶음을 펴거나 접고 그 줄을 고른다. 접을 때 지난 세션을 고르고 있었으면 남는 세션으로 옮긴다 */
+export function setSidePast(state: DeskState, space: string, open: boolean): DeskState {
+  const sessions = deskSessions(state.items);
+  const others = (state.sidePastOpen ?? []).filter((name) => name !== space);
+  const view = pastViewOf(state);
+  const hides = (index: number) => endedLongAgo(sessions[index]!, view.now, view.kept) && !view.pinned.has(sessions[index]!.id);
+  let selected = state.selected;
+  if (!open && sessions[selected]?.projectName === space && hides(selected)) {
+    const stays = sessions.map((_, index) => index).filter((index) => sessions[index]!.projectName === space && !hides(index));
+    selected = stays.at(-1) ?? selected;
+  }
+  const session = sessions[selected];
+  // 앞글쇠를 이어 둔다: 다음 방향키가 칸의 CLI로 가지 않게
+  return { ...state, prefix: true, selected, sideAgent: undefined, sidePastOpen: open ? [...others, space] : others, sidePastAt: session ? { space, session: session.id } : undefined, browsing: true, message: BROWSING };
+}
+
+/** 사이드바 ↑↓(앞글쇠 다음): 세션 줄, 펴진 서브에이전트 줄, 지난 세션 줄을 차례로 지난다 */
 function sideMove(state: DeskState, by: -1 | 1): DeskState {
   const sessions = deskSessions(state.items);
-  const targets = sideTargets(state.items, state.selected, sideFoldOf(state));
+  const targets = sideTargets(state.items, state.selected, sideFoldOf(state), pastViewOf(state));
   const agent = sideAgentOf(state);
-  const at = Math.max(0, targets.findIndex((target) => target.index === state.selected && target.agent === agent));
+  const past = sidePastOf(state);
+  const at = Math.max(0, targets.findIndex((target) => target.index === state.selected && target.agent === agent && target.past === past));
   const to = targets[Math.max(0, Math.min(targets.length - 1, at + by))];
   const base: DeskState = { ...state, browsing: true, message: BROWSING };
-  if (!to) return { ...base, selected: 0, sideAgent: undefined };
+  if (!to) return { ...base, selected: 0, sideAgent: undefined, sidePastAt: undefined };
   const session = sessions[to.index];
-  return { ...base, selected: to.index, sideAgent: to.agent && session ? { session: session.id, agent: to.agent } : undefined };
+  return { ...base, selected: to.index, sideAgent: to.agent && session ? { session: session.id, agent: to.agent } : undefined, sidePastAt: to.past !== undefined && session ? { space: to.past, session: session.id } : undefined };
 }
 
 /** 사이드바 →(앞글쇠 다음): 세션의 서브에이전트를 모두 펴고, 이미 폈으면 첫 줄로 들어간다. ←: 서브에이전트 줄이면 세션 줄로, 세션 줄이면 접는다 */
@@ -1006,6 +1051,8 @@ function sideFold(state: DeskState, right: boolean): DeskState {
   const item = deskSessions(state.items)[state.selected];
   const base: DeskState = { ...state, browsing: true, message: BROWSING };
   if (!item) return base;
+  const line = sidePastOf(state);
+  if (line !== undefined) return setSidePast(state, line, right);
   const fold = sideFoldOf(state);
   const open = state.sideOpen ?? [];
   const closed = state.sideClosed ?? [];
@@ -1013,7 +1060,8 @@ function sideFold(state: DeskState, right: boolean): DeskState {
   const shown = sideAgents(item, fold);
   if (!right) {
     if (sideAgentOf(state)) return { ...base, sideAgent: undefined };
-    if (!shown) return base;
+    // 접을 서브에이전트가 없는 지난 세션 줄의 ←는 편 지난 세션 묶음을 접는다
+    if (!shown) return state.sidePastOpen?.includes(item.projectName) && endedLongAgo(item, Date.now(), pastViewOf(state).kept) ? setSidePast(state, item.projectName, false) : base;
     return { ...base, sideOpen: without(open), sideClosed: [...without(closed), item.id] };
   }
   if (sideAgentOf(state)) return base;

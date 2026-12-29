@@ -12,7 +12,7 @@ import type { ActivityLogView, DeskAgent, DeskItem } from './types';
 
 const usage = { inputTokens: 1, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 };
 const sub = (id: string, description: string): DeskAgent => ({ id: `claude:agent:${id}`, name: 'Explore', type: 'Explore', kind: 'subagent', state: 'working', description, tokens: usage });
-const item = (id: string, patch: Partial<DeskItem> = {}): DeskItem => ({ kind: 'session', id, title: `요청 ${id}`, projectName: 'shop', state: 'idle', backend: 'claude-code', lastActivityAt: '2026-10-23T00:00:00Z', ...patch });
+const item = (id: string, patch: Partial<DeskItem> = {}): DeskItem => ({ kind: 'session', id, title: `요청 ${id}`, projectName: 'shop', state: 'idle', backend: 'claude-code', lastActivityAt: new Date().toISOString(), ...patch });
 
 class FakeIo implements DeskIo {
   out: string[] = [];

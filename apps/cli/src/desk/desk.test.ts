@@ -7,13 +7,13 @@ import type { DeskLayout } from './config';
 import { createDraftStore, type DeskDraftStore } from './drafts';
 import { DeskApp, shellEnvOf, type DeskClient, type DeskIo, type DeskAppOptions, type DeskLayoutStore, type ShellPty, type SpawnShell, type SpriteCatalog } from './desk';
 import { spaceScreen } from './cards';
-import { spaceRect } from './render';
+import { sidebarView, spaceRect } from './render';
 import { stringWidth, stripAnsi } from './screen';
-import { sidebarRows } from './sidebar';
+import { deskSessions, sidebarRows } from './sidebar';
 import { spriteFromRows, type Sprite } from './sprite';
 import type { DeskAccount, DeskAccountLimits, DeskFleet, DeskFleetCandidate, DeskFleetMember, DeskItem, DeskSpend, DeskStartResult, DeskTerminalMessage } from './types';
 
-const item = (id: string, patch: Partial<DeskItem> = {}): DeskItem => ({ kind: 'session', id, title: `요청 ${id}`, projectName: 'shop', state: 'idle', backend: 'claude-code', lastActivityAt: '2026-10-23T00:00:00Z', ...patch });
+const item = (id: string, patch: Partial<DeskItem> = {}): DeskItem => ({ kind: 'session', id, title: `요청 ${id}`, projectName: 'shop', state: 'idle', backend: 'claude-code', lastActivityAt: new Date().toISOString(), ...patch });
 
 interface Call {
   type: 'open' | 'resize' | 'input' | 'stop' | 'resume' | 'rename' | 'boot';
@@ -989,6 +989,29 @@ describe('desk 작업대: 마우스, 배치 기억, 설정(#874)', () => {
     expect(ctx.client.of('open', 'b')).toHaveLength(1);
   });
 
+  it('사이드바의 「지난 세션」 줄은 누르면 펴고 접고, 휠은 접힌 세션을 건너뛴다(#1980)', async () => {
+    const long = new Date(Date.now() - 91 * 86_400_000).toISOString();
+    const ctx = setup([item('a'), item('old', { lastActivityAt: long }), item('b', { projectName: 'blog' })]);
+    const size = { cols: 120, rows: 30 };
+    const lineRow = () => sidebarView(ctx.app.state, size).rows.findIndex((row) => row.past === 'shop');
+    const titles = () => sidebarView(ctx.app.state, size).rows.map((row) => stripAnsi(row.text)).join('\n');
+    const selectedId = () => deskSessions(ctx.app.state.items)[ctx.app.state.selected]!.id;
+    expect(titles()).not.toContain('요청 old');
+    ctx.io.type(click(3, 2, 65));
+    await tick();
+    expect(selectedId()).toBe('b');
+    ctx.io.type(click(3, 2, 64));
+    await tick();
+    expect(selectedId()).toBe('a');
+    ctx.io.type(click(3, 1 + lineRow()) + release(3, 1 + lineRow()));
+    await tick();
+    expect(titles()).toContain('요청 old');
+    expect(ctx.client.of('open')).toEqual([]);
+    ctx.io.type(click(3, 1 + lineRow()) + release(3, 1 + lineRow()));
+    await tick();
+    expect(titles()).not.toContain('요청 old');
+  });
+
   it('저장해 둔 배치(칸 수·칸의 세션·사이드바 숨김)를 되살리고, 없어진 세션 자리는 비운다', async () => {
     const store = new MemoryStore();
     store.initial = { layout: 2, slots: ['b', 'gone', undefined, undefined], focus: 1, zoom: false, sidebarHidden: true };
@@ -997,6 +1020,45 @@ describe('desk 작업대: 마우스, 배치 기억, 설정(#874)', () => {
     expect(ctx.app.state).toMatchObject({ layout: 2, slots: ['b', undefined, undefined, undefined], focus: 1, sidebarHidden: true });
     expect(ctx.client.of('open', 'b')).toHaveLength(1);
     expect(ctx.client.of('open', 'gone')).toEqual([]);
+  });
+
+  it('끝난 지 7일이 지난 세션의 칸은 비우고, 남은 칸으로 고름을 옮긴다(#1980)', async () => {
+    const long = new Date(Date.now() - 91 * 86_400_000).toISOString();
+    const store = new MemoryStore();
+    store.initial = { layout: 4, slots: ['old', 'fresh', undefined, undefined], focus: 0, zoom: false, sidebarHidden: false };
+    const ctx = setup([item('old', { state: 'error', lastActivityAt: long }), item('fresh', { lastActivityAt: new Date().toISOString() })], { layoutStore: store });
+    await tick();
+    expect(ctx.app.state).toMatchObject({ layout: 4, slots: [undefined, 'fresh', undefined, undefined], focus: 1 });
+    expect(ctx.app.state.view).toBeUndefined();
+    expect(ctx.client.of('open', 'old')).toEqual([]);
+  });
+
+  it('남은 칸이 없으면 카드 화면으로 시작하고, 오래전에 끝난 세션이 아니라 지금 세션을 고른다(#1980)', async () => {
+    const long = new Date(Date.now() - 91 * 86_400_000).toISOString();
+    const store = new MemoryStore();
+    store.initial = { layout: 1, slots: ['old', undefined, undefined, undefined], focus: 0, zoom: false, sidebarHidden: false };
+    const ctx = setup([item('old', { state: 'error', projectName: 'demo', lastActivityAt: long }), item('fresh', { lastActivityAt: new Date().toISOString() })], { layoutStore: store });
+    await tick();
+    expect(ctx.app.state.view).toBe('space');
+    expect(ctx.app.state.slots[0]).toBeUndefined();
+    expect(deskSessions(ctx.app.state.items)[ctx.app.state.selected]!.id).toBe('fresh');
+    expect(ctx.client.of('open')).toEqual([]);
+  });
+
+  it('도는 것, 기다리는 것, 시각을 모르는 것, 표시한 것, 안 본 것의 칸은 그대로 둔다(#1980)', async () => {
+    const long = new Date(Date.now() - 91 * 86_400_000).toISOString();
+    const kept = [
+      [item('run', { state: 'working', lastActivityAt: long }), item('wait', { terminal: { cli: 'up', waiting: 'question' }, lastActivityAt: long }), item('unknown', { lastActivityAt: '' }), item('flag', { lastActivityAt: long })],
+      [item('unseen', { lastActivityAt: long })],
+    ];
+    for (const group of kept) {
+      const ids = group.map((entry) => entry.id);
+      const slots = [ids[0], ids[1], ids[2], ids[3]];
+      const store = new MemoryStore();
+      store.initial = { layout: 4, slots, focus: 0, zoom: false, sidebarHidden: false, flagged: ['flag'], unseenDone: ['unseen'] };
+      const ctx = setup(group, { layoutStore: store });
+      expect(ctx.app.state.slots).toEqual(slots);
+    }
   });
 
   it('칸 구성이 바뀔 때 배치를 저장하고, 저장하지 못하면 아래 줄에 한 번만 알린다', async () => {

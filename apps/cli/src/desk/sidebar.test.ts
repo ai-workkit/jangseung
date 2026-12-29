@@ -105,7 +105,7 @@ describe('사이드바 줄', () => {
     // 다른 프로젝트의 같은 제목은 가르지 않는다(스페이스가 다르다)
     expect(titleTails([same('a', '2026-09-30T00:00:00Z'), same('b', '2026-09-30T00:00:00Z', { projectName: 'pay' })]).size).toBe(0);
 
-    const rows = sidebarRows([same('b917c702', '2026-09-30T22:39:40Z', { title: '다음 필수(must) 요구사항을 모두 구현: R2~R20' }), same('5b64fcc4', '2026-09-30T22:39:39Z', { title: '다음 필수(must) 요구사항을 모두 구현: R2~R20' })], 0, new Map(), 30).map((row) => stripAnsi(row.text));
+    const rows = sidebarRows([same('b917c702', '2026-09-30T22:39:40Z', { title: '다음 필수(must) 요구사항을 모두 구현: R2~R20' }), same('5b64fcc4', '2026-09-30T22:39:39Z', { title: '다음 필수(must) 요구사항을 모두 구현: R2~R20' })], 0, new Map(), 30, new Set(), undefined, new Set(), Date.parse('2026-10-01T00:00:00Z')).map((row) => stripAnsi(row.text));
     const sessionRows = rows.filter((text) => text.includes('다음 필수'));
     expect(sessionRows).toHaveLength(2);
     expect(sessionRows[0]).toMatch(/…\s#b917/);

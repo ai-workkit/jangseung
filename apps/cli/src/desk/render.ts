@@ -6,7 +6,7 @@ import { clipWords, spaceScreen } from './cards';
 import { RECORDS_HINT, recordsLines } from './records';
 import { sessionDetailLines } from './session-detail';
 import { tightestLine, usageScreen } from './usage';
-import { isShellId, sideAgentOf, sideFoldOf, type DeskState } from './keys';
+import { isShellId, sideAgentOf, sideFoldOf, sidePastOf, type DeskState } from './keys';
 import { isPinId, PIN_HINT } from './pinned';
 import { fitHint } from './hints';
 import { computeLayout, fit, fitAnsi, placePanes, stringWidth, tailFit, type Rect } from './screen';
@@ -82,7 +82,7 @@ export const COPY_HINT = ' 복사 모드 · ↑↓ 옮기기 · v 고르기 · y
 export const HELP: ReadonlyArray<readonly [string, string]> = [
   ['1 2 3 4', '그 칸 고르기'],
   ['o', '다음 칸'],
-  ['↑ ↓', '사이드바에서 세션 고르기(이어서 ↑↓, Enter). 펴진 서브에이전트 줄도 지나고, 그 줄에서 Enter는 서브에이전트의 활동 기록'],
+  ['↑ ↓', '사이드바에서 세션 고르기(이어서 ↑↓, Enter). 펴진 서브에이전트 줄도 지나고, 그 줄에서 Enter는 서브에이전트의 활동 기록. 끝난 지 7일이 지난 세션은 「지난 세션 N개」 한 줄로 접히고, 그 줄에서 → ← Enter로 펴고 접기'],
   ['→ ←', '사이드바에서 고른 세션의 서브에이전트 펴고 접기. 작업 중인 서브에이전트가 있는 세션은 자동으로 펴지고(끝난 것은 "끝남 N"), →로 끝난 것까지 모두 펴고, 서브에이전트 줄에서 ←는 세션 줄로. 세션당 넷까지 보이고 나머지는 "외 N개"'],
   ['Enter', '고른 세션을 고른 칸에 열기(끝난 터미널은 다시 열기)'],
   ['j', '다음 확인: 손댈 것(권한·질문·입력) > 오류 > 안 본 끝남 > 알림 차례로 그 세션 칸을 고르거나 고른 칸에 엶. 다시 누르면 다음 것'],
@@ -218,11 +218,11 @@ export function sidebarView(state: DeskState, size: { cols: number; rows: number
   state.slots.forEach((id, slot) => {
     if (id && slot < state.layout) slotOf.set(id, slot + 1);
   });
-  const side = state.sidebarHidden ? [] : sidebarRows(state.items, state.selected, slotOf, rect.w, new Set(state.flagged ?? []), state.theme ?? DEFAULT_THEME, new Set(state.unseenDone ?? []), Date.now(), { fold: sideFoldOf(state), agent: sideAgentOf(state) });
+  const side = state.sidebarHidden ? [] : sidebarRows(state.items, state.selected, slotOf, rect.w, new Set(state.flagged ?? []), state.theme ?? DEFAULT_THEME, new Set(state.unseenDone ?? []), Date.now(), { fold: sideFoldOf(state), agent: sideAgentOf(state), past: sidePastOf(state) });
   const space = deskSessions(state.items)[state.selected]?.projectName;
   const first = side.findIndex((row) => row.space !== undefined && row.space === space);
   // 고른 세션의 줄과 그 아래 서브에이전트 줄들(같은 item 번호)이 끝까지 보이게
-  const last = side.reduce((at, row, index) => (row.item === state.selected ? index : at), first);
+  const last = side.reduce((at, row, index) => (row.item === state.selected || (row.past !== undefined && row.selected) ? index : at), first);
   const offset = first < 0 ? 0 : Math.max(0, Math.min(first, side.length - rect.h, last + 1 - rect.h));
   return { rows: side, offset, rect };
 }

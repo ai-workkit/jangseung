@@ -3,7 +3,7 @@ import { flushPending, handleInput, initialState, pasteFor, promptProjects, rese
 import { switcherEntries } from './switcher';
 import type { DeskItem } from './types';
 
-const item = (id: string): DeskItem => ({ kind: 'session', id, title: id, projectName: 'shop', state: 'idle', lastActivityAt: '2026-10-22T00:00:00Z' });
+const item = (id: string): DeskItem => ({ kind: 'session', id, title: id, projectName: 'shop', state: 'idle', lastActivityAt: new Date().toISOString() });
 
 function withItems(patch: Partial<DeskState> = {}): DeskState {
   return { ...initialState(), items: [item('a'), item('b'), item('c')], ...patch };
