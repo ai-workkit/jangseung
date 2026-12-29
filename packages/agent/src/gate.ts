@@ -11,6 +11,7 @@ import { servicesForFiles } from './services';
 import { detectStuckLoading } from './stuck-loading';
 import { runGateCheck, type GateHost } from './gate-check';
 import type { BaselineSource } from './test-baseline';
+import { checkNewTests, newTestNotice } from './new-test-baseline';
 import { captureBaselines, serviceUrl, type ContractFetcher, type VerificationReport } from './verify';
 import { missingVerificationStages, protectedPathsFor, reviewChanges, type TestChangeEntry, type TestChangeInput, type WorkflowCheck, type WorkflowStepCheck } from './workflow';
 import type { OpenApiDocument } from './contract-diff';
@@ -194,6 +195,8 @@ export interface GateOptions {
    * 피드백에 붙이는 기준(이슈 #1435, `test-baseline.ts`). 없으면 라벨은 "모름"이다. 통과·실패 판정과 재시도 횟수는 이 값과 무관하다
    */
   baseline?: BaselineSource;
+  /** 새 시험을 변경 전 코드에서 돌려 보는 확인(ADR-372, `baseline`이 있을 때만)의 시간 상한(테스트에서 줄인다) */
+  newTestTimeoutMs?: number;
 }
 
 /**
@@ -385,7 +388,29 @@ export class VerificationGate {
     this.lastOutcome = undefined;
     const outcome = await this.#check();
     this.lastOutcome = outcome.kind;
+    if (outcome.kind === 'pass') await this.#checkNewTests();
     return outcome;
+  }
+
+  /**
+   * 시험 단계가 통과했으면 이번에 더하거나 바꾼 시험 파일을 변경 전 코드에서 한 번 돌려 알림과 이벤트로 남긴다(ADR-372).
+   * 판정 뒤에 돌고 `outcome`·`checks`·`passedStages`를 바꾸지 않는다. 돌려보낼 결과에서는 돌리지 않는다(다음 턴에 코드가 또 바뀐다).
+   * 취소는 다른 단계처럼 던진다. 그 밖의 실패는 게이트를 멈추지 않고 확인하지 못했다고 알린다.
+   */
+  async #checkNewTests(): Promise<void> {
+    const { baseline, sandbox, workspace, signal, onEvent, recheck, newTestTimeoutMs } = this.#options;
+    if (!baseline || recheck === true || !this.passedStages.has('test')) return;
+    try {
+      const result = await checkNewTests({ project: this.#project, sandbox, changedFiles: workspace.changedFiles(), baseline, signal, timeoutMs: newTestTimeoutMs });
+      if (!result) return;
+      onEvent({ type: 'new_test_baseline', result });
+      const notice = newTestNotice(result);
+      if (notice) onEvent({ type: 'warning', message: notice });
+    } catch (error) {
+      signal?.throwIfAborted();
+      const reason = error instanceof Error ? error.message : String(error);
+      onEvent({ type: 'warning', message: sandbox.redact(`새 시험이 변경 전 코드에서 실패하는지 확인하지 못했습니다: ${reason}`) });
+    }
   }
 
   /**

@@ -167,6 +167,8 @@ export type AgentEvent =
    */
   | { type: 'warning'; message: string }
   | { type: 'workflow_check'; check: WorkflowCheck }
+  /** 게이트 통과 뒤, 이번에 더하거나 바꾼 시험을 변경 전 코드에서 돌려 본 결과(ADR-372). 판정은 바꾸지 않는다 */
+  | { type: 'new_test_baseline'; result: import('./new-test-baseline').NewTestBaselineResult }
   | { type: 'verify_start'; files: string[] }
   /**
    * 서비스 재시작·준비 판정·계약까지의 결과다. moreChecks면 이 뒤에 선언 검사·리뷰(workflow_check)가 더 돌고 끝에 gate_done이 온다.
