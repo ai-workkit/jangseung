@@ -8,7 +8,8 @@ import { stringWidth, stripAnsi } from './screen';
 import { SIDE_AGENT_MAX, sideAgents, sideTargets, sidebarRows } from './sidebar';
 import type { DeskAgent, DeskItem } from './types';
 
-const NOW = Date.parse('2026-11-26T12:00:00Z');
+// 끝난 지 7일이 지난 세션은 접히므로(#1980) 기준 시각은 지금이다
+const NOW = Date.now();
 const ago = (seconds: number) => new Date(NOW - seconds * 1000).toISOString();
 const usage = { inputTokens: 1, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 };
 const item = (id: string, patch: Partial<DeskItem> = {}): DeskItem => ({ kind: 'session', id, title: `요청 ${id}`, projectName: 'shop', state: 'idle', backend: 'claude-code', lastActivityAt: ago(30), ...patch });

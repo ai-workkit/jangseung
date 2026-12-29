@@ -13,7 +13,7 @@ import { StudioClient, StudioRequestError, findStudio, splitChoice } from './cli
 import { connectRemote } from './remote-desk';
 import { colorDepth, deskConfigDir, loadDeskConfig, loadDeskLayout, saveDeskConfig, saveDeskLayout, type DeskConfig, type DeskLayout, type DeskPrefix } from './config';
 import { createDraftStore, draftFits, MAX_DRAFT_BYTES, MAX_DRAFTS, type DeskDraftStore } from './drafts';
-import { BROWSING, SHELL_ID, SHELL_TAKEN, flushPending, handleInput, initialState, isShellId, openFolderScreen, pasteFor, promptProjects, reselect, sideAgentOf, toInnerKeys, type DeskState, type Effect, type SessionAction } from './keys';
+import { BROWSING, SHELL_ID, SHELL_TAKEN, flushPending, handleInput, initialState, isShellId, openFolderScreen, pasteFor, promptProjects, reselect, setSidePast, sideAgentOf, sideFoldOf, sidePastOf, toInnerKeys, type DeskState, type Effect, type SessionAction } from './keys';
 import { insideFailed, insideLoaded, type InsideState } from './inside';
 import { isPinId, pinFailed, pinLoaded, pinTitle, renderPin, scrollPin, type PinState } from './pinned';
 import { changesFailed, changesLoaded, openChanges, type ChangesEffect, type ChangesState, type DeskComment } from './changes';
@@ -29,7 +29,7 @@ import { helpMaxOffset, previewLine, renderScreen, sidebarView, spaceRect, type 
 import { recordsScrollLimit, statsLoad, type RecordsLoad } from './records';
 import { placePanes, terminalSize, type PaneLayout } from './screen';
 import { parsePatch, type DetailAction, type DetailState } from './session-detail';
-import { agentStatus, backendLabel, byUrgency, deskSessions, deskSpaces, gateStatus, keepOrder, urgencyRank } from './sidebar';
+import { agentStatus, backendLabel, byUrgency, deskSessions, deskSpaces, endedLongAgo, gateStatus, keepOrder, sideTargets, urgencyRank } from './sidebar';
 import { graphicsMode, KittyImages, type GraphicsMode } from './kitty';
 import { defaultSprite, loadSprite, MIN_FRAME_MS, pickSprite, readSprite, scanSprites, shortestFrame, spriteDir, type Sprite } from './sprite';
 import { applyRuntimeEvent, type RuntimeEffect } from './runtime';
@@ -728,7 +728,10 @@ export class DeskApp {
     const open = (restored.slots ?? []).some((id, slot) => id && slot < (restored.layout ?? 1));
     const kitty = options.graphics === 'kitty' ? { kitty: new KittyImages() } : {};
     const ordered = byUrgency(items, new Set(restored.unseenDone ?? []));
-    this.#state = { ...initialState(), items: ordered, ...(options.experimental === false ? { experimental: false } : {}), theme, sprites: options.sprites ?? {}, ...kitty, ...prefix, ...warnings, ...restored, ...(open ? {} : { view: 'space' as const }) };
+    // 처음 고르는 세션은 끝난 지 오래되지 않은 것이다(#1980): 급한 순의 맨 앞이 석 달 전 실패면 첫 화면이 그 스페이스가 된다
+    const kept = new Set([...(restored.flagged ?? []), ...(restored.unseenDone ?? [])]);
+    const selected = Math.max(0, deskSessions(ordered).findIndex((item) => !endedLongAgo(item, Date.now(), kept)));
+    this.#state = { ...initialState(), items: ordered, selected, ...(options.experimental === false ? { experimental: false } : {}), theme, sprites: options.sprites ?? {}, ...kitty, ...prefix, ...warnings, ...restored, ...(open ? {} : { view: 'space' as const }) };
     for (const item of items) this.#last.set(item.id, statusOf(item));
     if (this.#draftStore) {
       const loaded = this.#draftStore.load();
@@ -747,16 +750,24 @@ export class DeskApp {
     return this.#exitWarning;
   }
 
-  /** 저장해 둔 배치. 지금 없는 세션의 자리는 비운다 */
+  /** 저장해 둔 배치. 지금 없는 세션과 끝난 지 7일이 지난 세션(#1980)의 자리는 비운다 */
   #restoredLayout(items: DeskState['items']): Partial<DeskState> {
     const saved = this.#layoutStore?.load();
     if (!saved) return {};
     const known = new Set(deskSessions(items).map((item) => item.id));
-    const slots = saved.slots.map((id, slot) => (id && slot < saved.layout && known.has(id) ? id : undefined));
+    // 표시해 둔 세션과 아직 안 본 세션의 칸은 오래됐어도 둔다
+    const kept = new Set([...(saved.flagged ?? []), ...(saved.unseenDone ?? [])]);
+    const now = Date.now();
+    const old = new Set(deskSessions(items).filter((item) => endedLongAgo(item, now, kept)).map((item) => item.id));
+    const slots = saved.slots.map((id, slot) => (id && slot < saved.layout && known.has(id) && !old.has(id) ? id : undefined));
+    let focus = Math.min(saved.focus, saved.layout - 1);
+    // 고른 칸을 비웠으면 남은 칸을 고른다(빈 칸을 고른 채로 시작하지 않는다)
+    const emptied = saved.slots[focus];
+    if (emptied && old.has(emptied)) focus = Math.max(0, slots.findIndex((id) => id !== undefined));
     // 안 본 표시(#922)도 지금 있는 세션 것만 되살린다
     const flagged = saved.flagged?.filter((id) => known.has(id));
     const unseenDone = saved.unseenDone?.filter((id) => known.has(id));
-    return { layout: saved.layout, slots, focus: Math.min(saved.focus, saved.layout - 1), zoom: saved.zoom, sidebarHidden: saved.sidebarHidden, ...(flagged?.length ? { flagged } : {}), ...(unseenDone?.length ? { unseenDone } : {}) };
+    return { layout: saved.layout, slots, focus, zoom: saved.zoom, sidebarHidden: saved.sidebarHidden, ...(flagged?.length ? { flagged } : {}), ...(unseenDone?.length ? { unseenDone } : {}) };
   }
 
   #saveLayout(): void {
@@ -2648,7 +2659,13 @@ export class DeskApp {
       if (!press) return;
       const sessions = deskSessions(this.#state.items);
       if (wheel) {
-        this.#state = { ...this.#state, selected: Math.max(0, Math.min(sessions.length - 1, this.#state.selected + wheel)), sideAgent: undefined };
+        // 사이드바에 보이는 세션 줄만 지난다(접힌 지난 세션은 건너뛴다, #1980)
+        const state = this.#state;
+        const pinned = new Set(state.slots.filter((id, slot): id is string => id !== undefined && slot < state.layout));
+        const view = { pinned, kept: new Set([...(state.flagged ?? []), ...(state.unseenDone ?? [])]), now: Date.now() };
+        const lines = sideTargets(state.items, state.selected, sideFoldOf(state), view).filter((target) => target.agent === undefined && target.past === undefined).map((target) => target.index);
+        const next = wheel > 0 ? lines.find((index) => index > state.selected) : lines.findLast((index) => index < state.selected);
+        this.#state = { ...state, selected: next ?? state.selected, sideAgent: undefined, sidePastAt: undefined };
       } else {
         const row = side.rows[side.offset + (y - side.rect.y)];
         if (row?.action === 'folder') {
@@ -2664,15 +2681,22 @@ export class DeskApp {
           this.#scheduleRender();
           return;
         }
+        if (row?.past !== undefined) {
+          // 지난 세션 줄은 누르면 펴고 접는다(#1980)
+          this.#state = setSidePast(this.#state, row.past, !this.#state.sidePastOpen?.includes(row.past));
+          this.#clearSeen();
+          this.#scheduleRender();
+          return;
+        }
         if (row?.item === undefined) return;
-        if (row.item === this.#state.selected && row.agent === sideAgentOf(this.#state)) {
+        if (row.item === this.#state.selected && row.agent === sideAgentOf(this.#state) && sidePastOf(this.#state) === undefined) {
           // 고른 줄을 한 번 더 누르면 Ctrl-b Enter와 같다(서브에이전트 줄이면 그 활동 기록)
           this.#take(handleInput({ ...this.#state, prefix: true }, '\r'));
           return;
         }
         // 고르기만 한다. 이어서 Enter를 누르면 연다(Ctrl-b ↑↓로 고를 때와 같다)
         const picked = row.agent !== undefined ? sessions[row.item] : undefined;
-        this.#state = { ...this.#state, selected: row.item, sideAgent: picked && row.agent !== undefined ? { session: picked.id, agent: row.agent } : undefined, prefix: true, browsing: true, message: BROWSING };
+        this.#state = { ...this.#state, selected: row.item, sideAgent: picked && row.agent !== undefined ? { session: picked.id, agent: row.agent } : undefined, sidePastAt: undefined, prefix: true, browsing: true, message: BROWSING };
       }
       this.#clearSeen();
       this.#scheduleRender();

@@ -1,5 +1,5 @@
 /**
- * 스페이스 화면(#887, #934). 맨 위에 확인 필요 줄(권한·질문·입력을 기다리거나 검증에 실패한 세션, 스페이스와 상관없이 번호),
+ * 스페이스 화면(#887, #934). 맨 위에 확인 필요 줄(권한·질문·입력을 기다리거나 검증에 실패한 세션과 안 본 통과, 스페이스와 상관없이 번호),
  * 그 아래 고른 세션이 든 스페이스(프로젝트)의 세션마다 카드 하나. 카드는 왼쪽에 픽셀 그림, 오른쪽에 짧은 줄 몇 개다:
  * 머리(이름·AI·상태·"23분째"), 지금(도구와 대상 · "13초 전", 도는 도구는 "6분째", 조용하면 "⚠ 4분째 소식 없음"),
  * 할 일 막대와 남은 시간(추정)·문맥 창, 서브에이전트(각자 "4분째"), 마지막 답, 계정 한도가 80%를 넘었을 때만 경고 한 줄.
@@ -8,7 +8,7 @@
  */
 import type { DeskState } from './keys';
 import { cleanText, fit, fitAnsi, stringWidth, type Rect } from './screen';
-import { agentStatus, attentionKind, backendLabel, compactTokens, deniedWrites, deskSessions, deskSpaces, detailLines, gateStatus, headStatus, subagentName, titleTails, toolLabel, toolLineLabel, totalTokens, type StatusBadge } from './sidebar';
+import { agentStatus, attentionKind, backendLabel, compactTokens, deniedWrites, deskSessions, deskSpaces, detailLines, gateStatus, headStatus, lastSignal, STALE_FAILURE_MS, subagentName, titleTails, toolLabel, toolLineLabel, totalTokens, type StatusBadge } from './sidebar';
 import type { KittyImages } from './kitty';
 import { defaultSprite, frameAt, spriteLines, subagentSprite, type Sprite } from './sprite';
 import { BOLD, DEFAULT_THEME, fg, RESET, type ColorToken, type Theme } from './theme';
@@ -182,22 +182,16 @@ function needsAttention(item: DeskItem): boolean {
 }
 
 /** 확인 필요·다음 확인(j)에서 접는 실패의 나이: 마지막 소식이 이보다 오래된 실패·오류 */
-export const STALE_FAILURE_MS = 7 * 86_400_000;
+export { STALE_FAILURE_MS };
 
 /**
  * 오래 지나 확인 필요에서 접는 실패인가: 실패·오류이고 마지막 소식이 7일보다 오래됐다. 사람을 기다리는 것(권한·질문·입력)은
- * 접지 않고, 시각을 모르면 접지 않는다(모르면 보인다). 사이드바·빠른 전환에는 그대로 있다
+ * 접지 않고, 시각을 모르면 접지 않는다(모르면 보인다). 사이드바(지난 세션 묶음)·빠른 전환에는 그대로 있다
  */
 export function staleFailure(item: DeskItem, now: number): boolean {
   if (headStatus(item).tone !== 'fail') return false;
   const last = lastSignal(item);
   return last !== undefined && now - last > STALE_FAILURE_MS;
-}
-
-/** 마지막 소식 시각: 지금 도구의 때와 마지막 활동 가운데 늦은 것 */
-function lastSignal(item: DeskItem): number | undefined {
-  const times = [item.now?.at, item.lastActivityAt].map((iso) => (iso ? Date.parse(iso) : NaN)).filter(Number.isFinite);
-  return times.length ? Math.max(...times) : undefined;
 }
 
 /**
@@ -431,10 +425,11 @@ function modelChangeNotice(item: DeskItem, width: number, theme: Theme): string 
 
 /**
  * 이 계정의 한도가 80%를 넘었을 때만 한 줄 경고(#934). 막대는 사용량 화면에 둔다. 구독 한도 경고가 없으면 토큰 한도 경고를 같은 자리에 보이고(#1427),
- * 그것도 없으면 모델이 바뀐 알림을 보인다(#1439)
+ * 그것도 없으면 모델이 바뀐 알림을 보인다(#1439). 멈춘 세션은 한도를 쓰지 않으니 구독 한도 경고(동시 실행 포함)를 붙이지 않는다(#1980)
  */
 function limitWarning(limits: DeskLimits | undefined, item: DeskItem, width: number, theme: Theme, now: number): string {
-  return concurrentWarning(limits, width, theme, now) || subscriptionWarning(limits, width, theme, now) || gateRepeatWarning(item, width, theme) || tokenLimitWarning(item, width, theme) || changeSizeWarning(item, width, theme) || modelChangeNotice(item, width, theme);
+  const account = item.state === 'stopped' ? undefined : limits;
+  return concurrentWarning(account, width, theme, now) || subscriptionWarning(account, width, theme, now) || gateRepeatWarning(item, width, theme) || tokenLimitWarning(item, width, theme) || changeSizeWarning(item, width, theme) || modelChangeNotice(item, width, theme);
 }
 
 /**
@@ -637,17 +632,23 @@ export interface NeedsYouEntry {
 export const NEEDS_YOU_MAX = 9;
 
 /**
- * 확인 필요(#934): 권한·질문·입력을 기다리거나 오류·검증 실패·확인 필요인 세션을 스페이스와 상관없이 모은다.
- * 사람을 기다리는 것이 먼저, 같은 정도면 받은 차례다. 스페이스 화면 맨 위에 번호를 달아 보이고 숫자키로 고른다
+ * 확인 필요(#934): 권한·질문·입력을 기다리거나 오류·검증 실패·확인 필요인 세션과, 검증을 통과했지만 아직 안 본 세션(#1980)을
+ * 스페이스와 상관없이 모은다. 차례는 답 대기 → 실패 → 안 본 통과이고, 같은 정도면 받은 차례다. 스페이스 화면 맨 위에 번호를 달아 보이고 숫자키로 고른다
  */
-export function needsYou(state: Pick<DeskState, 'items'>, now: number): NeedsYouEntry[] {
+export function needsYou(state: Pick<DeskState, 'items' | 'unseenDone'>, now: number): NeedsYouEntry[] {
+  const unseen = new Set(state.unseenDone ?? []);
   return deskSessions(state.items)
     .map((item, index) => ({ item, index, status: headStatus(item) }))
-    .filter((entry) => needsAttention(entry.item) && !staleFailure(entry.item, now))
-    .map((entry, order) => ({ entry, order, rank: entry.status.tone === 'warn' && attentionKind(entry.item) ? 0 : 1 }))
+    .filter((entry) => (needsAttention(entry.item) && !staleFailure(entry.item, now)) || (unseen.has(entry.item.id) && passed(entry.item)))
+    .map((entry, order) => ({ entry, order, rank: entry.status.tone === 'ok' ? 2 : entry.status.tone === 'warn' && attentionKind(entry.item) ? 0 : 1 }))
     .sort((a, b) => a.rank - b.rank || a.order - b.order)
     .map(({ entry }) => entry)
     .slice(0, NEEDS_YOU_MAX);
+}
+
+/** 검증을 통과하고 끝난 세션인가 */
+export function passed(item: DeskItem): boolean {
+  return item.gate?.state === 'passed' && headStatus(item).tone === 'ok';
 }
 
 /** 확인 필요 줄에 한 번에 보이는 항목 수. 넘치면 "외 N개" */
@@ -665,7 +666,8 @@ function needsYouLines(state: DeskState, width: number, theme: Theme, now: numbe
   for (const [at, entry] of list.slice(0, NEEDS_YOU_SHOWN).entries()) {
     const picked = entry.index === state.selected;
     // 쓰기가 거절된 채 끝난 세션은 거절 까닭을 적는다(#956)
-    const why = entry.item.terminal?.message ?? entry.item.reason ?? (deniedWrites(entry.item) > 0 ? entry.item.now?.error : undefined);
+    // 안 본 통과는 기다리는 글 대신 마지막 답을 적는다(#1980)
+    const why = entry.status.tone === 'ok' ? entry.item.lastMessage : (entry.item.terminal?.message ?? entry.item.reason ?? (deniedWrites(entry.item) > 0 ? entry.item.now?.error : undefined));
     lines.push(
       compose(
         [

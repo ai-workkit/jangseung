@@ -1,6 +1,6 @@
 /**
  * desk 사이드바(#887): 스페이스(프로젝트) 목록이 중심이다. 스페이스마다 소속 세션 가운데 가장 급한 상태를 점 하나로 보이고,
- * 고른 세션이 든 스페이스 아래에만 그 세션들을 한 줄씩 짧게 편다. 세션의 자세한 내용(지금 하는 일, 서브에이전트, 게이트, 토큰)은 스페이스 화면의 카드에 있다
+ * 고른 세션이 든 스페이스 아래에만 그 세션들을 한 줄씩 짧게 편다(끝난 지 7일이 지난 것은 한 줄로 접는다). 세션의 자세한 내용(지금 하는 일, 서브에이전트, 게이트, 토큰)은 스페이스 화면의 카드에 있다
  */
 import { agentLine } from './agent-line';
 import { cleanText, fit, fitAnsi, stringWidth } from './screen';
@@ -28,6 +28,8 @@ export interface SidebarRow {
   agent?: string;
   /** 스페이스 줄이면 그 스페이스 이름. 누르면 그 스페이스 화면을 연다 */
   space?: string;
+  /** 「지난 세션 N개」 줄이면 그 스페이스 이름(#1980). 누르면 펴고 접는다 */
+  past?: string;
   /** "+ 폴더 열기" 줄(#916). 누르면 폴더 열기 화면을 연다 */
   action?: 'folder';
 }
@@ -207,6 +209,27 @@ export function deskSpaces(items: readonly DeskItem[], unseen: ReadonlySet<strin
   return spaces;
 }
 
+/** 이만큼 소식이 없으면 지난 것으로 본다. 확인 필요에서 접는 실패(cards.ts의 staleFailure)와 사이드바·되살린 칸이 같이 쓴다 */
+export const STALE_FAILURE_MS = 7 * 86_400_000;
+
+/** 마지막 소식 시각: 지금 도구의 때와 마지막 활동 가운데 늦은 것. 읽을 수 없으면 undefined */
+export function lastSignal(item: DeskItem): number | undefined {
+  const times = [item.now?.at, item.lastActivityAt].map((iso) => (iso ? Date.parse(iso) : NaN)).filter(Number.isFinite);
+  return times.length ? Math.max(...times) : undefined;
+}
+
+/**
+ * 끝난 지 7일이 지난 세션인가(#1980). 도는 것(작업·준비·검증 중), 사람을 기다리는 것, 시각을 모르는 것은 아니다.
+ * kept는 사람이 표시했거나(!) 아직 안 본 세션 id로, 이것도 지난 것으로 치지 않는다
+ */
+export function endedLongAgo(item: DeskItem, now: number, kept: ReadonlySet<string> = new Set()): boolean {
+  if (kept.has(item.id) || item.state === 'working' || item.state === 'booting') return false;
+  const { tone } = headStatus(item);
+  if (tone === 'warn' || tone === 'busy') return false;
+  const last = lastSignal(item);
+  return last !== undefined && now - last > STALE_FAILURE_MS;
+}
+
 /** 터미널 CLI가 사람을 부른 까닭. terminal.waiting(#920), 옛 서버의 개입 사유 문자열 차례로 본다 */
 export function attentionKind(item: DeskItem): 'permission' | 'question' | 'input' | 'approval' | 'idle' | undefined {
   if (item.terminal?.waiting) return item.terminal.waiting;
@@ -363,6 +386,33 @@ export const SIDE_AGENT_MAX = 4;
 export interface SideFold {
   open?: readonly string[];
   closed?: readonly string[];
+  /** 지난 세션 묶음을 편 스페이스 이름(#1980) */
+  past?: readonly string[];
+}
+
+/** 지난 세션 묶음을 가르는 데 쓰는 것 */
+export interface PastView {
+  /** 열린 칸의 세션 id. 접힌 묶음에 있어도 보인다 */
+  pinned: ReadonlySet<string>;
+  /** 표시했거나 아직 안 본 세션 id. 지난 것으로 치지 않는다 */
+  kept: ReadonlySet<string>;
+  now: number;
+}
+
+/** 스페이스 하나에서 보일 세션 줄(deskSessions 순서)과 지난 세션 줄 */
+export interface SideSpace {
+  shown: number[];
+  /** 「지난 세션 N개」의 N. 접었으면 숨긴 수, 폈으면 지난 세션 수. 0이면 그 줄이 없다 */
+  past: number;
+  open: boolean;
+}
+
+/** 끝난 지 7일이 지난 세션을 접는다(#1980). 고른 세션과 칸에 열린 세션은 접힌 묶음에 있어도 보인다. 차례는 그대로다 */
+export function sideSpace(sessions: readonly DeskItem[], space: Space, selected: number, fold: SideFold, view: PastView): SideSpace {
+  const past = space.sessions.filter((index) => endedLongAgo(sessions[index]!, view.now, view.kept));
+  const open = fold.past?.includes(space.name) === true;
+  const hidden = new Set(open ? [] : past.filter((index) => index !== selected && !view.pinned.has(sessions[index]!.id)));
+  return { shown: space.sessions.filter((index) => !hidden.has(index)), past: open ? past.length : hidden.size, open };
 }
 
 /** 사이드바 세션 아래에 보이는 서브에이전트: 줄로 그릴 것, 줄에 못 올린 수(more), 접어 둔 끝남 수(finished) */
@@ -390,21 +440,31 @@ export function sideAgents(item: DeskItem, fold: SideFold = {}): SideAgents | un
   return { agents, more, finished };
 }
 
-/** 사이드바에서 고를 수 있는 줄: 세션, 그리고 고른 세션이 든 스페이스의 세션 아래에 펴진 서브에이전트 */
+/** 사이드바에서 고를 수 있는 줄: 세션, 고른 세션이 든 스페이스의 세션 아래에 펴진 서브에이전트, 그 스페이스의 지난 세션 줄 */
 export interface SideTarget {
-  /** deskSessions 순서 */
+  /** deskSessions 순서. 지난 세션 줄이면 지금 고른 세션 */
   index: number;
   /** 서브에이전트 줄이면 그 id */
   agent?: string;
+  /** 지난 세션 줄이면 그 스페이스 이름 */
+  past?: string;
 }
 
-export function sideTargets(items: readonly DeskItem[], selected: number, fold: SideFold = {}): SideTarget[] {
+export function sideTargets(items: readonly DeskItem[], selected: number, fold: SideFold = {}, view: PastView = { pinned: new Set(), kept: new Set(), now: Date.now() }): SideTarget[] {
   const sessions = deskSessions(items);
-  const current = sessions[selected]?.projectName;
-  return sessions.flatMap((item, index) => [
-    { index },
-    ...(item.projectName === current ? (sideAgents(item, fold)?.agents ?? []).map((agent) => ({ index, agent: agent.id })) : []),
-  ]);
+  return deskSpaces(items).flatMap((space) => {
+    const current = space.sessions.includes(selected);
+    const { shown, past } = sideSpace(sessions, space, selected, fold, view);
+    // 지난 세션만 있는 다른 스페이스도 ↑↓로 갈 수 있게 첫 세션은 남긴다(고르면 보인다)
+    const reachable = shown.length ? shown : space.sessions.slice(0, 1);
+    return [
+      ...reachable.flatMap((index): SideTarget[] => [
+        { index },
+        ...(current ? (sideAgents(sessions[index]!, fold)?.agents ?? []).map((agent) => ({ index, agent: agent.id })) : []),
+      ]),
+      ...(current && past > 0 ? [{ index: selected, past: space.name }] : []),
+    ];
+  });
 }
 
 /**
@@ -420,7 +480,8 @@ export function sidebarRows(
   theme: Theme = DEFAULT_THEME,
   unseen: ReadonlySet<string> = new Set(),
   now: number = Date.now(),
-  side: { fold?: SideFold; agent?: string } = {},
+  /** past는 고른 줄이 지난 세션 줄일 때 그 스페이스 이름 */
+  side: { fold?: SideFold; agent?: string; past?: string } = {},
 ): SidebarRow[] {
   const sessions = deskSessions(items);
   const tails = titleTails(sessions);
@@ -445,7 +506,9 @@ export function sidebarRows(
     const head = `${open ? fg(theme, 'text') : ''} ${statusMark(space.status, theme)} ${open ? '\x1b[1m' : ''}${name}${RESET}`;
     rows.push({ text: spreadPlain(head, count, String(space.sessions.length).length, width), selected: false, space: space.name });
     if (!open) continue;
-    for (const index of space.sessions) {
+    const view: PastView = { pinned: new Set(slots.keys()), kept: new Set([...flagged, ...unseen]), now };
+    const listed = sideSpace(sessions, space, selected, side.fold ?? {}, view);
+    for (const index of listed.shown) {
       const item = sessions[index]!;
       const slot = slots.get(item.id);
       const flag = flagged.has(item.id) ? `${fg(theme, 'yellow')}!${RESET}` : '';
@@ -463,7 +526,7 @@ export function sidebarRows(
       const shown = sideAgents(item, side.fold);
       // 고른 서브에이전트 줄이 지금 보이면 그 줄이 고른 줄이다(세션 줄은 고른 줄이 아니다)
       const picked = index === selected && side.agent !== undefined && shown?.agents.some((agent) => agent.id === side.agent) ? side.agent : undefined;
-      rows.push({ text: spreadPlain(line, marks, marksWidth, width), selected: index === selected && picked === undefined, item: index });
+      rows.push({ text: spreadPlain(line, marks, marksWidth, width), selected: index === selected && picked === undefined && side.past !== space.name, item: index });
       const facts = branchLine(item, width, theme);
       if (facts) rows.push({ text: facts, selected: false, item: index });
       if (!shown) continue;
@@ -474,6 +537,7 @@ export function sidebarRows(
       });
       if (summary) rows.push({ text: fitAnsi(`   ${fg(theme, 'border')}└ ${RESET}${muted}${summary}${RESET}`, width), selected: false, item: index });
     }
+    if (listed.past > 0) rows.push({ text: fitAnsi(`   ${muted}${listed.open ? '▾' : '▸'} 지난 세션 ${listed.past}개${RESET}`, width), selected: side.past === space.name, past: space.name });
   }
   rows.push(folder);
   return rows;
