@@ -1,4 +1,4 @@
-import { readdir } from 'node:fs/promises';
+import { readdir, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { canCreatePullRequest, CheckpointStore, parseRemote } from '@jangseung/agent';
 import { loadProject, SpecError, type LoadedProject } from '@jangseung/spec';
@@ -39,6 +39,10 @@ export async function listProjects(): Promise<ProjectSummary[]> {
 
 /** 폴더 하나를 프로젝트 요약으로. studio.yaml이 없는 예제 폴더는 프로젝트가 아니다(등록한 폴더는 오류로 보여 준다) */
 async function summarize(id: string, dir: string, registered = false): Promise<ProjectSummary | undefined> {
+  if (registered) {
+    const problem = await folderProblem(dir);
+    if (problem) return { id, name: path.basename(dir), services: [], ...problem };
+  }
   try {
     const project = await loadProject(dir);
     return {
@@ -50,6 +54,20 @@ async function summarize(id: string, dir: string, registered = false): Promise<P
     if (!registered && error instanceof SpecError && error.message.startsWith('파일이 없습니다')) return undefined;
     return { id, name: registered ? path.basename(dir) : id, services: [], error: error instanceof Error ? error.message : String(error) };
   }
+}
+
+/**
+ * 등록한 자리에 폴더가 있는가. 없다고 확인한 것(경로가 없음, 폴더가 아닌 것이 있음)만 missing이고,
+ * 확인하지 못한 것(권한 등)은 없음으로 적지 않는다
+ */
+async function folderProblem(dir: string): Promise<{ error: string; missing?: true } | undefined> {
+  try {
+    if ((await stat(dir)).isDirectory()) return undefined;
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code !== 'ENOENT' && code !== 'ENOTDIR') return { error: `폴더를 확인하지 못했습니다(${code ?? '알 수 없는 오류'}): ${dir}` };
+  }
+  return { error: `폴더가 없습니다: ${dir}`, missing: true };
 }
 
 /** 등록한 폴더면 그 경로, 아니면 예제 폴더 아래 */

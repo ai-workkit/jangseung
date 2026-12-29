@@ -382,7 +382,7 @@ type ChangesCall = 'liveChanges';
 
 /** 실행 화면이 부르는 스튜디오 API(#895) */
 /** 폴더 열기가 부르는 스튜디오 API(#916) */
-type FolderCall = 'folders' | 'proposeFolder' | 'registerFolder';
+type FolderCall = 'folders' | 'proposeFolder' | 'registerFolder' | 'removeProject' | 'relinkProject';
 
 type RuntimeCall = 'sessionEvents' | 'setService' | 'boot' | 'previewUrl' | 'submission' | 'repository' | 'exploreQa' | 'startExploreQa' | 'stopExploreQa' | 'saveExploreQa' | 'artifactUrl';
 
@@ -1086,6 +1086,9 @@ export class DeskApp {
       case 'folder':
         void this.#folderEffect(effect.effect);
         return;
+      case 'project-remove':
+        void this.#removeProject(effect.id, effect.name);
+        return;
       case 'changes-open':
         this.#openChanges(effect.id, effect.title);
         return;
@@ -1267,6 +1270,7 @@ export class DeskApp {
         }
         return;
       case 'register': {
+        if (effect.relink) return this.#relinkProject(effect.relink, effect.path, effect.workspace);
         try {
           const result = await this.#call('registerFolder')(effect.path, effect.workspace);
           const name = this.#state.folder?.proposal?.detection.name ?? result.id;
@@ -1278,6 +1282,26 @@ export class DeskApp {
         }
         return;
       }
+    }
+  }
+
+  /** 등록에서 뺀 뒤 남은 목록으로 새 요청을 다시 연다. 거절되면 까닭만 알린다 */
+  async #removeProject(id: string, name: string): Promise<void> {
+    try {
+      await this.#call('removeProject')(id);
+      await this.#openPrompt(undefined, `‹${name}›을 목록에서 뺐습니다(폴더 안의 파일과 세션 기록은 남습니다)`);
+    } catch (error) {
+      this.#say(`‹${name}›을 빼지 못했습니다: ${messageOf(error)}`);
+    }
+  }
+
+  async #relinkProject(target: { id: string; name: string }, folder: string, workspace?: { test: readonly string[] }): Promise<void> {
+    try {
+      const result = await this.#call('relinkProject')(target.id, folder, workspace);
+      this.#state = { ...this.#state, folder: undefined };
+      await this.#openPrompt(result.id, `‹${target.name}›을 ${result.path}에 다시 이었습니다${result.written.length ? ` · 만든 파일 ${result.written.join(', ')}` : ''}`);
+    } catch (error) {
+      this.#patchFolder((state) => ({ ...state, sending: false, proposal: undefined, error: `다시 잇지 못했습니다: ${messageOf(error)}` }));
     }
   }
 
@@ -3295,26 +3319,29 @@ export class DeskApp {
       ]);
       // 등록한 내 프로젝트를 앞에, 저장소 예제를 뒤에 두고 고른 세션의 프로젝트로 시작한다(#945)
       const listed = promptProjects(
-        projects.filter((project) => !project.error).map((project) => ({ id: project.id, name: project.name, ...(project.folder ? { folder: project.folder } : {}) })),
+        // 설정이 틀린 프로젝트는 빼고, 폴더가 없어진 것은 빼거나 다시 이을 수 있게 남긴다
+        projects
+          .filter((project) => !project.error || project.missing)
+          .map((project) => ({ id: project.id, name: project.name, ...(project.folder ? { folder: project.folder } : {}), ...(project.missing ? { missing: true } : {}) })),
         this.#state.items,
         this.#state.selected,
       );
-      const usable = listed.projects.map((project) => ({ id: project.id, name: project.name }));
-      if (usable.length === 0) {
+      const choices = listed.projects;
+      if (choices.length === 0) {
         // 처음 쓰는 사람: 내 폴더를 프로젝트로 등록하는 화면을 바로 연다(#916)
         const effects: Effect[] = [];
-        this.#state = { ...openFolderScreen(this.#state, effects, 'prompt'), message: '열 수 있는 프로젝트가 없습니다. 내 폴더를 프로젝트로 등록합니다' };
+        this.#state = { ...openFolderScreen(this.#state, effects, 'prompt'), message: `${note ? `${note} · ` : ''}열 수 있는 프로젝트가 없습니다. 내 폴더를 프로젝트로 등록합니다` };
         for (const effect of effects) this.#apply(effect);
         this.#scheduleRender();
         return;
       }
-      const given = projectId ? usable.findIndex((project) => project.id === projectId) : -1;
+      const given = projectId ? choices.findIndex((project) => project.id === projectId && !project.missing) : -1;
       this.#state = {
         ...this.#state,
         message: note,
         prompt: {
-          step: usable.length === 1 || given >= 0 ? 'request' : 'project',
-          projects: usable,
+          step: (choices.length === 1 && !choices[0]!.missing) || given >= 0 ? 'request' : 'project',
+          projects: choices,
           projectIndex: given >= 0 ? given : listed.index,
           text: '',
           // 터미널로 띄울 수 없는 AI는 고를 수 없다(스튜디오가 거절한다)

@@ -317,6 +317,8 @@ export interface ProjectSummary {
   error?: string;
   /** 등록한 폴더(ADR-067)면 그 절대 경로. 예제 폴더 아래 프로젝트는 없다 */
   folder?: string;
+  /** 등록한 자리에 폴더가 없다고 확인했다(error와 함께). 설정이 틀렸거나 확인하지 못한 것은 아니다 */
+  missing?: boolean;
 }
 
 /** 원격 세션 브랜치에서 가져온 커밋 (리뷰어가 올린 커밋 등) */
