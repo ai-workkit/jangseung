@@ -52,3 +52,38 @@ export function redactCredentialShapes(value: string): string {
   for (const [pattern, replacement] of CREDENTIAL_PATTERNS) result = result.replace(pattern, replacement);
   return redactAssignments(result);
 }
+
+/** 조각을 이어 붙인 글에서는 줄 끝까지 먹는 authorization 규칙과 빈칸이 꼭 있어야 하는 Bearer 규칙을 그대로 쓸 수 없다 */
+const JOINED_PATTERNS: readonly RegExp[] = [
+  ...CREDENTIAL_PATTERNS.slice(0, -2).map(([pattern]) => pattern),
+  /\bBearer\s*[A-Za-z0-9._~+/=-]{8,}/gi,
+  /\b(?:authorization|x-api-key|api-key|proxy-authorization)\s*[:=]\s*(?:(?:Bearer|Basic|token)\s*)?\S+/gi,
+];
+
+/**
+ * 여러 조각을 빈칸 없이 이은 글에서 자격 증명 모양이 있는 범위를 돌려준다. partStarts는 조각이 시작하는 위치로, 낱말 경계처럼 본다.
+ * start는 찾은 자리(이름 포함), from~to(끝 제외)는 가릴 값이다
+ */
+export function credentialShapeRanges(text: string, partStarts: ReadonlySet<number>): Array<{ start: number; from: number; to: number }> {
+  const ranges: Array<{ start: number; from: number; to: number }> = [];
+  for (const source of JOINED_PATTERNS) {
+    const boundary = source.source.startsWith('\\b');
+    const pattern = new RegExp(boundary ? source.source.slice(2) : source.source, source.flags);
+    for (let found = pattern.exec(text); found; found = pattern.exec(text)) {
+      const at = found.index;
+      if (boundary && at > 0 && /\w/.test(text[at - 1]!) && !partStarts.has(at)) {
+        pattern.lastIndex = at + 1;
+        continue;
+      }
+      ranges.push({ start: at, from: at, to: at + found[0].length });
+    }
+  }
+  const head = new RegExp(ASSIGN_HEAD.source, ASSIGN_HEAD.flags);
+  const value = new RegExp(ASSIGN_VALUE.source, ASSIGN_VALUE.flags);
+  for (let found = head.exec(text); found; found = head.exec(text)) {
+    if (!SECRET_NAME.test(found[1]!)) continue;
+    value.lastIndex = head.lastIndex;
+    if (value.exec(text)) ranges.push({ start: found.index, from: head.lastIndex, to: value.lastIndex });
+  }
+  return ranges;
+}

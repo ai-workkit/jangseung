@@ -6,17 +6,19 @@
  * 상태의 글과 칸의 이어진 글을 먼저 가린 뒤 다시 그린다. 마지막에 그린 화면 전체를 한 번 더 가린다.
  */
 import { redactCredentials } from '@jangseung/agent';
-import { MIN_SECRET_LENGTH, Redactor, stripAnsi } from '@jangseung/sandbox';
+import { MIN_SECRET_LENGTH, parseDotenv, Redactor, stripAnsi } from '@jangseung/sandbox';
 import { redactCredentialShapes } from '@jangseung/sandbox/credential-shapes';
 import { pickDataPathIn } from '@jangseung/spec/data-dirs';
+import { readEnv } from '@jangseung/spec/env';
 import { randomBytes } from 'node:crypto';
-import { chmodSync, closeSync, constants, fchmodSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, closeSync, constants, existsSync, fchmodSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir, hostname, userInfo } from 'node:os';
-import path from 'node:path';
+import path, { isAbsolute, resolve } from 'node:path';
 import type { DeskState } from './keys';
 import { renderScreen, type PaneView } from './render';
 import { charWidth } from './screen';
 import { agentStatus, deskSessions, gateStatus } from './sidebar';
+import { maskWrapped, normalizedTexts } from './wrapped';
 
 export const NOTES_DIR = 'desk-notes';
 /** 메모 파일 하나의 상한. 읽기 전에 크기로 본다 */
@@ -100,6 +102,45 @@ function homeRedactor(env: NodeJS.ProcessEnv): (text: string) => string {
   };
 }
 
+/** 시크릿 파일 크기 상한. 읽기 전에 본다 */
+const MAX_SECRETS_BYTES = 1024 * 1024;
+
+/** 시크릿 파일이 설정돼 있는데 읽지 못했다. 불완전한 가림으로는 아무것도 저장하지 않는다 */
+export class SecretsFileError extends Error {
+  constructor() {
+    super('JANGSEUNG_SECRETS_FILE을 읽지 못해 가릴 값을 알 수 없습니다');
+  }
+}
+
+function readSecretsFile(file: string): Record<string, string> {
+  // 서버(resolveSecrets)처럼 링크를 따라간다. 막는 열기를 해 두지 않으면 FIFO에서 멈춘다
+  const fd = openSync(file, constants.O_RDONLY | constants.O_NONBLOCK);
+  try {
+    const stat = fstatSync(fd);
+    if (!stat.isFile() || stat.size > MAX_SECRETS_BYTES) throw new SecretsFileError();
+    return parseDotenv(readFileSync(fd, 'utf8'));
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/**
+ * 서버가 시크릿 파일에서 읽는 값. 상대 경로는 서버 프로세스의 작업 폴더 기준이다:
+ * `jangseung launch`는 jangseung 폴더, studio 패키지를 직접 띄우면 apps/studio다. 있는 것은 모두 읽는다
+ */
+function secretsFileValues(env: NodeJS.ProcessEnv, appRoot = process.cwd()): Array<[string, string]> {
+  const file = readEnv(env, 'JANGSEUNG_SECRETS_FILE');
+  if (!file) return [];
+  const candidates = isAbsolute(file) ? [file] : [resolve(appRoot, file), resolve(appRoot, 'apps', 'studio', file)];
+  const found = candidates.filter((candidate) => existsSync(candidate));
+  if (!found.length) throw new SecretsFileError();
+  try {
+    return found.flatMap((candidate) => Object.entries(readSecretsFile(candidate)).filter(([, value]) => value.length >= MIN_SECRET_LENGTH));
+  } catch {
+    throw new SecretsFileError();
+  }
+}
+
 /** 셸 프롬프트에 보이는 컴퓨터 이름과 `사용자@`. 이슈에 붙는 글이라 함께 가린다 */
 function machineRedactor(): (text: string) => string {
   const full = hostname();
@@ -114,23 +155,37 @@ function machineRedactor(): (text: string) => string {
   return (text) => hosts.reduce((result, pattern) => result.replace(pattern, '[컴퓨터]'), at ? text.replace(at, '[사용자]@') : text);
 }
 
-export function createNoteRedactor(env: NodeJS.ProcessEnv): NoteRedact {
-  const known = Object.entries(env).filter(([name, value]) => value !== undefined && value.length >= MIN_SECRET_LENGTH && SECRET_ENV_NAME.test(name) && !PATH_ENV_NAME.test(name)) as Array<[string, string]>;
+export function createNoteRedactor(env: NodeJS.ProcessEnv, options: { appRoot?: string } = {}): NoteRedact {
+  const known = Object.entries(env).filter(
+    ([name, value]) => value !== undefined && value.length >= MIN_SECRET_LENGTH && SECRET_ENV_NAME.test(name) && !PATH_ENV_NAME.test(name),
+  ) as Array<[string, string]>;
+  known.push(...secretsFileValues(env, options.appRoot));
   const values = new Redactor(known);
   const home = homeRedactor(env);
   const machine = machineRedactor();
-  return (text) => {
+  const bare = (value: string) => value.replace(/\s+/g, '');
+  const secrets = new Redactor(known.map(([name, value]) => [name, bare(value)] as [string, string]).filter(([, value]) => value.length >= MIN_SECRET_LENGTH));
+  const needles = [
+    ...known.flatMap(([, value]) => [value, encodeURIComponent(value), Buffer.from(value).toString('base64').replace(/=+$/, '')]),
+    env.HOME ?? '',
+  ]
+    .map(bare)
+    .filter((needle) => needle.length >= MIN_SECRET_LENGTH);
+
+  const redact = ((text: string) => {
     try {
       let result = stripAnsi(text).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '');
-      result = redactCredentials(values.redact(result));
+      result = redactCredentials(values.redact(maskWrapped(result.split('\n'), needles).join('\n')));
       result = redactCredentialShapes(result).replace(CUT_SHAPES, '***');
       result = machine(home(result));
-      // 앞이 잘려 끝 표시만 남은 키 본문은 모양으로 가릴 수 없다
+      // 되돌려 가리지 못한 조각(인코딩한 값 등)이 정규화 판본에 보이면 남기지 않는다
+      if (normalizedTexts(result.split('\n')).some((joined) => secrets.redact(joined) !== joined)) return undefined;
       return /PRIVATE KEY-----/.test(result) ? undefined : result;
     } catch {
       return undefined;
     }
-  };
+  }) satisfies NoteRedact;
+  return redact;
 }
 
 // ── 화면 글 ──

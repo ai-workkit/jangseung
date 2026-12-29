@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { notes } from '../commands/notes';
-import { createNoteStore, listNotes, MAX_NOTE_BYTES, noteIssueText, readNote, type NewDeskNote } from './notes';
+import { createNoteRedactor, createNoteStore, listNotes, MAX_NOTE_BYTES, noteIssueText, readNote, type NewDeskNote } from './notes';
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -130,5 +130,28 @@ describe('jangseung notes', () => {
     expect(run([], config).out + run(['show', id], config).out).not.toMatch(/\x1b|\x07/);
     expect(readFileSync(path.join(config, 'jangseung', 'desk-notes', `${id}.json`), 'utf8')).toContain('글');
     expect(noteIssueText(readNote(path.join(config, 'jangseung'), id)!)).toContain('지움');
+  });
+});
+
+describe('나뉜 값의 정규화 판본(#1982)', () => {
+  const KNOWN = 'Mv3xTq8nZr5kLw2pBd7sHf4jCy9g';
+  const redact = createNoteRedactor({ SERVICE_API_TOKEN: KNOWN });
+
+  it('테두리 없는 두 단과 가득 찬 줄 뒤의 들여쓰기', () => {
+    const columns = redact(`  ${KNOWN.slice(0, 12)}    왼쪽 옆의 설명\n  ${KNOWN.slice(12)}    다음 설명`)!;
+    expect(columns).not.toContain(KNOWN.slice(12));
+    expect(columns).toContain('왼쪽 옆의 설명');
+    const full = redact(`value ${KNOWN.slice(0, 12)}     ${KNOWN.slice(12)} end`)!;
+    expect(full).not.toContain(KNOWN.slice(12));
+  });
+
+  it('나뉜 비밀 이름의 대입과 Authorization 값', () => {
+    const out = redact(`│ password = Zk4pQw9 │\n│ rT2mVx7LbN       │\n│ Authorization: Basic dXNlcjpw │\n│ YXNzd29yZHZhbHVl │`)!;
+    for (const piece of ['Zk4pQw9', 'rT2mVx7LbN', 'dXNlcjpw', 'YXNzd29yZHZhbHVl']) expect(out).not.toContain(piece);
+  });
+
+  it('위치를 되돌릴 수 없는 인코딩 조각이 보이면 그 글을 남기지 않는다', () => {
+    const encoded = Buffer.from(`user:${KNOWN}`).toString('base64');
+    expect(redact(`  ${encoded.slice(0, 16)}\n     ${encoded.slice(16)}`)).toBeUndefined();
   });
 });

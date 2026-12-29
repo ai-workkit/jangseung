@@ -295,7 +295,7 @@ export interface DeskLayoutStore {
 
 export interface DeskAppOptions {
   /** 메모(#1982, 앞글쇠 다음 b)를 남길 곳. version은 jangseung 판, env는 가릴 비밀 값과 홈 경로를 읽는다. 없으면 남기지 않는다 */
-  notes?: { store: DeskNoteStore; version?: string; env?: NodeJS.ProcessEnv };
+  notes?: { store: DeskNoteStore; version?: string; env?: NodeJS.ProcessEnv; appRoot?: string };
   /** 쓰던 요청 글을 남기는 곳(실제로는 desk-drafts.json). 없으면 남기지 않는다 */
   draftStore?: DeskDraftStore;
   /** 쓰던 글 저장을 미루는 시간(ms). 기본 300 */
@@ -543,7 +543,7 @@ export async function desk(options: DeskOptions, env: NodeJS.ProcessEnv = proces
     ...(config.prefix ? { prefix: config.prefix } : {}),
     layoutStore: { load: () => loadDeskLayout(dir), save: (layout) => saveDeskLayout(dir, layout) },
     draftStore: createDraftStore(dir),
-    notes: { store: createNoteStore(dir), version: cliVersion(join(import.meta.dirname, '../../../..')), env },
+    notes: { store: createNoteStore(dir), appRoot: join(import.meta.dirname, '../../../..'), version: cliVersion(join(import.meta.dirname, '../../../..')), env },
     commentStore: { load: (id) => loadComments(dir, id), save: (id, comments) => saveComments(dir, id, comments) },
     warnings,
     execDir: deskExecDir(env),
@@ -643,7 +643,10 @@ export class DeskApp {
   readonly #draftApplied = new Map<string, string>();
   readonly #commentStore: DeskCommentStore;
   readonly #noteOptions: DeskAppOptions['notes'];
-  readonly #redact: NoteRedact | undefined;
+  /** 메모 입력을 열 때마다 새로 만든다(시크릿 파일은 바뀔 수 있다) */
+  #redact: NoteRedact | undefined;
+  /** 이번 메모를 남기지 못하는 까닭 */
+  #noteBlocked: string | undefined;
   /** 메모 입력을 연 때의 화면과 상태(#1982) */
   #noteCapture: Omit<NewDeskNote, 'text'> | undefined;
   /** 배치를 저장하지 못한 것을 이미 알렸다(같은 알림을 되풀이하지 않는다) */
@@ -716,7 +719,6 @@ export class DeskApp {
     this.#draftMaxBytes = options.draftMaxBytes ?? MAX_DRAFT_BYTES;
     this.#commentStore = options.commentStore ?? memoryComments();
     this.#noteOptions = options.notes;
-    this.#redact = options.notes ? createNoteRedactor(options.notes.env ?? process.env) : undefined;
     this.#spawnShell = options.spawnShell ?? spawnWithNodePty;
     this.#shellEnv = options.shellEnv ?? process.env;
     this.#shellCwd = options.shellCwd ?? process.cwd();
@@ -980,8 +982,19 @@ export class DeskApp {
   #captureNote(): void {
     this.#noteCapture = undefined;
     const notes = this.#noteOptions;
-    const redact = this.#redact;
-    if (!notes || !redact) return;
+    this.#noteBlocked = undefined;
+    this.#redact = undefined;
+    if (!notes) return;
+    let redact: NoteRedact;
+    try {
+      redact = createNoteRedactor(notes.env ?? process.env, { ...(notes.appRoot ? { appRoot: notes.appRoot } : {}) });
+    } catch (error) {
+      // 가릴 값을 다 알지 못하면 아무것도 뜨지 않는다
+      this.#noteBlocked = messageOf(error);
+      this.#say(`이 메모는 저장하지 않습니다: ${this.#noteBlocked}`);
+      return;
+    }
+    this.#redact = redact;
     const size = this.#io.size();
     const state = this.#state;
     let screenText: string[];
@@ -1006,7 +1019,7 @@ export class DeskApp {
     const capture = this.#noteCapture;
     this.#noteCapture = undefined;
     if (!this.#noteOptions || !this.#redact || !capture) {
-      this.#say('메모를 남길 곳이 없습니다');
+      this.#say(this.#noteBlocked ? `메모를 남기지 않았습니다: ${this.#noteBlocked}` : '메모를 남길 곳이 없습니다');
       return;
     }
     try {

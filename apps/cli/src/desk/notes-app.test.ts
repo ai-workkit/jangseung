@@ -1,6 +1,6 @@
 /** desk에서 앞글쇠 b로 남기는 메모(#1982): 키, 담는 것, 가림. 저장은 가짜 저장소로 받는다 */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { hostname, tmpdir, userInfo } from 'node:os';
 import path from 'node:path';
 import { DeskApp, type DeskAppOptions, type DeskClient, type DeskIo } from './desk';
@@ -19,7 +19,7 @@ const item = (id: string, patch: Partial<DeskItem> = {}): DeskItem => ({ kind: '
 
 function setup(items: DeskItem[] = [item('a')], size = { cols: 120, rows: 30 }, options: DeskAppOptions = {}) {
   const sent: Array<[string, string]> = [];
-  let emit: ((id: string, message: DeskTerminalMessage) => void) | undefined;
+  const emits = new Map<string, (id: string, message: DeskTerminalMessage) => void>();
   const client = {
     agents: async () => ({ items }),
     projects: async () => [{ id: 'p1', name: 'shop' }],
@@ -31,8 +31,10 @@ function setup(items: DeskItem[] = [item('a')], size = { cols: 120, rows: 30 }, 
     resize: async () => {},
     input: async (id: string, data: string) => void sent.push([id, data]),
     stream: (ids: readonly string[], onMessage: (id: string, message: DeskTerminalMessage) => void, signal: AbortSignal) => {
-      emit = onMessage;
-      for (const id of ids) onMessage(id, { kind: 'status', state: 'open' });
+      for (const id of ids) {
+        emits.set(id, onMessage);
+        onMessage(id, { kind: 'status', state: 'open' });
+      }
       return new Promise<void>((resolve) => signal.addEventListener('abort', () => resolve()));
     },
   } as unknown as DeskClient;
@@ -71,8 +73,8 @@ function setup(items: DeskItem[] = [item('a')], size = { cols: 120, rows: 30 }, 
     async open() {
       await type('\x02\r');
     },
-    async data(text: string) {
-      emit!('a', { kind: 'data', data: Buffer.from(text).toString('base64') });
+    async data(text: string, id = 'a') {
+      emits.get(id)!(id, { kind: 'data', data: Buffer.from(text).toString('base64') });
       await vi.advanceTimersByTimeAsync(60);
     },
     async note(text = '이상함') {
@@ -274,5 +276,142 @@ describe('desk 메모(#1982)', () => {
       const note = await ctx.note();
       expect(note.screenText.join('\n')).not.toContain('MIIEvQIBADAN');
     });
+  });
+});
+
+/** 앞뒤 어느 조각이든(4글자 이상) 남아 있지 않은가. 줄바꿈 자리의 짧은 뒷조각까지 본다 */
+function remains(text: string, ...pieces: string[]): string[] {
+  return pieces.filter((piece) => text.includes(piece));
+}
+
+describe('CLI가 여백·테두리 안에서 나눈 값(#1982)', () => {
+  // 모양이 있는 토큰을 셋으로 나눈다. 첫 조각은 접두만 걸리고 뒷조각은 모양이 없다
+  const pieces = [TOKEN.slice(0, 14), TOKEN.slice(14, 26), TOKEN.slice(26)] as const;
+  const knownPieces = [KNOWN.slice(0, 11), KNOWN.slice(11, 20), KNOWN.slice(20)] as const;
+  const all = [BODY.slice(10, 22), BODY.slice(22), pieces[1], pieces[2], ...knownPieces];
+
+  async function capture(data: string, size = { cols: 120, rows: 30 }) {
+    const ctx = setup([item('a')], size);
+    await ctx.open();
+    await ctx.data(data);
+    return (await ctx.note()).screenText.join('\n');
+  }
+
+  it('오른쪽 여백과 들여쓰기', async () => {
+    const screen = await capture(
+      `  Here is the token ${pieces[0]}\r\n     ${pieces[1]}\r\n     ${pieces[2]} done\r\n\r\n  value ${knownPieces[0]}\r\n     ${knownPieces[1]}\r\n     ${knownPieces[2]}\r\n`,
+    );
+    expect(remains(screen, ...all)).toEqual([]);
+    expect(screen).toContain('Here is the token');
+    expect(screen).toContain('done');
+  });
+
+  it('테두리 상자', async () => {
+    const row = (text: string) => `│ ${text.padEnd(40)} │\r\n`;
+    const screen = await capture(`╭${'─'.repeat(42)}╮\r\n${row(`토큰은 ${pieces[0]}`)}${row(pieces[1])}${row(pieces[2])}${row(`비밀 ${knownPieces[0]}`)}${row(knownPieces[1])}${row(knownPieces[2])}╰${'─'.repeat(42)}╯\r\n`);
+    expect(remains(screen, ...all)).toEqual([]);
+    expect(screen).toContain('토큰은');
+  });
+
+  it('2분할: 옆 칸 경계와 같은 줄에 놓여도 조각이 남지 않는다', async () => {
+    const ctx = setup([item('a'), item('b')], { cols: 120, rows: 30 });
+    await ctx.open();
+    await ctx.type('\x02l');
+    await ctx.type('\x022');
+    await ctx.type('\x02\x1b[B');
+    await ctx.type('\r');
+    const row = (text: string) => `│ ${text.padEnd(30)} │\r\n`;
+    const boxed = `${row(pieces[0])}${row(pieces[1])}${row(pieces[2])}`;
+    await ctx.data(boxed, 'a');
+    await ctx.data(`  ${knownPieces[0]}\r\n  ${knownPieces[1]}\r\n  ${knownPieces[2]}\r\n`, 'b');
+    const note = await ctx.note();
+    const screen = note.screenText.join('\n');
+    expect(note.screen).toBe('칸 화면(2칸)');
+    // 두 칸의 글이 모두 화면에 있다
+    expect(screen.split('\n').some((line) => line.includes('│ *') && line.split('│').length >= 4)).toBe(true);
+    expect(remains(screen, ...all)).toEqual([]);
+  });
+
+  it('홈 경로가 여백 안에서 나뉘어도 남지 않는다', async () => {
+    const screen = await capture(`  cwd /Users/test\r\n  er-home/project\r\n`);
+    expect(remains(screen, 'er-home', '/Users/test')).toEqual([]);
+  });
+
+  it('평범한 글은 그대로 남는다', async () => {
+    const lines = [
+      '  주문 화면을 고쳤습니다. 다음으로 테스트를 돌립니다',
+      '  apps/cli/src/desk/notes.ts 를 읽었습니다',
+      '  the task-management and risk-assessment modules',
+      '  were updated in this change without problems',
+      '│ 파일            │ 줄 수 │',
+      '│ desk.ts         │  3773 │',
+      '  const total = items.reduce((sum, item) => sum + item.price, 0);',
+      '  a1b2c3d4e5f6a7b8c9d0a1b2c3d4e5f6a7b8c9d0',
+      '  ok 12 passed',
+    ];
+    const screen = await capture(`${lines.join('\r\n')}\r\n`);
+    for (const line of lines) expect(screen).toContain(line.trim());
+    expect(screen).not.toContain('***');
+  });
+});
+
+describe('시크릿 파일의 값(#1982)', () => {
+  const FILE_VALUE = 'Rk9wTq3LmZv7Xc2NbYd5Hs8Jf';
+  const SHORT = 'abc123';
+  const dir = () => {
+    const made = mkdtempSync(path.join(tmpdir(), 'desk-secrets-'));
+    dirs.push(made);
+    return made;
+  };
+
+  async function run(env: Record<string, string>, appRoot?: string) {
+    const saved: NewDeskNote[] = [];
+    const custom = setup([item('a', { title: `주문 ${FILE_VALUE}` })], { cols: 120, rows: 30 }, {
+      notes: { store: { save: (note) => (saved.push(note), 'note-1') }, env: { HOME, ...env }, ...(appRoot ? { appRoot } : {}) },
+    });
+    await custom.open();
+    await custom.data(`key ${FILE_VALUE} ${SHORT}\r\n`);
+    await custom.type('\x02b');
+    await custom.type(`값 ${FILE_VALUE}`);
+    await custom.type('\r');
+    return { saved, screen: custom.screen(), sent: custom.sent };
+  }
+
+  it.each(['JANGSEUNG_SECRETS_FILE', 'B_STUDIO_SECRETS_FILE'])('%s의 값을 가린다(짧은 값은 서버처럼 값으로 치지 않는다)', async (name) => {
+    const file = path.join(dir(), 'secrets.env');
+    writeFileSync(file, `# 주석\nexport PAYMENT_KEY="${FILE_VALUE}"\nPIN=${SHORT}\n`);
+    const { saved } = await run({ [name]: file });
+    expect(saved).toHaveLength(1);
+    expect(leaks(JSON.stringify(saved[0]), FILE_VALUE)).toBeUndefined();
+    expect(saved[0]!.screenText.join('\n')).toContain(SHORT);
+  });
+
+  it('상대 경로는 서버처럼 jangseung 폴더(launch) 또는 apps/studio(직접 띄움) 기준이다', async () => {
+    for (const under of ['', 'apps/studio']) {
+      const root = dir();
+      mkdirSync(path.join(root, under), { recursive: true });
+      writeFileSync(path.join(root, under, 'my-secrets.env'), `K=${FILE_VALUE}\n`);
+      const { saved } = await run({ JANGSEUNG_SECRETS_FILE: 'my-secrets.env' }, root);
+      expect(saved, under).toHaveLength(1);
+      expect(leaks(JSON.stringify(saved[0]), FILE_VALUE), under).toBeUndefined();
+    }
+  });
+
+  it.each([
+    ['없는 파일', () => path.join(dir(), 'none.env')],
+    ['폴더', () => dir()],
+    [
+      '상한을 넘는 파일',
+      () => {
+        const file = path.join(dir(), 'big.env');
+        writeFileSync(file, `K=${'x'.repeat(1024 * 1024 + 1)}\n`);
+        return file;
+      },
+    ],
+  ])('설정돼 있는데 읽지 못하면(%s) 아무것도 저장하지 않고 알린다', async (_label, make) => {
+    const { saved, screen, sent } = await run({ JANGSEUNG_SECRETS_FILE: make() });
+    expect(saved).toEqual([]);
+    expect(screen).toContain('JANGSEUNG_SECRETS_FILE을 읽지 못해');
+    expect(sent).toEqual([]);
   });
 });
