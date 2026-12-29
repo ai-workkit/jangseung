@@ -22,19 +22,15 @@ async function registryFile(count: number): Promise<{ file: string; ids: string[
 }
 
 describe('등록 파일 쓰기(임시 이름이 프로세스마다 겹치지 않는다)', () => {
-  it('같은 파일에 동시에 여러 번 쓰면 임시 이름이 겹치지 않아 모두 성공하고, 남은 .tmp 없이 하나의 온전한 내용만 남는다', async () => {
+  it('같은 파일에 동시에 여러 번 쓰면 임시 이름이 겹치지 않아 모두 성공하고, 남은 .tmp 없이 뺀 것이 모두 반영된다', async () => {
     const { file, ids } = await registryFile(30);
 
     // 옛 이름(`${file}.<pid>.tmp`)이면 같은 임시 파일에 겹쳐 써 rename이 ENOENT로 실패한다
     await expect(Promise.all(ids.map((id) => unregisterProject(id, file)))).resolves.toBeDefined();
 
     expect((await readdir(path.dirname(file))).filter((name) => name.endsWith('.tmp'))).toEqual([]);
-    const saved = await readRegistry(file);
-    expect(saved.length).toBeGreaterThan(0);
-    for (const entry of saved) {
-      expect(entry.path).toMatch(/^\/tmp\/p-\d+$/);
-      expect(ids).toContain(entry.id);
-    }
+    // 읽기-고치기-쓰기가 한 줄로 서므로 앞의 빼기를 뒤의 쓰기가 되살리지 않는다
+    expect(await readRegistry(file)).toEqual([]);
   });
 });
 

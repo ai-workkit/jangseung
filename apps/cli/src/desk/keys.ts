@@ -97,14 +97,15 @@ const HELP_SCROLL: Record<string, number> = {
 };
 
 /**
- * 새 요청의 프로젝트 목록과 처음 고를 줄(#945). 등록한 내 프로젝트(folder가 있다)를 앞에, 저장소 예제를 뒤에 둔다.
- * 처음 줄은 사이드바에서 고른 세션의 프로젝트, 없으면 등록한 첫 프로젝트다
+ * 새 요청의 프로젝트 목록과 처음 고를 줄(#945). 등록한 내 프로젝트(folder가 있다)를 앞에, 폴더가 없어진 것(missing)을 그다음, 저장소 예제를 뒤에 둔다.
+ * 처음 줄은 사이드바에서 고른 세션의 프로젝트, 없으면 첫 프로젝트다. 폴더가 없는 것은 처음 줄로 고르지 않는다
  */
-export function promptProjects<T extends { id: string; name: string; folder?: string }>(projects: readonly T[], items: readonly DeskItem[], selected: number): { projects: T[]; index: number } {
-  const ordered = [...projects.filter((project) => project.folder), ...projects.filter((project) => !project.folder)];
+export function promptProjects<T extends { id: string; name: string; folder?: string; missing?: boolean }>(projects: readonly T[], items: readonly DeskItem[], selected: number): { projects: T[]; index: number } {
+  const mine = projects.filter((project) => project.folder);
+  const ordered = [...mine.filter((project) => !project.missing), ...mine.filter((project) => project.missing), ...projects.filter((project) => !project.folder)];
   const current = deskSessions(items)[selected]?.projectName;
-  const byName = current ? ordered.findIndex((project) => project.name === current) : -1;
-  return { projects: ordered, index: Math.max(0, byName) };
+  const byName = current ? ordered.findIndex((project) => !project.missing && project.name === current) : -1;
+  return { projects: ordered, index: byName >= 0 ? byName : Math.max(0, ordered.findIndex((project) => !project.missing)) };
 }
 
 export const SHELL_TAKEN = '이 칸에는 셸이 돌고 있습니다. 다른 칸을 고르거나 Ctrl-b x로 셸을 끝낸 뒤 엽니다';
@@ -115,8 +116,10 @@ export const BROWSING = '사이드바 고르는 중: ↑↓ 옮기기 · →← 
 export interface PromptState {
   step: 'project' | 'request';
   /** 고를 프로젝트. 프로젝트 고르기의 끝 줄(projects.length)은 "+ 폴더 열기"다(#916) */
-  projects: Array<{ id: string; name: string }>;
+  projects: Array<{ id: string; name: string; folder?: string; missing?: boolean }>;
   projectIndex: number;
+  /** 고른 프로젝트를 등록에서 뺄지 묻는 중 */
+  removing?: boolean;
   text: string;
   /** 'rules'(규칙대로), 직접 고를 백엔드, 또는 `백엔드@계정id`(#885) */
   choices: string[];
@@ -277,6 +280,7 @@ export type Effect =
   | { type: 'prompt' }
   | { type: 'preview'; text: string }
   | { type: 'submit'; projectId: string; request: string; choice: string; allowCheckChanges?: true }
+  | { type: 'project-remove'; id: string; name: string }
   | { type: 'session'; action: SessionAction; id: string }
   | { type: 'rename'; id: string; label: string }
   /** 사용량을 읽는다(#889). refresh면 스튜디오에 다시 읽기를 청하고, 아니면 받은 지 오래됐을 때만 묻는다 */
@@ -1262,6 +1266,15 @@ function copyKey(state: DeskState, key: string, effects: Effect[]): DeskState {
 
 function promptKey(state: DeskState, key: string, effects: Effect[]): DeskState {
   const prompt = state.prompt!;
+  if (prompt.removing) {
+    // 한 번 묻는다: y만 빼고 다른 키는 그만둔다
+    const project = prompt.projects[prompt.projectIndex];
+    if (project && (key === 'y' || key === 'Y')) {
+      effects.push({ type: 'project-remove', id: project.id, name: project.name });
+      return { ...state, prompt: undefined, message: `‹${project.name}›을 빼는 중…` };
+    }
+    return { ...state, prompt: { ...prompt, removing: false } };
+  }
   if (key === ESC || key === '\x03') return { ...state, prompt: undefined, message: '새 요청을 닫았습니다' };
   // Ctrl-t: 이 요청의 확인 선언 변경 허용(#916, ADR-164)
   if (key === '\x14') return { ...state, prompt: { ...prompt, allowCheckChanges: !prompt.allowCheckChanges } };
@@ -1270,9 +1283,14 @@ function promptKey(state: DeskState, key: string, effects: Effect[]): DeskState 
     // 끝 줄(projects.length)은 "+ 폴더 열기"다(#916)
     if (key === DOWN || key === DOWN_APP) return { ...state, prompt: { ...prompt, projectIndex: Math.min(prompt.projects.length, prompt.projectIndex + 1) } };
     if (key === '\r' && prompt.projectIndex >= prompt.projects.length) return openFolderScreen({ ...state, prompt: undefined }, effects, 'prompt');
-    if (key === '\r' && prompt.projects[prompt.projectIndex]) return { ...state, prompt: { ...prompt, step: 'request' } };
+    const picked = prompt.projects[prompt.projectIndex];
+    if (key === '\r' && picked) return picked.missing ? state : { ...state, prompt: { ...prompt, step: 'request' } };
+    // 등록한 폴더만 빼거나 다시 잇는다(예제에는 folder가 없다)
+    if (key === 'x' && picked?.folder) return { ...state, prompt: { ...prompt, removing: true } };
+    if (key === 'm' && picked?.folder) return openFolderScreen({ ...state, prompt: undefined }, effects, 'prompt', { id: picked.id, name: picked.name });
     return state;
   }
+  if (key === UP || key === UP_APP) return { ...state, prompt: { ...prompt, step: 'project' } };
   if (key === '\t') return { ...state, prompt: { ...prompt, choice: (prompt.choice + 1) % Math.max(1, prompt.choices.length) } };
   if (key === '\r') {
     const request = prompt.text.trim();
@@ -1304,11 +1322,11 @@ function promptKey(state: DeskState, key: string, effects: Effect[]): DeskState 
 }
 
 /** 폴더 열기 화면을 연다(#916). 덮는 화면은 하나만 둔다. 홈 폴더 목록은 desk가 받아 채운다 */
-export function openFolderScreen(state: DeskState, effects: Effect[], from?: 'prompt'): DeskState {
+export function openFolderScreen(state: DeskState, effects: Effect[], from?: 'prompt', relink?: { id: string; name: string }): DeskState {
   if (state.plans) effects.push({ type: 'plans', effect: { type: 'close' } });
   if (state.fleets) effects.push({ type: 'fleets', effect: { type: 'close' } });
   if (state.runtime) effects.push({ type: 'runtime', effect: { type: 'close' } });
-  const opened = openFolder(from);
+  const opened = openFolder(from, relink);
   for (const effect of opened.effects) effects.push({ type: 'folder', effect });
   return { ...state, folder: opened.state, prompt: undefined, settings: undefined, records: undefined, detail: undefined, requirements: undefined, plans: undefined, fleets: undefined, runtime: undefined, changes: undefined };
 }

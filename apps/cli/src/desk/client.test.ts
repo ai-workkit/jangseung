@@ -154,6 +154,15 @@ describe('스튜디오 손님', () => {
     expect(seen[0]!.url).toBe('/api/ai-accounts');
   });
 
+  it('등록에서 빼기와 다시 잇기 API를 부른다', async () => {
+    handler = (_req, res) => res.end(JSON.stringify({ id: 'p1', path: '/new', written: [], excluded: false }));
+    const client = new StudioClient({ origin, token: 't' });
+    await client.removeProject('p 1');
+    await client.relinkProject('p1', '/new', { test: ['true'] });
+    expect(seen.map((entry) => `${entry.method} ${entry.url}`)).toEqual(['DELETE /api/projects/p%201', 'POST /api/projects/p1/relink']);
+    expect(JSON.parse(seen[1]!.body)).toEqual({ path: '/new', workspace: { test: ['true'] } });
+  });
+
   it('기록 화면과 세션 자세히가 쓰는 API를 부른다(#891)', async () => {
     handler = (req, res) => {
       if (req.url?.includes('/checkpoints/abc') && req.method === 'GET') return res.end(JSON.stringify({ patch: 'diff --git a/x b/x' }));

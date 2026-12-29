@@ -729,6 +729,16 @@ export class StudioClient {
     return this.#request('POST', '/api/projects/open', { path: folder, apply: true, ...(workspace ? { workspace } : {}) });
   }
 
+  /** 등록한 프로젝트를 목록에서 뺀다. 폴더 안의 파일과 세션 기록은 남는다 */
+  removeProject(id: string): Promise<{ id: string; path: string }> {
+    return this.#request('DELETE', `/api/projects/${encodeURIComponent(id)}`);
+  }
+
+  /** 등록한 프로젝트를 새 폴더에 다시 잇는다(id 유지) */
+  relinkProject(id: string, folder: string, workspace?: { test: readonly string[] }): Promise<{ id: string; path: string; written: string[]; excluded: boolean }> {
+    return this.#request('POST', `/api/projects/${encodeURIComponent(id)}/relink`, { path: folder, ...(workspace ? { workspace } : {}) });
+  }
+
   // ─── 탐색형 QA(#916): 웹 화면 탭의 QA가 쓰던 API 그대로. 상태는 GET으로 받는다 ───
 
   /** 지금 도는(또는 마지막으로 끝난) 실행. 없으면 null */

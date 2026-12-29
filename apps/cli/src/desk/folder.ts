@@ -69,6 +69,8 @@ export interface FolderState {
   sending?: boolean;
   /** 새 요청(Ctrl-b n)의 프로젝트 고르기에서 왔다. 등록하면 그 프로젝트로 새 요청을 이어 연다 */
   from?: 'prompt';
+  /** 새로 등록하는 것이 아니라 이 프로젝트를 고른 폴더에 다시 잇는다(id 유지) */
+  relink?: { id: string; name: string };
   /** 코드·테스트만 등록(#946)에서 고른 줄. 후보 수와 같으면 직접 쓰기 줄이다. 없으면 첫 줄(후보가 없으면 직접 쓰기) */
   pick?: number;
   /** 직접 쓰기 줄에 친 테스트 명령 */
@@ -83,7 +85,7 @@ export type FolderEffect =
   /** 이 폴더를 열면 무엇을 할지 묻는다(아직 쓰지 않는다) */
   | { type: 'propose'; path: string }
   /** 파일을 쓰고 등록한다. workspace는 코드·테스트만 등록(#946)에서 고른 테스트 명령이다 */
-  | { type: 'register'; path: string; workspace?: { test: string[] } }
+  | { type: 'register'; path: string; workspace?: { test: string[] }; relink?: { id: string; name: string } }
   | { type: 'close' };
 
 const ESC = '\x1b';
@@ -92,8 +94,8 @@ const DOWN = ['\x1b[B', '\x1bOB'];
 const BACKSPACE = ['\x7f', '\b'];
 const ENTER = ['\r', '\n'];
 
-export function openFolder(from?: 'prompt'): { state: FolderState; effects: FolderEffect[] } {
-  return { state: { text: '', listed: '', loading: true, row: -1, seed: true, ...(from ? { from } : {}) }, effects: [{ type: 'list', path: '' }] };
+export function openFolder(from?: 'prompt', relink?: { id: string; name: string }): { state: FolderState; effects: FolderEffect[] } {
+  return { state: { text: '', listed: '', loading: true, row: -1, seed: true, ...(from ? { from } : {}), ...(relink ? { relink } : {}) }, effects: [{ type: 'list', path: '' }] };
 }
 
 /** 입력의 폴더 부분: 끝이 /면 그 폴더, 아니면 마지막 / 앞(뿌리는 /). / 가 없으면 빈 경로(홈)다 */
@@ -182,9 +184,19 @@ export function registrable(proposal: FolderProposalView): boolean {
   return proposal.registeredId !== undefined || proposal.detection.hasSpec || proposal.files.length > 0;
 }
 
+/** 다시 잇기에서 고른 폴더가 다른 프로젝트의 것이면 그 id */
+function takenBy(state: FolderState, proposal: FolderProposalView): string | undefined {
+  return state.relink && proposal.registeredId !== state.relink.id ? proposal.registeredId : undefined;
+}
+
 /** 코드·테스트만 등록을 고를 단계인가(#946): 바로 등록할 수 없고 스튜디오가 제안을 줬다 */
 function workspaceOf(proposal: FolderProposalView): WorkspaceSuggestionView | undefined {
   return registrable(proposal) ? undefined : proposal.detection.workspace;
+}
+
+/** 등록(또는 다시 잇기) 할 일 */
+function register(state: FolderState, proposal: FolderProposalView, test?: string[]): FolderEffect {
+  return { type: 'register', path: proposal.detection.folder, ...(test ? { workspace: { test } } : {}), ...(state.relink ? { relink: state.relink } : {}) };
 }
 
 /** 고른 줄. 후보가 없으면 직접 쓰기 줄(0)이다 */
@@ -210,7 +222,7 @@ function workspaceKey(state: FolderState, proposal: FolderProposalView, workspac
   if (ENTER.includes(key) || (!onCustom && (key === 'y' || key === 'Y'))) {
     const test = chosenTest(state, workspace);
     if (!test) return state;
-    effects.push({ type: 'register', path: proposal.detection.folder, workspace: { test } });
+    effects.push(register(state, proposal, test));
     return { ...state, sending: true };
   }
   if (!onCustom) return state;
@@ -231,8 +243,8 @@ export function folderKey(state: FolderState, key: string): { state: FolderState
     if (key === ESC) return { state: { ...state, proposal: undefined, pick: undefined, custom: undefined }, effects };
     const workspace = workspaceOf(proposal);
     if (workspace) return { state: workspaceKey(state, proposal, workspace, key, effects), effects };
-    if ((key === 'y' || key === 'Y' || ENTER.includes(key)) && registrable(proposal)) {
-      effects.push({ type: 'register', path: proposal.detection.folder });
+    if ((key === 'y' || key === 'Y' || ENTER.includes(key)) && registrable(proposal) && takenBy(state, proposal) === undefined) {
+      effects.push(register(state, proposal));
       return { state: { ...state, sending: true }, effects };
     }
     return { state, effects };
@@ -325,7 +337,12 @@ function proposalPane(state: FolderState, proposal: FolderProposalView, width: n
   const muted = fg(theme, 'muted');
   const { detection } = proposal;
   const lines = [fitAnsi(` ${BOLD}${fg(theme, 'text')}${detection.name}${RESET}  ${muted}${detection.folder}${RESET}`, width), ''];
-  if (proposal.registeredId !== undefined) lines.push(fitAnsi(`${fg(theme, 'teal')} 이미 등록한 폴더입니다(${proposal.registeredId}). 그대로 엽니다${RESET}`, width));
+  const taken = takenBy(state, proposal);
+  if (state.relink) {
+    for (const line of wrapWords(`‹${state.relink.name}›(${state.relink.id})을 이 폴더로 다시 잇습니다. id와 지난 세션 기록은 그대로입니다. 다른 저장소면 지난 세션과 맞지 않을 수 있습니다`, width)) lines.push(fitAnsi(`${fg(theme, 'teal')}${line}${RESET}`, width));
+  }
+  if (taken !== undefined) lines.push(fitAnsi(`${fg(theme, 'red')} 이미 다른 프로젝트(${taken})로 등록한 폴더입니다${RESET}`, width));
+  else if (proposal.registeredId !== undefined && !state.relink) lines.push(fitAnsi(`${fg(theme, 'teal')} 이미 등록한 폴더입니다(${proposal.registeredId}). 그대로 엽니다${RESET}`, width));
   else if (detection.hasSpec) lines.push(fit(' studio.yaml이 있어 그대로 씁니다(아무 파일도 만들지 않습니다)', width));
   const services = detection.services.map((service) => `${service.name}(${service.template}${service.port ? `, :${service.port}` : ''}${service.path !== '.' ? `, ${service.path}` : ''})`);
   if (services.length) lines.push(fit(` 서비스: ${services.join(' · ')}`, width));
@@ -342,8 +359,9 @@ function proposalPane(state: FolderState, proposal: FolderProposalView, width: n
     return lines;
   }
   lines.push('');
-  if (state.sending) lines.push(fitAnsi(`${muted} 등록하는 중…${RESET}`, width));
-  else if (registrable(proposal)) lines.push(fitAnsi(`${fg(theme, 'accent')} y · Enter 등록하고 열기${RESET}${muted} · Esc 경로로 돌아가기${RESET}`, width));
+  if (state.sending) lines.push(fitAnsi(`${muted} ${state.relink ? '다시 잇는' : '등록하는'} 중…${RESET}`, width));
+  else if (taken !== undefined) lines.push(fitAnsi(`${muted} Esc 경로로 돌아가기${RESET}`, width));
+  else if (registrable(proposal)) lines.push(fitAnsi(`${fg(theme, 'accent')} y · Enter ${state.relink ? '이 폴더로 다시 잇기' : '등록하고 열기'}${RESET}${muted} · Esc 경로로 돌아가기${RESET}`, width));
   else lines.push(fitAnsi(`${fg(theme, 'red')} 이 폴더는 등록할 수 없습니다(돌릴 서비스도 studio.yaml도 없습니다)${RESET}${muted} · Esc 경로로 돌아가기${RESET}`, width));
   return lines;
 }
@@ -369,7 +387,7 @@ function workspacePane(state: FolderState, workspace: WorkspaceSuggestionView, w
   lines.push(fitAnsi(` ${onCustom ? `${accent}▸ ${BOLD}` : '  '}직접 쓰기>${RESET} ${state.custom ?? ''}${onCustom ? `${accent}▏${RESET}` : ''}`, width));
   lines.push('');
   if (state.sending) lines.push(fitAnsi(`${muted} 등록하는 중…${RESET}`, width));
-  else if (chosenTest(state, workspace)) lines.push(fitAnsi(`${accent} ${onCustom ? 'Enter' : 'y·Enter'} 이 명령으로 등록${RESET}${muted} · ↑↓ 고르기 · Esc 돌아가기${RESET}`, width));
+  else if (chosenTest(state, workspace)) lines.push(fitAnsi(`${accent} ${onCustom ? 'Enter' : 'y·Enter'} 이 명령으로 ${state.relink ? '다시 잇기' : '등록'}${RESET}${muted} · ↑↓ 고르기 · Esc 돌아가기${RESET}`, width));
   else lines.push(fitAnsi(`${muted} 테스트 명령을 쓰면 등록할 수 있습니다 · ↑↓ 고르기 · Esc 돌아가기${RESET}`, width));
   lines.push('');
   for (const line of wrapWords('게이트가 확인하는 것: 고른 테스트 명령(종료 코드 0이어야 통과)과 시크릿 같은 공통 검사. 띄울 서비스가 없어 화면·API 확인은 하지 않습니다', width)) lines.push(fitAnsi(`${muted}${line}${RESET}`, width));
@@ -405,13 +423,16 @@ export function renderFolder(state: FolderState, size: { w: number; h: number },
     if (state.sending) body.push('', fitAnsi(`${fg(theme, 'muted')} 폴더를 살피는 중…${RESET}`, inner.w));
   }
   const rows = Array.from({ length: inner.h }, (_, y) => body[y] ?? '');
-  const lines = box(rows, size.w, theme, { title: '폴더 열기(프로젝트로 등록)', focused: true });
+  const title = state.relink ? `폴더 다시 잇기(‹${state.relink.name}›)` : '폴더 열기(프로젝트로 등록)';
+  const lines = box(rows, size.w, theme, { title, focused: true });
   while (lines.length < size.h) lines.push(' '.repeat(size.w));
   const at = cursor && cursor.y < inner.h && !state.sending ? { x: 2 + Math.min(cursor.x, inner.w - 1), y: 1 + cursor.y } : undefined;
   return { lines: lines.slice(0, size.h).map((line) => fitAnsi(line, size.w)), ...(at ? { cursor: at } : {}) };
 }
 
 export function folderHint(state: FolderState): string {
+  if (state.relink && !state.proposal) return ' 다시 잇기 · 새 자리 경로 쓰기 · Enter 이 폴더 살피기 · Tab 채우기 · ↑↓ 하위 폴더 · Ctrl-u 지우기 · Esc 닫기';
+  if (state.relink && state.proposal && !workspaceOf(state.proposal)) return ' 다시 잇기 · y·Enter 잇기 · Esc 돌아가기';
   if (state.proposal && workspaceOf(state.proposal)) return ' 폴더 열기 · ↑↓ 테스트 명령 고르기 · y·Enter 등록 · Esc 돌아가기';
   if (state.proposal) return ' 폴더 열기 · y·Enter 등록 · Esc 돌아가기';
   return ' 폴더 열기 · 경로 쓰기(~ 됨) · Enter 이 폴더 열기 · Tab 채우기 · ↑↓ 하위 폴더 · Ctrl-u 지우기 · Esc 닫기';

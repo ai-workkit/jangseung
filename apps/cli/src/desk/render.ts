@@ -91,7 +91,7 @@ export const HELP: ReadonlyArray<readonly [string, string]> = [
   ['m', '에이전트 나무 목록: 세션마다 부모 줄, 그 세션이 띄운 서브에이전트마다 자식 줄(종류·맡긴 일·지금 도구·경과·"N분째 소식 없음"·끝난 결과). ↑↓ 고르기, Enter 부모 줄은 그 세션을 칸에 열기, 자식 줄은 그 서브에이전트의 활동 기록, Tab 스페이스/전체, Esc 닫기. 카드 화면에서는 m만'],
   ['s', '에이전트 안(카드 화면에서는 s만, 앞글쇠 다음 s는 사이드바): 고른 세션의 메인 카드와 서브에이전트 카드에 코드 조각(고친 파일의 -/+ 줄, 실행한 명령과 결과 끝 줄, 읽은 대상). ←→ 고르기, Enter 메인 카드는 고른 칸에 터미널 열기, 서브에이전트 카드는 활동 기록(시각·도구·대상·상태·걸린 시간, diff 전체, 실행 결과). 활동 기록에서 ↑↓ PgUp PgDn 굴리기, g G 처음과 맨 아래(맨 아래에 있을 때만 새 항목을 따라감). Esc는 한 단계 위로. p는 고른 카드(활동 기록 화면에서는 보던 에이전트)의 활동 기록을 칸 하나에 고정: 빈 칸이 없으면 칸 수를 늘려 놓고, 그 칸에는 터미널 대신 활동 기록이 계속 갱신되며 보입니다(↑↓ PgUp PgDn g G 굴리기, 맨 아래에 있을 때만 새 항목을 따라감, Ctrl-b x로 비우기). 그 칸에는 키와 붙여넣기를 터미널로 보내지 않고, 끝난 서브에이전트는 마지막으로 받은 기록을 둡니다'],
   ['u', '사용량 화면(계정마다 5시간·주간 한도) 켜고 끄기. 그 안에서는 앞글쇠 없이 ↑↓ 고르기, r 다시 읽기, Esc 닫기'],
-  ['n', '새 요청(규칙대로 AI를 골라 터미널로 보내기). 프로젝트 고르기 끝 줄의 "+ 폴더 열기"로 내 폴더를 바로 등록, Ctrl-t로 이 요청의 확인 선언 변경 허용'],
+  ['n', '새 요청(규칙대로 AI를 골라 터미널로 보내기). 프로젝트 고르기 끝 줄의 "+ 폴더 열기"로 내 폴더를 바로 등록, Ctrl-t로 이 요청의 확인 선언 변경 허용. 요청 쓰기에서 ↑로 프로젝트 고르기에 돌아가고, 고르기에서 등록한 프로젝트를 m 새 자리에 다시 잇기 · x 목록에서 빼기(한 번 묻고, 파일과 기록은 남음). 폴더가 없어진 프로젝트는 "폴더 없음"으로 보임'],
   ['a', '폴더 열기: 내 폴더를 프로젝트로 등록(경로 쓰기, Tab 채우기, ↑↓ 하위 폴더, Enter 살펴보고 y로 등록). 스페이스 화면에서는 a만'],
   ['i', '고른 세션 자세히: 체크포인트 diff·되돌리기·다시 검증, 확인 필요와 AI 리뷰 지적, PR 올리기, 세션 지우기(스페이스 화면에서는 앞글쇠 없이 i)'],
   ['h', '기록: AI·계정별 게이트 통과율과 최근 실패, 프로젝트 토큰 보고서'],
@@ -406,10 +406,16 @@ export function renderScreen(state: DeskState, size: { cols: number; rows: numbe
         : (prompt.preview ?? '요청을 쓰면 어느 AI로 갈지 여기 보입니다');
     const checks = prompt.allowCheckChanges ? ' · 확인 선언 변경 허용 켬(Ctrl-t 끄기)' : ' · Ctrl-t 확인 선언 변경 허용';
     lines[rows - 2] = fit(` AI: ${prompt.labels?.[choice] ?? CHOICE_LABEL(choice)} (Tab 바꾸기)${checks} · ${preview}`, cols);
-    if (prompt.step === 'project') {
+    if (prompt.removing && project) {
+      lines[rows - 2] = fit(' 목록에서만 뺍니다. 폴더 안의 파일과 세션 기록은 지우지 않습니다', cols);
+      lines[rows - 1] = fit(` ‹${project.name}›을 프로젝트 목록에서 뺄까요? · y 빼기 · 다른 키 그만두기`, cols);
+    } else if (prompt.step === 'project') {
       // 끝 줄은 "+ 폴더 열기"다(#916)
-      const picked = project ? `‹${project.name}›` : '‹+ 폴더 열기(내 폴더를 프로젝트로 등록)›';
-      lines[rows - 1] = fit(` 새 요청 · 프로젝트: ${picked} (↑↓ 고르기 · Enter 다음 · Esc 닫기)`, cols);
+      const picked = project ? `‹${project.name}${project.missing ? ' · 폴더 없음' : ''}›` : '‹+ 폴더 열기(내 폴더를 프로젝트로 등록)›';
+      const gone = prompt.projects.filter((entry) => entry.missing).length;
+      const actions = project?.folder ? `${project.missing ? '' : 'Enter 다음 · '}m 다시 잇기 · x 빼기` : 'Enter 다음';
+      // 좁은 화면에서 잘리지 않게 없어진 수는 키 안내보다 앞에 둔다
+      lines[rows - 1] = fit(` 새 요청 · 프로젝트: ${picked}${gone && !project?.missing ? ` · 폴더 없음 ${gone}개` : ''} (↑↓ 고르기 · ${actions} · Esc 닫기)`, cols);
     } else {
       const head = ` ${project?.name ?? ''} 요청> `;
       // 보내는 동안은 요청 줄 끝에도 알리고 커서를 감춘다(#945: 보낸 뒤 몇 초 동안 아무 일 없어 보였다)

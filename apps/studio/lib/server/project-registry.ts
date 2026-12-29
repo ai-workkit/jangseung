@@ -26,34 +26,74 @@ export interface RegisteredProject {
   generatedHashes?: Record<string, string>;
 }
 
-interface RegistryFile {
-  version: 1;
-  projects: RegisteredProject[];
-}
-
 export const PROJECT_ID = /^[a-z0-9][a-z0-9-]*$/;
 
 export function registryPath(env: Record<string, string | undefined> = process.env): string {
   return path.resolve(readEnv(env, 'JANGSEUNG_PROJECT_REGISTRY')?.trim() || pickDataPath(path.join(homedir(), '.config'), 'projects.json'));
 }
 
-export async function readRegistry(file = registryPath()): Promise<RegisteredProject[]> {
-  const text = await readFile(file, 'utf8').catch(() => undefined);
-  if (!text) return [];
-  try {
-    const data = JSON.parse(text) as Partial<RegistryFile>;
-    return (data.projects ?? []).filter((entry) => typeof entry?.id === 'string' && typeof entry?.path === 'string' && PROJECT_ID.test(entry.id));
-  } catch {
-    // 손으로 고치다 깨진 파일은 빈 목록으로 보고, 다음 등록이 새로 쓴다(기존 폴더는 지우지 않는다)
-    return [];
-  }
+function isEntry(entry: unknown): entry is RegisteredProject {
+  const value = entry as Partial<RegisteredProject> | null | undefined;
+  return typeof value?.id === 'string' && typeof value.path === 'string' && PROJECT_ID.test(value.id);
 }
 
-async function writeRegistry(projects: readonly RegisteredProject[], file = registryPath()): Promise<void> {
+/** 목록을 보여 주는 읽기. 읽지 못하는 파일은 빈 목록이다. 파일을 바꾸는 쪽은 이 결과를 쓰지 않는다(readRegistryForWrite) */
+export async function readRegistry(file = registryPath()): Promise<RegisteredProject[]> {
+  return readRegistryForWrite(file).then(
+    (data) => data.projects.filter(isEntry),
+    () => [],
+  );
+}
+
+/**
+ * 바꾸기 전의 읽기. 파일이 없거나 비었을 때만 빈 목록이고, 읽지 못하거나 꼴이 다르면 던진다 — 빈 목록으로 보고 덮어쓰면 등록이 모두 사라진다.
+ * 항목과 다른 필드는 읽지 않는 것까지 그대로 돌려줘, 다시 쓸 때 남는다
+ */
+export async function readRegistryForWrite(file = registryPath()): Promise<{ projects: unknown[] }> {
+  const broken = (reason: string) => new Error(`프로젝트 등록 파일을 읽지 못해 바꾸지 않았습니다(${reason}): ${file}`);
+  let text: string;
+  try {
+    text = await readFile(file, 'utf8');
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === 'ENOENT') return { projects: [] };
+    throw broken(code ?? '읽기 실패');
+  }
+  if (!text) return { projects: [] };
+  let data: unknown;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    throw broken('JSON이 아닙니다. 파일을 고친 뒤 다시 하세요');
+  }
+  const projects = typeof data === 'object' && data !== null && !Array.isArray(data) ? ((data as { projects?: unknown }).projects ?? []) : undefined;
+  if (!Array.isArray(projects)) throw broken('projects 배열이 아닙니다. 파일을 고친 뒤 다시 하세요');
+  return { ...(data as object), projects };
+}
+
+const queues = new Map<string, Promise<unknown>>();
+
+/**
+ * 등록 파일을 바꾼다. 같은 파일의 읽기-고치기-쓰기는 이 프로세스 안에서 한 줄로 선다(겹치면 늦게 쓴 쪽이 앞의 항목을 지운다).
+ * change가 undefined를 주면 쓰지 않는다
+ */
+async function updateRegistry(file: string, change: (projects: unknown[]) => Promise<unknown[] | undefined> | unknown[] | undefined): Promise<void> {
+  const run = async () => {
+    const data = await readRegistryForWrite(file);
+    const projects = await change(data.projects);
+    if (projects) await writeRegistry({ ...data, version: 1, projects }, file);
+  };
+  const key = path.resolve(file);
+  const next = (queues.get(key) ?? Promise.resolve()).then(run, run);
+  queues.set(key, next);
+  await next;
+}
+
+async function writeRegistry(data: { version: 1; projects: unknown[] }, file: string): Promise<void> {
   await mkdir(path.dirname(file), { recursive: true });
   const temporary = `${file}.${process.pid}.${randomUUID()}.tmp`;
   try {
-    await writeFile(temporary, `${JSON.stringify({ version: 1, projects: [...projects] } satisfies RegistryFile, null, 2)}\n`);
+    await writeFile(temporary, `${JSON.stringify(data, null, 2)}\n`);
     await rename(temporary, file);
   } catch (error) {
     await rm(temporary, { force: true });
@@ -68,10 +108,11 @@ function sha256(content: string): string {
 /** 이번에 쓴 생성 파일의 해시를 그 프로젝트의 레지스트리 항목에 남긴다(다음 "생성 파일 다시 만들기"가 손으로 고친 파일을 가려내는 기준) */
 async function recordGeneratedHashes(id: string, files: readonly GeneratedFile[], file = registryPath()): Promise<void> {
   if (files.length === 0) return;
-  const projects = await readRegistry(file);
-  const addition = Object.fromEntries(files.map((entry) => [entry.path, sha256(entry.content)]));
-  const next = projects.map((entry) => (entry.id === id ? { ...entry, generatedHashes: { ...entry.generatedHashes, ...addition } } : entry));
-  await writeRegistry(next, file);
+  await updateRegistry(file, (projects) => projects.map((entry) => (isEntry(entry) && entry.id === id ? { ...entry, generatedHashes: { ...entry.generatedHashes, ...hashesOf(files) } } : entry)));
+}
+
+function hashesOf(files: readonly GeneratedFile[]): Record<string, string> {
+  return Object.fromEntries(files.map((entry) => [entry.path, sha256(entry.content)]));
 }
 
 /** 폴더 이름으로 id를 만든다. 다른 프로젝트와 겹치면 뒤에 번호를 붙인다 */
@@ -122,7 +163,41 @@ export async function registerFolder(
   file = registryPath(),
   { selectedInfra, workspace }: { selectedInfra?: readonly string[]; workspace?: WorkspaceChoice } = {},
 ): Promise<{ id: string; created: boolean; written: string[]; excluded: boolean }> {
+  // 등록 파일을 바꿀 수 없으면 폴더에도 쓰지 않는다
+  await readRegistryForWrite(file);
   const proposal = await proposeFolder(folder, file, workspace ? { workspace } : {});
+  const root = proposal.detection.folder;
+  const { written, excluded } = await prepareFolder(proposal);
+
+  let id = '';
+  let created = false;
+  await updateRegistry(file, (projects) => {
+    const entries = projects.filter(isEntry);
+    const existing = entries.find((entry) => entry.path === root);
+    id = existing?.id ?? projectIdFor(root, new Set([...takenIds, ...entries.map((entry) => entry.id)]));
+    created = !existing;
+    return existing ? undefined : [...projects, { id, path: root, addedAt: new Date().toISOString() }];
+  });
+  // 이번에 쓴 파일의 해시를 남겨 둬야 나중에 "생성 파일 다시 만들기"가 사람이 손으로 고친 파일을 가려낼 수 있다
+  await recordGeneratedHashes(id, proposal.files, file);
+
+  // 두 단계 탐색(apps/* 등)으로 이미 찾은 서비스 하위의 또 다른 빌드까지 넣었을 때는 defaultSelected: false가 붙는다
+  // (예: commerce/consumer-app) — 그런 서비스가 있으면 부가 서비스가 없어도 선택을 적어 기본으로 띄우지 않는다
+  const hasOptedOutService = proposal.detection.services.some((service) => service.defaultSelected === false);
+  if (proposal.detection.infra.length > 0 || hasOptedOutService) {
+    const infraSelected = new Set(selectedInfra ?? proposal.detection.defaultInfra);
+    const selected = [
+      ...proposal.detection.services.filter((service) => service.defaultSelected !== false).map((service) => service.name),
+      ...proposal.detection.infra.filter((service) => infraSelected.has(service.name)).map((service) => service.name),
+    ];
+    await writeServiceSelection(id, selected);
+  }
+
+  return { id, created, written, excluded };
+}
+
+/** 제안 파일을 쓰고(사용자 파일은 덮어쓰지 않는다) git 추적에서 뺀 뒤 b-studio가 읽을 수 있는지 확인한다. 등록과 다시 잇기가 같이 쓴다 */
+async function prepareFolder(proposal: FolderProposal): Promise<{ written: string[]; excluded: boolean }> {
   const root = proposal.detection.folder;
   if (!proposal.detection.hasSpec && proposal.files.length === 0) {
     throw new Error(proposal.detection.warnings[0] ?? '이 폴더에서 돌릴 서비스를 찾지 못했습니다');
@@ -141,36 +216,48 @@ export async function registerFolder(
 
   // b-studio가 실제로 읽을 수 있어야 등록한다(틀린 추측이면 여기서 이유와 함께 멈춘다)
   await loadProject(root);
+  return { written, excluded };
+}
 
-  const projects = await readRegistry(file);
-  const existing = projects.find((entry) => entry.path === root);
-  const id = existing?.id ?? projectIdFor(root, new Set([...takenIds, ...projects.map((entry) => entry.id)]));
-  if (!existing) await writeRegistry([...projects, { id, path: root, addedAt: new Date().toISOString() }], file);
-  // 이번에 쓴 파일의 해시를 남겨 둬야 나중에 "생성 파일 다시 만들기"가 사람이 손으로 고친 파일을 가려낼 수 있다
-  await recordGeneratedHashes(id, proposal.files, file);
+/**
+ * 등록한 프로젝트의 폴더를 새 자리로 바꾼다(id 유지). 폴더 검사·파일 쓰기는 등록과 같다.
+ * assertAllowed는 폴더에 쓰기 전과 등록 파일을 바꾸기 직전에 불려, 거절하려면 던진다. 등록에 없는 id면 undefined
+ */
+export async function relinkFolder(
+  id: string,
+  folder: string,
+  { workspace, assertAllowed, file = registryPath() }: { workspace?: WorkspaceChoice; assertAllowed: (root: string, entries: readonly RegisteredProject[]) => Promise<void>; file?: string },
+): Promise<{ id: string; path: string; written: string[]; excluded: boolean } | undefined> {
+  const before = (await readRegistryForWrite(file)).projects.filter(isEntry);
+  if (!before.some((entry) => entry.id === id)) return undefined;
+  const proposal = await proposeFolder(folder, file, workspace ? { workspace } : {});
+  const root = proposal.detection.folder;
+  await assertAllowed(root, before);
+  const { written, excluded } = await prepareFolder(proposal);
 
-  // 두 단계 탐색(apps/* 등)으로 이미 찾은 서비스 하위의 또 다른 빌드까지 넣었을 때는 defaultSelected: false가 붙는다
-  // (예: commerce/consumer-app) — 그런 서비스가 있으면 부가 서비스가 없어도 선택을 적어 기본으로 띄우지 않는다
-  const hasOptedOutService = proposal.detection.services.some((service) => service.defaultSelected === false);
-  if (proposal.detection.infra.length > 0 || hasOptedOutService) {
-    const infraSelected = new Set(selectedInfra ?? proposal.detection.defaultInfra);
-    const selected = [
-      ...proposal.detection.services.filter((service) => service.defaultSelected !== false).map((service) => service.name),
-      ...proposal.detection.infra.filter((service) => infraSelected.has(service.name)).map((service) => service.name),
-    ];
-    await writeServiceSelection(id, selected);
-  }
-
-  return { id, created: !existing, written, excluded };
+  let found = false;
+  await updateRegistry(file, async (projects) => {
+    await assertAllowed(root, projects.filter(isEntry));
+    found = projects.some((entry) => isEntry(entry) && entry.id === id);
+    if (!found) return undefined;
+    return projects.map((entry) =>
+      isEntry(entry) && entry.id === id
+        ? { ...entry, path: root, ...(proposal.files.length > 0 ? { generatedHashes: { ...entry.generatedHashes, ...hashesOf(proposal.files) } } : {}) }
+        : entry,
+    );
+  });
+  return found ? { id, path: root, written, excluded } : undefined;
 }
 
 /** 목록에서만 뺀다. 폴더와 만든 파일은 그대로 둔다 */
 export async function unregisterProject(id: string, file = registryPath()): Promise<boolean> {
-  const projects = await readRegistry(file);
-  const next = projects.filter((entry) => entry.id !== id);
-  if (next.length === projects.length) return false;
-  await writeRegistry(next, file);
-  return true;
+  let removed = false;
+  await updateRegistry(file, (projects) => {
+    const next = projects.filter((entry) => !(isEntry(entry) && entry.id === id));
+    removed = next.length !== projects.length;
+    return removed ? next : undefined;
+  });
+  return removed;
 }
 
 /**
