@@ -30,7 +30,7 @@ import { spaceItems, spaceScreen, spriteFor } from './cards';
 import { helpMaxOffset, previewLine, renderScreen, sidebarView, spaceRect, type PaneView } from './render';
 import { recordsScrollLimit, statsLoad, type RecordsLoad } from './records';
 import { placePanes, terminalSize, type PaneLayout } from './screen';
-import { parsePatch, type DetailAction, type DetailState } from './session-detail';
+import { parsePatch, type DetailAction, type DetailState, type EvidenceLoad } from './session-detail';
 import { agentStatus, backendLabel, byUrgency, deskSessions, deskSpaces, endedLongAgo, gateStatus, keepOrder, sideTargets, urgencyRank } from './sidebar';
 import { graphicsMode, KittyImages, type GraphicsMode } from './kitty';
 import { defaultSprite, loadSprite, MIN_FRAME_MS, pickSprite, readSprite, scanSprites, shortestFrame, spriteDir, type Sprite } from './sprite';
@@ -403,6 +403,7 @@ type RecordsCall =
   | 'tokenReport'
   | 'session'
   | 'checkpointPatch'
+  | 'checkpointEvidence'
   | 'restoreCheckpoint'
   | 'reverify'
   | 'deleteSession'
@@ -1788,12 +1789,27 @@ export class DeskApp {
       this.#scheduleRender();
     };
     const fail = (what: string) => (error: unknown) => update({ busy: undefined, message: `${what}: ${messageOf(error)}` });
+    // 근거는 sha마다 따로 둔다. 그사이 다른 체크포인트를 골라도 늦게 온 답이 그 자리에 보이지 않는다(#1983)
+    const evidence = async (sha: string) => {
+      const put = (load: EvidenceLoad) => update({ evidence: { ...this.#state.detail?.evidence, [sha]: load } });
+      put({});
+      try {
+        put({ view: await this.#call('checkpointEvidence')(id, sha) });
+      } catch (error) {
+        put({ error: messageOf(error) });
+      }
+    };
     const reload = async () => {
       try {
         const snapshot = await this.#call('session')(id);
         const detail = this.#state.detail;
         const count = detail?.tab === 'checkpoints' ? snapshot.checkpoints.length : Number.POSITIVE_INFINITY;
-        update({ snapshot, loading: false, error: undefined, ...(detail ? { selected: Math.max(0, Math.min(detail.selected, count - 1)) } : {}) });
+        const selected = detail ? Math.max(0, Math.min(detail.selected, count - 1)) : 0;
+        update({ snapshot, loading: false, error: undefined, ...(detail ? { selected } : {}) });
+        const current = this.#state.detail;
+        const sha = current?.id === id && current.tab === 'checkpoints' ? snapshot.checkpoints[selected]?.sha : undefined;
+        // 한 체크포인트의 근거는 바뀌지 않는다. 받아 둔 것이 없을 때만 부른다(r은 받아 둔 것을 비운다)
+        if (sha && !current?.evidence?.[sha]?.view) await evidence(sha);
       } catch (error) {
         update({ loading: false, error: messageOf(error) });
       }
@@ -1805,6 +1821,9 @@ export class DeskApp {
         return;
       case 'load':
         await reload();
+        return;
+      case 'evidence':
+        await evidence(action.sha);
         return;
       case 'checkChanges':
         // 확인 선언 변경 허용(#916, ADR-164): 터미널 세션의 다음 요청 하나에 켜고 끈다

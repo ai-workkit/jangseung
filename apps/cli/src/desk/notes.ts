@@ -184,7 +184,6 @@ export function createNoteRedactor(env: NodeJS.ProcessEnv, options: { appRoot?: 
   );
 
   const plain = (text: string) => stripAnsi(text).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '');
-  // 아는 값의 원문·URI·base64 가운데 가장 긴 꼴보다 넉넉하게 잡는다
   // 아는 값의 원문·URI·base64 가운데 가장 긴 꼴(URI는 바이트의 세 배)보다 넉넉하게 잡는다
   const reach = 3 * Math.max(0, ...[...known.map(([, value]) => value), ...homes].map((value) => Buffer.byteLength(value)));
   const multiline = known.filter(([, value]) => value.includes('\n'));

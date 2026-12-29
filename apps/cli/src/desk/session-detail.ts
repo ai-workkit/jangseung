@@ -10,9 +10,9 @@
 import { describeLocationCheck, summarizeAddressRate, type FindingAddressStatus, type FindingLocationCheck } from '@jangseung/agent';
 import { fitHint } from './hints';
 import { backendLabel } from './sidebar';
-import { cleanText, fit, fitAnsi, osc8 } from './screen';
+import { charWidth, cleanText, fit, fitAnsi, osc8 } from './screen';
 import { bg, BOLD, fg, RESET, type Theme } from './theme';
-import type { DeskItem } from './types';
+import type { CheckpointEvidenceView, DeskItem, StageEvidenceView } from './types';
 
 /** 세션 스냅숏(studio-events.ts의 SessionSnapshot)에서 desk가 쓰는 것 */
 export interface DetailSnapshot {
@@ -86,6 +86,12 @@ export interface PatchFile {
   lines: string[];
 }
 
+/** 받아 둔 근거. 둘 다 없으면 불러오는 중이다 */
+export interface EvidenceLoad {
+  view?: CheckpointEvidenceView;
+  error?: string;
+}
+
 export type DetailTab = 'checkpoints' | 'review' | 'export';
 const TABS: readonly DetailTab[] = ['checkpoints', 'review', 'export'];
 const TAB_LABEL: Record<DetailTab, string> = { checkpoints: '체크포인트', review: '확인·리뷰', export: '올리기' };
@@ -99,6 +105,8 @@ export type DetailConfirm =
   | { action: 'checkChanges' };
 
 export interface DetailState {
+  /** 체크포인트 sha → 그 근거(#1983). 고른 체크포인트의 것만 편다 */
+  evidence?: Record<string, EvidenceLoad>;
   id: string;
   title: string;
   backend?: string;
@@ -131,6 +139,7 @@ export interface DetailState {
 }
 
 export type DetailAction =
+  | { kind: 'evidence'; sha: string }
   /** 쓰다 만 글을 밖 터미널의 클립보드로 보낸다(서버에 보내는 것이 아니다) */
   | { kind: 'copyDraft'; text: string }
   | { kind: 'load' }
@@ -211,6 +220,83 @@ function rows(state: DetailState): number {
   return 0;
 }
 
+/** 줄을 고른다. 체크포인트 탭이면 아직 받지 않은 근거를 함께 부른다 */
+function select(state: DetailState, selected: number): { detail: DetailState; action?: DetailAction } {
+  const detail: DetailState = { ...state, selected, scroll: 0 };
+  const sha = state.tab === 'checkpoints' ? state.snapshot?.checkpoints[selected]?.sha : undefined;
+  return sha && !state.evidence?.[sha] ? { detail, action: { kind: 'evidence', sha } } : { detail };
+}
+
+const STAGE_LABEL: Record<string, string> = {
+  run: '서비스 실행',
+  contract_check: '계약 확인',
+  browser_check: '화면 확인',
+  test: '테스트',
+  concurrency_check: '동시 요청 확인',
+  load_check: '부하 확인',
+  review: '자동 점검',
+};
+const RESULT_LABEL: Record<StageEvidenceView['result'], { text: string; color: 'green' | 'red' | 'yellow' | 'muted' }> = {
+  passed: { text: '통과', color: 'green' },
+  failed: { text: '실패', color: 'red' },
+  not_run: { text: '돌지 않음', color: 'muted' },
+  no_record: { text: '기록 없음', color: 'yellow' },
+};
+const RECORD_NOTE: Record<CheckpointEvidenceView['record'], string> = {
+  gate: '',
+  partial: '검증 기록이 일부만 남았습니다',
+  none: '검증 기록이 남아 있지 않습니다',
+  no_gate: '게이트 없이 남긴 체크포인트입니다',
+};
+const MIN_WRAP = 40;
+
+/** 칸 수를 넘는 줄을 접는다. 명령과 근거는 잘라 숨기지 않는다 */
+function wrap(text: string, width: number): string[] {
+  const out: string[] = [];
+  let line = '';
+  let used = 0;
+  for (const char of text) {
+    const w = charWidth(char.codePointAt(0)!);
+    if (used + w > width && line) {
+      out.push(line);
+      line = '';
+      used = 0;
+    }
+    line += char;
+    used += w;
+  }
+  out.push(line);
+  return out;
+}
+
+/** 고른 체크포인트 아래에 펴는 근거. `sha`가 다른 답은 보이지 않는다. theme이 없으면 색 없이 센다 */
+function evidenceLines(load: EvidenceLoad | undefined, sha: string, theme: Theme | undefined, width: number): string[] {
+  const paint = (color: 'green' | 'red' | 'yellow' | 'muted', text: string) => (theme ? `${fg(theme, color)}${text}${RESET}` : text);
+  const block = (indent: number, color: 'green' | 'red' | 'yellow' | 'muted' | undefined, text: string): string[] =>
+    wrap(cleanText(text).replace(/\n/g, ' '), Math.max(10, width - indent - 1)).map((part) => `${' '.repeat(indent)}${color ? paint(color, part) : part}`);
+  if (load?.error) return block(6, 'red', `근거를 불러오지 못했습니다: ${load.error}`);
+  const view = load?.view;
+  if (!view || view.sha !== sha) return block(6, 'muted', '근거를 불러오는 중…');
+  const lines = RECORD_NOTE[view.record] ? block(6, 'yellow', RECORD_NOTE[view.record]) : [];
+  for (const stage of view.stages) {
+    const result = RESULT_LABEL[stage.result];
+    const label = `${STAGE_LABEL[stage.stage] ?? cleanText(stage.stage)}(${cleanText(stage.stage)})`;
+    lines.push(`      ${label}  ${paint(result.color, result.text)}${stage.fromCommit ? paint('muted', ' · 커밋에 통과로 적힘') : ''}`);
+    for (const text of stage.lines) lines.push(...block(8, 'muted', text));
+    for (const check of stage.checks) {
+      const tried = check.attempts > 1 ? ` · ${check.attempts}번째 시도` : '';
+      const load_ = check.loadMs === undefined ? '' : ` · 로드 ${check.loadMs}ms`;
+      lines.push(...block(8, check.ok ? undefined : 'red', `${check.ok ? '✓' : '✗'} ${check.name}${tried}${load_}`));
+      for (const text of [...check.evidence, ...check.detail]) lines.push(...block(10, 'muted', text));
+    }
+    // 명령과 걸린 시간은 테스트 확인의 근거에만 남는다
+    const ran = stage.result === 'passed' || stage.result === 'failed';
+    const timed = stage.stage === 'test' && stage.checks.length > 0 && stage.checks.every((check) => check.evidence.length > 0);
+    if (ran && !timed) lines.push(...block(8, 'muted', '걸린 시간·돌린 명령: 기록 없음'));
+  }
+  return lines;
+}
+
 /** 세션 자세히의 키. detail이 없으면 닫는다. action이 있으면 desk가 서버에 보낸다 */
 export function detailKey(state: DetailState, key: string): { detail?: DetailState; action?: DetailAction } {
   const base: DetailState = state.message ? { ...state, message: undefined } : state;
@@ -278,9 +364,16 @@ export function detailKey(state: DetailState, key: string): { detail?: DetailSta
     if (tab === 'export' && !state.preview && !state.previewError && state.snapshot?.repository) return { detail: next, action: { kind: 'exportPreview' } };
     return { detail: next };
   }
-  if (key === 'r') return { detail: { ...base, loading: true }, action: { kind: 'load' } };
-  if (UP.includes(key)) return { detail: { ...base, selected: Math.max(0, state.selected - 1) } };
-  if (DOWN.includes(key)) return { detail: { ...base, selected: Math.max(0, Math.min(rows(state) - 1, state.selected + 1)) } };
+  if (key === 'r') return { detail: { ...base, loading: true, evidence: undefined, scroll: 0 }, action: { kind: 'load' } };
+  if (UP.includes(key)) return select(base, Math.max(0, state.selected - 1));
+  if (DOWN.includes(key)) return select(base, Math.max(0, Math.min(rows(state) - 1, state.selected + 1)));
+  if (state.tab === 'checkpoints' && (PAGE_UP.includes(key) || PAGE_DOWN.includes(key))) {
+    // 끝을 넘겨 쌓이지 않게 가장 좁게 접었을 때의 줄 수로 묶는다(그릴 때 화면에 맞춰 한 번 더 묶는다)
+    const checkpoint = state.snapshot?.checkpoints[state.selected];
+    const max = checkpoint ? evidenceLines(state.evidence?.[checkpoint.sha], checkpoint.sha, undefined, MIN_WRAP).length : 0;
+    const scroll = state.scroll + (PAGE_DOWN.includes(key) ? PAGE : -PAGE);
+    return { detail: { ...base, scroll: Math.max(0, Math.min(max, scroll)) } };
+  }
 
   // 쓰다 만 글 복사: 서버에 보내지 않고 클립보드로만 보낸다. 글이 없으면 아무 일도 없다
   if (key === 'C') {
@@ -359,7 +452,7 @@ function pick(selected: boolean, text: string, theme: Theme): string {
 }
 
 /** 본문 줄과 고른 줄의 자리(보이게 굴린다) */
-function checkpointBody(state: DetailState, theme: Theme): { lines: string[]; focus: number } {
+function checkpointBody(state: DetailState, theme: Theme, width: number): { lines: string[]; focus: number } {
   const snapshot = state.snapshot!;
   if (snapshot.checkpoints.length === 0) return { lines: [` ${fg(theme, 'muted')}아직 체크포인트가 없습니다. 요청이 게이트를 지나면 여기 남습니다${RESET}`], focus: 0 };
   const lines: string[] = [];
@@ -380,6 +473,7 @@ function checkpointBody(state: DetailState, theme: Theme): { lines: string[]; fo
           : `${fg(theme, 'red')}다시 검증 실패: ${record.summary}`;
       lines.push(`      ${what}${RESET} ${fg(theme, 'muted')}${shortTime(record.finishedAt)}${RESET}`);
     }
+    if (index === state.selected) lines.push(...evidenceLines(state.evidence?.[checkpoint.sha], checkpoint.sha, theme, width));
   });
   return { lines, focus };
 }
@@ -532,7 +626,7 @@ function exportBody(state: DetailState, theme: Theme): string[] {
 }
 
 const HINTS: Record<DetailTab, string> = {
-  checkpoints: ' 체크포인트 · ↑↓ 고르기 · Enter 바뀐 파일 · u 되돌리기 · v 다시 검증 · Tab 다음 탭 · r 다시 부르기 · D 세션 지우기 · Esc 닫기',
+  checkpoints: ' 체크포인트 · ↑↓ 고르기 · PgUp PgDn 근거 · Enter 바뀐 파일 · u 되돌리기 · v 다시 검증 · Tab 다음 탭 · r 다시 부르기 · D 세션 지우기 · Esc 닫기',
   review: ' 확인·리뷰 · ↑↓ 막는 지적 고르기 · x 오탐으로 닫기 · a AI 리뷰 (다시) 돌리기 · c 확인 선언 변경 허용 · C 쓰다 만 글 복사 · Tab 다음 탭 · D 세션 지우기 · Esc 닫기',
   export: ' 올리기 · p PR까지 올리기 · b 브랜치만 올리기 · Tab 다음 탭 · r 다시 부르기 · D 세션 지우기 · Esc 닫기',
 };
@@ -575,13 +669,16 @@ export function sessionDetailLines(state: DetailState, options: { theme: Theme; 
   if (state.error) body = { lines: [` ${fg(theme, 'red')}세션을 불러오지 못했습니다: ${state.error}${RESET}`, ' r로 다시 부릅니다'], focus: 0 };
   else if (!state.snapshot) body = { lines: [` ${fg(theme, 'muted')}불러오는 중…${RESET}`], focus: 0 };
   else if (state.patch && state.tab === 'checkpoints') body = patchBody(state, theme);
-  else if (state.tab === 'checkpoints') body = checkpointBody(state, theme);
+  else if (state.tab === 'checkpoints') body = checkpointBody(state, theme, width);
   else if (state.tab === 'review') body = reviewBody(state, theme);
   else body = { lines: exportBody(state, theme), focus: 0 };
 
   const room = Math.max(0, height - 3);
   // 고른 줄이 보이게 굴린다(diff 보기는 patch.scroll이 이미 굴렸다)
-  const start = Math.max(0, Math.min(body.focus - Math.floor(room / 2), body.lines.length - room));
+  // 체크포인트 탭은 고른 줄을 위쪽에 두어 그 아래의 근거가 보이게 하고, PgUp·PgDn만큼 더 굴린다
+  const checkpoints = state.tab === 'checkpoints' && !state.patch;
+  const wanted = checkpoints ? Math.max(0, Math.min(body.focus - 2, body.lines.length - room)) + state.scroll : body.focus - Math.floor(room / 2);
+  const start = Math.max(0, Math.min(wanted, body.lines.length - room));
   const lines = [head, ' '.repeat(width), ...body.lines.slice(start, start + room).map((line) => fitAnsi(line, width))];
   while (lines.length < height - 1) lines.push(' '.repeat(width));
   lines.length = Math.max(0, height - 1);

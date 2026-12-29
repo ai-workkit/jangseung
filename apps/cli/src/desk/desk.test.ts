@@ -96,6 +96,11 @@ class FakeClient implements DeskClient {
     this.#record('session', id);
     return { ...this.sessionSnapshot, id };
   }
+  async checkpointEvidence(id: string, sha: string) {
+    this.#record('checkpointEvidence', id, sha);
+    const test = { stage: 'test', result: 'passed' as const, checks: [{ name: `unit-${sha}`, ok: true, attempts: 1, evidence: [], detail: [] }], lines: [] };
+    return { sha, record: 'gate' as const, stages: [test] };
+  }
   async checkpointPatch(id: string, sha: string) {
     this.#record('checkpointPatch', id, sha);
     return 'diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n@@ -1 +1 @@\n-old\n+new';
@@ -1502,8 +1507,9 @@ describe('desk 작업대: 기록 화면과 세션 자세히(#891)', () => {
     const ctx = setup();
     ctx.io.type('\x02i');
     await tick();
-    expect(ctx.client.recordCalls).toEqual([['session', 'a']]);
+    expect(ctx.client.recordCalls).toEqual([['session', 'a'], ['checkpointEvidence', 'a', 'c0ffee11']]);
     expect(plain(ctx)).toContain('주문 나누기');
+    expect(plain(ctx)).toContain('unit-c0ffee11');
     ctx.io.type('\r');
     await tick();
     expect(ctx.client.recordCalls.at(-1)).toEqual(['checkpointPatch', 'a', 'c0ffee11']);

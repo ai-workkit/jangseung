@@ -63,6 +63,7 @@ import {
 import { advanceSandboxLink, newSandboxLinkTracker, sameSandboxLink, type SandboxProbe } from '@/lib/sandbox-link';
 import { cleanSessionLabel, sessionLabelProblem } from '@/lib/session-label';
 import { authConfig, PREVIEW_COOKIE, signPreviewGrant, verifyPreviewGrant } from './auth';
+import { buildCheckpointEvidence, evidenceCleaner, evidencePlaces, type CheckpointEvidence } from './checkpoint-evidence';
 import { CHECKPOINT_SECRETS_UNKNOWN, GATE_SECRETS_UNKNOWN, resumeSecretFinder, SECRETS_UNREDACTED_NOTICE, secretSpecStamp, sessionSecretFinder, stampUnreadable, type SessionSecretFinder } from './checkpoint-secrets';
 import { readRevocations } from './auth-state';
 import { resolveArtifact, saveArtifact } from './artifacts';
@@ -4087,6 +4088,23 @@ export async function checkpointPatch(id: string, sha: string): Promise<string> 
   // 코드 탭의 diff처럼 시크릿 값을 가린다(#751). 세션 중에 새로 선언한 시크릿도 가린다(#1879)
   await refreshSessionSecretsIfSpecChanged(session);
   return session.checkpoints.patch(sha, (text) => session.sandbox.redact(text));
+}
+
+/**
+ * 체크포인트 하나의 근거(#1983): 그 체크포인트를 남긴 검증의 기록을 정리한다. 멈춘 세션도 남은 기록에서 읽는다
+ * (그때는 샌드박스가 없어 시크릿 값은 기록할 때 가린 그대로다).
+ */
+export async function checkpointEvidence(id: string, sha: string): Promise<CheckpointEvidence> {
+  await recoverSessions();
+  const live = store.sessions.get(id);
+  const entry: Session | ArchivedSession | undefined = live ?? archived.get(id);
+  if (!entry) throw new StudioError(404, '세션을 찾을 수 없습니다');
+  const checkpoint = entry.snapshot.checkpoints.find((candidate) => candidate.sha === sha);
+  if (!checkpoint) throw new StudioError(404, '체크포인트를 찾을 수 없습니다');
+  // 세션 중에 새로 선언한 시크릿도 가린다(#1879)
+  if (live) await refreshSessionSecretsIfSpecChanged(live);
+  const redact = live ? (text: string) => live.sandbox.redact(text) : (text: string) => text;
+  return buildCheckpointEvidence(checkpoint, entry.record.history(), evidenceCleaner(redact, evidencePlaces(entry.snapshot)));
 }
 
 // ---------------------------------------------------------------------------
