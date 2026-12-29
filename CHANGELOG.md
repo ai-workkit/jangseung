@@ -1143,7 +1143,7 @@ Homebrew로 설치하는 첫 릴리스입니다. `brew install --cask dj258255/j
 - README, 설계 결정 기록, 트러블슈팅을 추가했습니다 ([6d6dd8d](https://github.com/dj258255/jangseung/commit/6d6dd8d)).
 - 에이전트 루프 설계 결정, 검증 결과, 게이트 버그 트러블슈팅을 적었습니다 ([28b1e9f](https://github.com/dj258255/jangseung/commit/28b1e9f)).
 
-[0.6.0]: https://github.com/bot-loop/jangseung/releases/tag/v0.6.0
+[0.6.0]: https://github.com/ai-workkit/jangseung/releases/tag/v0.6.0
 [0.5.0]: https://github.com/dj258255/jangseung/releases/tag/v0.5.0
 [0.4.0]: https://github.com/dj258255/jangseung/releases/tag/v0.4.0
 [0.3.0]: https://github.com/dj258255/jangseung/releases/tag/v0.3.0
