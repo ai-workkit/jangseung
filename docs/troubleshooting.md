@@ -12322,3 +12322,10 @@ SIGTERM을 무시하는 가짜 CLI(`ignoreSigterm`, 취소 신호가 CLI에 가�
 - 예상(brew로 돌려 보지 않음): 1240처럼 Homebrew가 자동 갱신 중에 로컬 tap 이름과 설치 기록의 `source.tap`을 `ai-workkit/jangseung`으로 바꾸고, 새 이름은 믿는 tap이 아니어서 신뢰가 풀린다. v0.6.0의 `update`는 아는 tap에 새 이름이 없어, 기록이 이미 바뀌었으면 "모르는 tap"이라며 올리지 않고, 아직 옛 이름이면 옛 이름으로 `brew upgrade`를 부르다가 실패한다.
 - 대응: 한 번만 `brew trust ai-workkit/jangseung` 뒤 `brew upgrade --cask ai-workkit/jangseung/jangseung`. 코드는 새 판 확인 주소를 바꾸고 아는 tap에 `ai-workkit/jangseung`을 더했다. 놓아준 이름 `bot-loop`의 tap이면 올리지 않고 위 두 명령을 안내한다(다음 판부터). 올릴 판이 나오기 전에는 `brew upgrade`가 올릴 것이 없다. `brew`가 tap 이름을 옮기지 못한다고 하면 `brew untap bot-loop/jangseung` 뒤 `brew tap ai-workkit/jangseung`으로 새로 받는다(Homebrew 7.0.22의 코드로 확인, 돌려 보지 않음).
 - 교훈: 설치본에 조직 이름을 상수로 넣으면 이름을 바꿀 때마다 이미 낸 판이 뒤처진다. 옛 판 사용자가 직접 칠 명령을 문서에 먼저 둔다.
+
+## 1245. 체크포인트로 되돌린 뒤 터미널의 CLI가 사라진 변경을 전제로 이어 갔다
+- 증상: 체크포인트로 되돌려도 떠 있는 CLI의 다음 요청 맥락에는 아무것도 붙지 않았다. `restoreCheckpoint`의 주석은 "대화에도 남긴다"고 적혀 있었지만 전달하는 코드는 없었다. 실제 CLI가 이 때문에 틀린 코드를 쓴 것은 재지 않았다.
+- 원인: 채팅식 경로를 지우면서(ADR-251 덧붙임) 읽는 곳이 없던 `noteForModel`을 함께 지웠고, 터미널 경로의 알림(`terminalNotes`)에는 되돌리기를 담는 자리가 없었다.
+- 고침: 파일을 되돌린 직후 알릴 것을 세션에 담고(`session.json`의 `restoreNotice`), 다음 요청 훅의 덧붙임으로 한 번 보낸다. 두 번 되돌리면 마지막 대상 하나에 버린 것을 합친다. 파일을 되돌리지 못하면 담지 않는다.
+- 남긴 것: 요청 훅이 없는 CLI에는 가지 않는다. 보관본을 손으로 되살린 것은 알지 못한다.
+- 교훈: "알려 준다"는 주석은 그 글이 CLI의 맥락에 닿는지 시험으로 확인한다.

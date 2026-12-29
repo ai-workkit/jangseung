@@ -149,6 +149,9 @@ describe('명세 탭', () => {
   it('추출 결과가 있으면 d로 보고 s로 물은 뒤 저장한다', () => {
     const withDraft = opened({ spec: { ...spec, draft: { requirements: [{ id: 'R1', title: '새 요구사항', kind: 'api', priority: 'must', acceptance: ['된다'] }], assumptions: [], manualSteps: [] } } });
     expect(press(opened(), 'd').state?.draft).toBeFalsy();
+    // 명세를 뽑는 경로는 없다. 지금 할 수 있는 방법(e로 직접 쓰기)만 안내한다
+    expect(press(opened(), 'd').state?.note).toBe('추출 결과가 없습니다. e로 docs/requirements.md를 직접 씁니다');
+    expect(press(opened(), 'e').effects).toEqual([{ type: 'edit', path: 'docs/requirements.md' }]);
     const viewing = press(withDraft, 'd');
     expect(viewing.state?.draft).toBe(true);
     const asked = press(viewing.state!, 's');
