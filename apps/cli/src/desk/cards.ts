@@ -528,7 +528,9 @@ export function usageLine(item: DeskItem, width: number, theme: Theme, now: numb
 function factsLine(item: DeskItem, width: number, theme: Theme): string {
   const parts: Seg[][] = [];
   const gate = gateStatus(item);
-  if (gate) parts.push([{ text: '검증 ', color: 'muted' }, { text: gate.label, color: TONE_COLOR[gate.tone] }]);
+  // 통과했으면 지난 단계 수를 붙인다(#1983). 남긴 체크포인트가 없어 모르면 붙이지 않는다
+  const stages = gate?.label === '통과' && item.gate?.passedStages ? ` ${item.gate.passedStages}단계` : '';
+  if (gate) parts.push([{ text: '검증 ', color: 'muted' }, { text: `${gate.label}${stages}`, color: TONE_COLOR[gate.tone] }]);
   if (item.tokens && totalTokens(item.tokens) > 0) parts.push([{ text: `토큰 ${compactTokens(totalTokens(item.tokens))}` }]);
   if (item.tokenLimit) {
     // 한도 사용 %. 읽지 못했으면 0%가 아니라 "한도 ?"(모름)로 보인다

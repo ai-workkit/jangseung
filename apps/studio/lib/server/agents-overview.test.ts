@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { FleetView } from '@/lib/fleet-types';
 import type { SessionSnapshot, StudioEvent } from '@/lib/studio-events';
 import type { TaskPlanView } from '@/lib/task-plan-types';
-import { activityOf, buildAgentOverview, terminalStatusOf, TITLE_CHARS, type SessionOverviewSource } from './agents-overview';
+import { activityOf, buildAgentOverview, gateStatusOf, terminalStatusOf, TITLE_CHARS, type SessionOverviewSource } from './agents-overview';
 
 const NOW = Date.parse('2026-09-29T12:00:00.000Z');
 
@@ -392,5 +392,22 @@ describe('상태 줄 사용량(usage)', () => {
     const { items } = overview({ sessions: [source({ live: { usage } }), source({ snapshot: snapshot({ id: 's2' }), live: { lastAt: '2026-09-29T11:00:00.000Z' } })] });
     expect(items[0]!.usage).toEqual(usage);
     expect('usage' in items[1]!).toBe(false);
+  });
+});
+
+describe('gateStatusOf의 지난 단계 수 (#1983)', () => {
+  const agent = (event: unknown) => ({ type: 'agent', runId: 'r1', event }) as StudioEvent;
+  const passed = [agent({ type: 'verify_start', files: [] }), agent({ type: 'verify_result', report: { ok: true }, text: '', moreChecks: true }), agent({ type: 'gate_done', ok: true })];
+  const made = { sha: 'new', passedStages: ['run', 'contract_check', 'test'] };
+  const older = { sha: 'old', passedStages: ['run', 'contract_check'] };
+  const snapshot = { running: false, checkpoints: [made, older] } as unknown as SessionSnapshot;
+
+  it('이번 실행이 남긴 체크포인트의 단계 수다', () => {
+    const recent = [...passed, { type: 'checkpoint', runId: 'r1', checkpoint: made } as unknown as StudioEvent];
+    expect(gateStatusOf(snapshot, recent)).toEqual({ state: 'passed', checkpoints: 2, passedStages: 3 });
+  });
+
+  it('이번 실행이 체크포인트를 남기지 않았으면 앞 체크포인트의 수를 가져오지 않는다', () => {
+    expect(gateStatusOf(snapshot, passed)).toEqual({ state: 'passed', checkpoints: 2 });
   });
 });

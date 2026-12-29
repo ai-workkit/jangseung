@@ -512,7 +512,8 @@ fn gate_status(snapshot: &JsValue, recent: &[JsValue]) -> Res<JsValue> {
     let mut check_failed = false;
     let mut gate_open = false;
     let mut gate_done_ok: Option<&JsValue> = None;
-    for event in run {
+    let mut verified_at = 0usize;
+    for (index, event) in run.iter().enumerate() {
         if ty(event) != Some("agent") {
             continue;
         }
@@ -531,6 +532,7 @@ fn gate_status(snapshot: &JsValue, recent: &[JsValue]) -> Res<JsValue> {
                     false
                 };
                 last_verify = Some((kind == "verify_result", report_ok));
+                verified_at = index;
             }
             Some("gate_done") => {
                 gate_open = false;
@@ -573,7 +575,17 @@ fn gate_status(snapshot: &JsValue, recent: &[JsValue]) -> Res<JsValue> {
     } else {
         "none"
     };
-    Ok(object(vec![("state", Some(JsValue::str(state))), ("checkpoints", Some(JsValue::Num(checkpoints as f64)))]))
+    // 지난 단계 수는 이번 실행이 마지막 검증 뒤에 남긴 체크포인트의 것만 센다(#1983)
+    let made = if state == "passed" { run[verified_at..].iter().rev().find(|event| ty(event) == Some("checkpoint")) } else { None };
+    let passed = match made.and_then(|event| event.prop("checkpoint")).and_then(|checkpoint| checkpoint.prop("passedStages")) {
+        Some(JsValue::Arr(stages)) => stages.len(),
+        _ => 0,
+    };
+    Ok(object(vec![
+        ("state", Some(JsValue::str(state))),
+        ("checkpoints", Some(JsValue::Num(checkpoints as f64))),
+        ("passedStages", (passed > 0).then(|| JsValue::Num(passed as f64))),
+    ]))
 }
 
 /// `draftOf(text)`: 내보낼 "쓰다 만 글". 제어 문자·방향 문자를 빼고(`clean_draft_text`, 줄바꿈은 남는다) 공백뿐이면 없다. 가림은 Node도 하지 않는다(입력창 글 그대로, 시크릿을 쥔 세션은 애초에 저장하지 않는다)
@@ -939,6 +951,26 @@ mod env_key_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn 지난_단계_수는_이번_실행이_마지막_검증_뒤에_남긴_체크포인트의_것만_센다() {
+        // Node gateStatusOf와 같다(#1983)
+        let parse = |text: &str| jangseung_guard::js_json::parse(text).unwrap();
+        let snapshot = parse(r#"{"running":false,"checkpoints":[{"sha":"old","passedStages":["run","contract_check"]}]}"#);
+        let gate = [
+            r#"{"type":"agent","event":{"type":"verify_result","report":{"ok":true},"moreChecks":true}}"#,
+            r#"{"type":"agent","event":{"type":"gate_done","ok":true}}"#,
+        ];
+        let status = |extra: Option<&str>| {
+            let recent: Vec<JsValue> = gate.iter().copied().chain(extra).map(parse).collect();
+            jangseung_guard::js_json::stringify(&gate_status(&snapshot, &recent).unwrap())
+        };
+        assert_eq!(status(None), r#"{"state":"passed","checkpoints":1}"#);
+        assert_eq!(
+            status(Some(r#"{"type":"checkpoint","checkpoint":{"sha":"new","passedStages":["run","contract_check","test"]}}"#)),
+            r#"{"state":"passed","checkpoints":1,"passedStages":3}"#
+        );
+    }
 
     #[test]
     fn 한_줄은_색_코드를_지우고_첫_비어_있지_않은_줄을_120자로_줄인다() {
