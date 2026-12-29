@@ -548,7 +548,7 @@ jangseung status "$id" --json
 
 ## 9. 탐색형 QA
 
-터미널 작업대의 실행 화면(`Ctrl-b v`) QA 탭(`6`)에서 시작합니다([터미널 작업대](#터미널-작업대studio-desk)). 세션 API `POST /api/sessions/<id>/explore-qa`(`action`: `start`·`stop`·`save`)로 다루고 `GET`으로 결과를 받을 수도 있습니다.
+터미널 작업대의 실행 화면(`Ctrl-b v`) QA 탭(`5`)에서 시작합니다([터미널 작업대](#터미널-작업대studio-desk)). 세션 API `POST /api/sessions/<id>/explore-qa`(`action`: `start`·`stop`·`save`)로 다루고 `GET`으로 결과를 받을 수도 있습니다.
 
 사람이 적은 목표 문장 하나로 모델이 화면을 직접 보고 클릭·입력하며 그 목표를 수행하는지 시험합니다. 미리 선언해 둔 `pageChecks`(게이트 화면 확인)가 "사람이 정해 둔 시나리오를 그대로 재생"한다면, 탐색형 QA는 "모델이 그때그때 화면을 보고 다음 행동을 스스로 고른다"는 점이 다릅니다.
 

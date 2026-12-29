@@ -206,7 +206,7 @@ function specKey(state: RequirementsState, key: string, effects: RequirementsEff
     return state;
   }
   if (key === 'd') {
-    if (!spec?.draft) return { ...state, note: '추출 결과가 없습니다(웹이나 CLI로 명세를 뽑으면 생깁니다)' };
+    if (!spec?.draft) return { ...state, note: '추출 결과가 없습니다. e로 docs/requirements.md를 직접 씁니다' };
     return { ...state, draft: !state.draft, row: 0 };
   }
   if (state.draft) {
