@@ -89,7 +89,13 @@ describe('jangseung update', () => {
     const h = harness({ installedTap: () => 'bot-loop/jangseung' });
     expect(await runUpdate(opts(), h.deps)).toBe(0);
     expect(h.brewRuns).toEqual([{ brew: '/opt/homebrew/bin/brew', args: ['upgrade', '--cask', 'bot-loop/jangseung/jangseung'] }]);
-    expect(KNOWN_TAPS).toEqual(['bot-loop/jangseung', 'dj258255/jangseung']);
+  });
+
+  it('ai-workkit tap에서 설치했으면 그 tap의 이름으로 올리고, 옛 이름 둘도 계속 받는다', async () => {
+    const h = harness({ installedTap: () => 'ai-workkit/jangseung' });
+    expect(await runUpdate(opts(), h.deps)).toBe(0);
+    expect(h.brewRuns).toEqual([{ brew: '/opt/homebrew/bin/brew', args: ['upgrade', '--cask', 'ai-workkit/jangseung/jangseung'] }]);
+    expect(KNOWN_TAPS).toEqual(['ai-workkit/jangseung', 'bot-loop/jangseung', 'dj258255/jangseung']);
   });
 
   it.each([
@@ -97,11 +103,12 @@ describe('jangseung update', () => {
     ['모르는 tap', 'someone/jangseung'],
     ['공식 저장소', 'homebrew/cask'],
     ['대소문자만 다름', 'Bot-Loop/jangseung'],
-  ])('설치한 tap을 모르면(%s) 스튜디오를 멈추지도 brew를 부르지도 않고 두 명령을 안내한다(#1964)', async (_name, tap) => {
+  ])('설치한 tap을 모르면(%s) 스튜디오를 멈추지도 brew를 부르지도 않고 아는 tap의 명령을 안내한다(#1964)', async (_name, tap) => {
     const h = harness({ installedTap: () => tap, studio: () => INSTALL });
     expect(await runUpdate(opts({ yes: true }), h.deps)).toBe(1);
     expect(h.calls).toEqual(['check']);
     const text = h.err.join('\n');
+    expect(text).toContain('brew upgrade --cask ai-workkit/jangseung/jangseung');
     expect(text).toContain('brew upgrade --cask bot-loop/jangseung/jangseung');
     expect(text).toContain('brew upgrade --cask dj258255/jangseung/jangseung');
   });

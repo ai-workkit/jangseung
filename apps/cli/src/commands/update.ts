@@ -11,12 +11,13 @@ import { createStopDeps, isFrontCommand, runStop } from './stop';
 export const CHECK_EXIT = { current: 0, newer: 10, unknown: 11 } as const;
 
 /**
- * 올릴 수 있는 tap(#1964). 저장소와 tap을 bot-loop 조직으로 옮긴 뒤 새로 설치하면 `bot-loop/jangseung`,
- * 그 전에 설치했으면 로컬 tap 이름이 `dj258255/jangseung`으로 남는다(clone 주소는 GitHub가 넘겨 준다).
+ * 올릴 수 있는 tap(#1964). 새로 설치하면 `ai-workkit/jangseung`이다. 조직 이름을 바꾸기 전(`bot-loop`)이나
+ * 저장소를 옮기기 전(`dj258255`)에 설치했고 Homebrew가 아직 로컬 tap 이름을 바꾸지 않았으면 그 옛 이름이 남는다
+ * (clone 주소는 GitHub가 넘겨 준다).
  * tap까지 적은 완전한 이름으로 올려야 공식 저장소나 다른 tap에 같은 이름의 cask가 생겨도 다른 것을 올리지 않고,
  * Homebrew 6+의 tap 신뢰도 설치 때 남은 이름과 맞는다
  */
-export const KNOWN_TAPS: readonly string[] = ['bot-loop/jangseung', 'dj258255/jangseung'];
+export const KNOWN_TAPS: readonly string[] = ['ai-workkit/jangseung', 'bot-loop/jangseung', 'dj258255/jangseung'];
 
 /** 설치본을 올리는 명령(인자 배열로 넘긴다) */
 export function brewUpgradeArgs(tap: string): readonly string[] {

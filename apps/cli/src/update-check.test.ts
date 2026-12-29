@@ -4,10 +4,16 @@ import { mkdtemp, readdir, rm, stat, writeFile, readFile } from 'node:fs/promise
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { cachedUpdate, checkUpdate, compareSemver, fetchLatestVersion, parseSemver, readUpdateState, updateCheckEnabled, updateNoticeLine, writeUpdateState, CHECK_INTERVAL_MS, FAILURE_BACKOFF_MS, type CheckDeps, type LatestResult } from './update-check';
+import { cachedUpdate, checkUpdate, compareSemver, fetchLatestVersion, parseSemver, readUpdateState, updateCheckEnabled, updateNoticeLine, writeUpdateState, CHECK_INTERVAL_MS, FAILURE_BACKOFF_MS, type CheckDeps, type LatestResult, RELEASE_REPO } from './update-check';
 
 const REPO = 'acme/tool';
 const cmp = (a: string, b: string) => compareSemver(parseSemver(a)!, parseSemver(b)!);
+
+describe('릴리스 저장소', () => {
+  it('새 판 확인은 ai-workkit 조직의 저장소를 본다', () => {
+    expect(RELEASE_REPO).toBe('ai-workkit/jangseung');
+  });
+});
 
 describe('semver', () => {
   it('엄격한 꼴만 받는다', () => {
