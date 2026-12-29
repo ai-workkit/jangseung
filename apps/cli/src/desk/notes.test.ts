@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { notes } from '../commands/notes';
+import { redactCredentialShapes } from '@jangseung/sandbox/credential-shapes';
 import { createNoteRedactor, createNoteStore, listNotes, MAX_NOTE_BYTES, noteIssueText, readNote, type NewDeskNote } from './notes';
 
 const dirs: string[] = [];
@@ -293,5 +294,30 @@ describe('의심되면 남기지 않는다: 두 번째 보안 검토 재현(#198
     ['주소만 있는 줄', '  http://localhost:3000/api\n  team@example.com\n  https://example.com:8443\n  다음 줄'],
   ])('남는다: %s', (_name, text) => {
     expect(redact(text)).not.toBeUndefined();
+  });
+});
+
+describe('독립 검토의 한 줄 규칙(#1982)', () => {
+  const redact = createNoteRedactor({});
+
+  it('역슬래시로 끝나는 따옴표 값 뒤의 값도 가리고, 이스케이프한 따옴표 뒤도 가린다', () => {
+    for (const text of ['password="C:\\" token="SECRETVAL9"', "password='C:\\' token='SECRETVAL9'", 'password="C:\\" token=" SECRETVAL9"']) {
+      expect(redactCredentialShapes(text), text).not.toContain('SECRETVAL9');
+      expect(redact(text) ?? '', text).not.toContain('SECRETVAL9');
+    }
+    expect(redactCredentialShapes('password="a\\"bSECRET"')).not.toContain('SECRET');
+  });
+
+  it('://로 시작하는 글의 계정 정보가 나뉘어도 뒷부분이 남지 않는다', () => {
+    for (const text of ['://admin:Zk4pQw9r\n  T2mVx7Lb@db/shop', '주소:\n://Zk4pQw9r\n  T2mVx7Lb@db/shop']) {
+      expect(redact(text) ?? '', text).not.toContain('T2mVx7Lb');
+    }
+  });
+
+  it('npm_·glpat- 토큰', () => {
+    for (const token of [`npm_${'Qz7Lm2Nx9Rt4Vb8Kc1Hd6Fs3Gj5Wp0YeAb12'}`, `glpat-${'Qz7Lm2Nx9Rt4Vb8Kc1Hd'}`]) {
+      expect(redactCredentialShapes(`값 ${token} 끝`)).toBe('값 *** 끝');
+      expect(redact(`${token.slice(0, 14)}\n  ${token.slice(14)}`)).toBeUndefined();
+    }
   });
 });

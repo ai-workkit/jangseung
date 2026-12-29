@@ -435,3 +435,174 @@ describe('시크릿 파일의 값(#1982)', () => {
     expect(sent).toEqual([]);
   });
 });
+
+describe('지난 기록과 보이는 화면(#1982, 독립 검토)', () => {
+  const clean = Array.from({ length: 60 }, (_, at) => `평범한 출력 ${at}`);
+  const code = ['const auth = useAuth();', 'const token = useToken();'];
+
+  async function capture(lines: string[]) {
+    const ctx = setup([item('a')], { cols: 120, rows: 30 });
+    await ctx.open();
+    await ctx.data(`${lines.join('\r\n')}\r\n`);
+    const note = await ctx.note();
+    return { screen: note.screenText.join('\n'), message: ctx.screen() };
+  }
+
+  it('화면 밖으로 올라간 코드 때문에 평범한 화면이 빠지지 않는다', async () => {
+    const { screen, message } = await capture([...code, '', ...clean]);
+    expect(screen).toContain('평범한 출력 59');
+    expect(screen).not.toContain(WITHHELD);
+    expect(message).not.toContain('화면 글');
+  });
+
+  it('빈 줄 없는 긴 기록에서도 멀리 올라간 줄은 보지 않는다', async () => {
+    const { screen } = await capture([...code, ...Array.from({ length: 400 }, (_, at) => `출력 줄 ${at}`)]);
+    expect(screen).toContain('출력 줄 399');
+    expect(screen).not.toContain(WITHHELD);
+  });
+
+  it('화면 경계에 걸친 나뉜 값은 버린다', async () => {
+    // 뒤 줄 수를 바꿔 화면 윗 경계가 두 조각 사이를 지나가게 한다
+    for (let after = 18; after <= 34; after++) {
+      const { screen } = await capture([...clean, '', `값 ${KNOWN.slice(0, 14)}`, `  ${KNOWN.slice(14)}`, ...Array.from({ length: after }, (_, at) => `뒤 ${at}`)]);
+      expect(screen, String(after)).not.toContain(KNOWN.slice(14));
+    }
+    for (let after = 18; after <= 34; after++) {
+      const { screen } = await capture([...clean, 'password: Zk4pQw9r', '  T2mVx7Lb', ...clean.slice(0, after)]);
+      expect(screen, String(after)).not.toContain('T2mVx7Lb');
+    }
+  });
+
+  it('위에서 시작한 개인 키 블록은 화면 안 본문이 남지 않는다', async () => {
+    const body = Array.from({ length: 80 }, (_, at) => `MIIEsyntheticKeyBody${at}`);
+    for (const lines of [
+      ['-----BEGIN RSA PRIVATE KEY-----', '', ...body, '-----END RSA PRIVATE KEY-----', '끝'],
+      ['-----BEGIN RSA PRIVATE KEY-----', '', ...body],
+      ['-----BEGIN RSA PRIVATE', '  KEY-----', '', ...body],
+    ]) {
+      expect((await capture(lines)).screen).not.toContain('syntheticKeyBody');
+    }
+  });
+
+  it('개인 키 블록이 줄어 위의 줄이 화면에 올라와도 그 줄을 검사한다', async () => {
+    const key = ['-----BEGIN RSA PRIVATE KEY-----', ...Array.from({ length: 100 }, (_, at) => `MIIEsyntheticKeyBody${at}`), '-----END RSA PRIVATE KEY-----'];
+    const { screen } = await capture(['password: Zk4pQw9r', '  T2mVx7Lb', '', ...key, '끝']);
+    expect(screen).not.toContain('T2mVx7Lb');
+    expect(screen).not.toContain('syntheticKeyBody');
+  });
+
+  it('화면 글을 버렸으면 저장 알림에 적는다', async () => {
+    const { screen, message } = await capture([...clean, 'password: Zk4pQw9r', '  T2mVx7Lb']);
+    expect(screen).toContain(WITHHELD);
+    expect(message).toContain('화면 글 일부 빠짐');
+  });
+});
+
+describe('칸 글: 검사하지 않은 줄은 보이지 않는다(#1982)', () => {
+  /** CLI가 width 글자마다 나눈 줄 */
+  const wrapped = (value: string, width: number) => Array.from({ length: Math.ceil(value.length / width) }, (_, at) => `  ${value.slice(at * width, (at + 1) * width)}`);
+  const filler = (count: number) => Array.from({ length: count }, (_, at) => `평범한 줄 ${at}`);
+  /** 서로 다른 토막으로 된 긴 값 */
+  const long = Array.from({ length: 300 }, (_, at) => `q${String(at).padStart(3, '0')}Zx`).join('');
+
+  async function capture(lines: string[], env: Record<string, string> = {}) {
+    const saved: NewDeskNote[] = [];
+    const ctx = setup([item('a')], { cols: 120, rows: 30 }, { notes: { store: { save: (note) => (saved.push(note), 'note-1') }, env: { HOME, ...env } } });
+    await ctx.open();
+    await ctx.data(`${lines.join('\r\n')}\r\n`);
+    await ctx.type('\x02b');
+    await ctx.type('메모');
+    await ctx.type('\r');
+    return saved[0]!.screenText.join('\n');
+  }
+
+  it('여러 줄짜리 아는 값이 줄어도 위의 줄이 검사 없이 올라오지 않는다', async () => {
+    const multi = Array.from({ length: 100 }, (_, at) => `synthetic multiline ${at}`);
+    const screen = await capture(['password: Zk4pQw9r', '  T2mVx7Lb', '', ...multi, '끝'], { SERVICE_API_TOKEN: multi.join('\n') });
+    expect(screen).not.toContain('T2mVx7Lb');
+    expect(screen).not.toContain('synthetic multiline');
+  });
+
+  it('50줄보다 긴 아는 값이 나뉘어 화면까지 이어지면 남기지 않는다', async () => {
+    const screen = await capture([...filler(5), '', ...wrapped(long, 12)], { SERVICE_API_TOKEN: long });
+    expect(screen).not.toContain('q299Zx');
+  });
+
+  it.each([
+    ['비밀 이름 대입', `password: ${long}`],
+    ['자격 증명 모양', `eyJhbGciOiJIUzI1NiJ9.${long}.c2lnbmF0dXJl`],
+  ])('50줄보다 긴 값(%s)이 나뉘어 화면까지 이어지면 남기지 않는다', async (_name, value) => {
+    const lines = wrapped(value, 12);
+    expect(await capture([...filler(5), '', ...lines])).not.toContain(lines.at(-2)!.trim());
+  });
+
+  it('멀리서 열린 따옴표가 삼킨 글 때문에는 버리지 않는다', async () => {
+    const screen = await capture(['const API_KEY: "열어 둔 따옴표', ...filler(300)]);
+    expect(screen).toContain('평범한 줄 299');
+    expect(screen).not.toContain(WITHHELD);
+  });
+
+  it('Bearer 가림이 줄을 줄여 올라온 줄도 검사한다', async () => {
+    const bearer = Array.from({ length: 10 }, () => ['Bearer', 'abcdefgh12345678', '']).flat();
+    const screen = await capture([...filler(40), '', 'password: Zk4pQw9r', '  T2mVx7Lb', '', ...bearer.slice(0, -1)]);
+    expect(screen).not.toContain('T2mVx7Lb');
+  });
+
+  it('화면 위의 인증 헤더에서 이어진 줄이 화면에 있으면 남기지 않는다', async () => {
+    // 뒤 줄 수를 바꿔 화면 윗 경계가 헤더와 이어진 줄 사이를 지나가게 한다
+    for (let after = 18; after <= 34; after++) {
+      const screen = await capture([...filler(40), 'Authorization: Digest abc,', '  Zk4pQw9rT2mVx7Lb', ...filler(after)]);
+      expect(screen, String(after)).not.toContain('Zk4pQw9rT2mVx7Lb');
+    }
+  });
+
+  /** 화면 윗 경계가 lines의 어디든 지나가도록 뒤 줄 수를 바꿔 가며, 남으면 안 되는 조각을 본다 */
+  async function straddle(lines: string[], piece: string, env: Record<string, string> = {}) {
+    for (let after = 0; after <= 34; after++) {
+      expect(await capture([...filler(5), '', ...lines, ...filler(after)], env), String(after)).not.toContain(piece);
+    }
+  }
+
+  it('긴 값 뒤에 따옴표가 든 글이 있어도 값이 화면에 닿으면 남기지 않는다', async () => {
+    const lines = wrapped(`password: ${long}`, 12).map((line) => line.trim());
+    await straddle([...lines, "it's done now"], lines.at(-2)!.trim());
+  });
+
+  it('50줄보다 긴 인증 헤더 값(방식 낱말 뒤)도 화면까지 이어지면 남기지 않는다', async () => {
+    const lines = wrapped(long, 12);
+    await straddle(['Authorization: Digest abc,', ...lines], lines.at(-2)!.trim());
+  });
+
+  it('비ASCII 아는 값의 URI 인코딩이 화면 경계에 걸쳐도 남기지 않는다', async () => {
+    const value = '가나다라마바사아자차카타파하거너더러머버서어저처커터퍼허고노도';
+    const lines = wrapped(encodeURIComponent(value), 12);
+    await straddle(lines, lines.at(-2)!.trim(), { SERVICE_API_TOKEN: value });
+  });
+
+  it('아는 값이 토큰의 앞부분이어도 뒷조각이 남지 않는다(검사는 가리지 않은 원문에)', async () => {
+    const screen = await capture([`값 ${TOKEN.slice(0, 24)}`, TOKEN.slice(24)], { SERVICE_API_TOKEN: TOKEN.slice(0, 24) });
+    expect(screen).not.toContain(TOKEN.slice(24));
+  });
+
+  it.each([
+    ['개인 키', ['-----BEGIN RSA PRIVATE KEY-----', ...filler(200), '-----END RSA PRIVATE KEY-----'], {}],
+    ['여러 줄 아는 값', Array.from({ length: 200 }, (_, at) => `synthetic multiline ${at}`), { SERVICE_API_TOKEN: Array.from({ length: 200 }, (_, at) => `synthetic multiline ${at}`).join('\n') }],
+  ])('긴 %s 아래의 화면 위 코드 때문에는 버리지 않는다(줄 자리가 원문과 같다)', async (_name, block, env) => {
+    const screen = await capture([...block, '', 'const auth = useAuth();', 'const token = useToken();', '', ...filler(60)], env as Record<string, string>);
+    expect(screen).toContain('평범한 줄 59');
+    expect(screen).not.toContain(WITHHELD);
+  });
+
+  it.each([
+    ['아는 값', [`값 ${KNOWN.slice(0, 14)}`, `  ${KNOWN.slice(14)}`]],
+    ['코드', ['const auth = useAuth();', 'const token = useToken();']],
+    ['비밀 이름 대입', ['password: Zk4pQw9r', '  T2mVx7Lb']],
+  ])('화면 위에만 있는 나뉜 %s 때문에는 버리지 않는다', async (_name, head) => {
+    // 빈 줄이 있든 없든 닿지 않으면 남는다
+    for (const gap of [[''], []]) {
+      const screen = await capture([...head, ...gap, ...filler(400)], { SERVICE_API_TOKEN: KNOWN });
+      expect(screen).toContain('평범한 줄 399');
+      expect(screen).not.toContain(WITHHELD);
+    }
+  });
+});

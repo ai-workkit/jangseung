@@ -7,7 +7,7 @@
  */
 import { redactCredentials } from '@jangseung/agent';
 import { MIN_SECRET_LENGTH, parseDotenv, Redactor, stripAnsi } from '@jangseung/sandbox';
-import { redactCredentialShapes } from '@jangseung/sandbox/credential-shapes';
+import { redactCredentialShapes, redactPrivateKeys } from '@jangseung/sandbox/credential-shapes';
 import { pickDataPathIn } from '@jangseung/spec/data-dirs';
 import { readEnv } from '@jangseung/spec/env';
 import { randomBytes } from 'node:crypto';
@@ -68,8 +68,11 @@ export interface DeskNoteStore {
 
 // ── 가림 ──
 
-/** 가리지 못하면 undefined다. 부른 쪽은 그 글을 남기지 않는다 */
-export type NoteRedact = (text: string) => string | undefined;
+/**
+ * 가리지 못하면 undefined다. 부른 쪽은 그 글을 남기지 않는다.
+ * rows를 주면 끝의 rows줄만 남길 글(칸 글)이다: 그 줄에 닿지 않는 나뉜 값 때문에는 버리지 않는다
+ */
+export type NoteRedact = (text: string, rows?: number) => string | undefined;
 
 /** 값이 비밀이라고 이름이 말하는 환경 변수. 경로를 담는 이름은 뺀다 */
 const SECRET_ENV_NAME = /password|passwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|credential|auth|^(?:JANGSEUNG|B_STUDIO)_SECRET_/i;
@@ -180,15 +183,25 @@ export function createNoteRedactor(env: NodeJS.ProcessEnv, options: { appRoot?: 
       .filter(([, value]) => value.length >= MIN_SECRET_LENGTH),
   );
 
-  const redact = ((text: string) => {
+  const plain = (text: string) => stripAnsi(text).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '');
+  // 아는 값의 원문·URI·base64 가운데 가장 긴 꼴보다 넉넉하게 잡는다
+  // 아는 값의 원문·URI·base64 가운데 가장 긴 꼴(URI는 바이트의 세 배)보다 넉넉하게 잡는다
+  const reach = 3 * Math.max(0, ...[...known.map(([, value]) => value), ...homes].map((value) => Buffer.byteLength(value)));
+  const multiline = known.filter(([, value]) => value.includes('\n'));
+  const redact = ((text: string, rows?: number) => {
     try {
-      const original = stripAnsi(text).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '');
-      const unmasked = homes.reduce((value, dir) => value.split(dir).join('~'), values.redact(original));
-      if (hasSplitSecret(original, unmasked, split)) return undefined;
-      let result = redactCredentials(values.redact(original));
+      const original = plain(text);
+      // 여러 줄을 줄이는 가림(여러 줄짜리 아는 값, 개인 키)은 줄 수를 지키며 먼저 한다. 그래야 남길 줄의 자리가 가린 글에서도 같다
+      const lined = redactPrivateKeys(multiline.reduce((result, [name, value]) => result.split(value).join(`[${name} 가림]${value.replace(/[^\n]/g, '')}`), original));
+      const total = lined.split('\n').length;
+      const visibleFrom = rows === undefined ? 0 : Math.max(0, total - rows);
+      const unmasked = homes.reduce((value, dir) => value.split(dir).join('~'), values.redact(lined));
+      if (hasSplitSecret(original, unmasked, split, reach, visibleFrom)) return undefined;
+      let result = redactCredentials(values.redact(lined));
       result = redactCredentialShapes(result).replace(CUT_SHAPES, '***');
       result = machine(home(result));
-      return /PRIVATE KEY-----/.test(result) ? undefined : result;
+      // 짝 없는 키 표시는 남길 부분에서만 본다
+      return /PRIVATE KEY-----/.test(result.split('\n').slice(-(total - visibleFrom)).join('\n')) ? undefined : result;
     } catch {
       return undefined;
     }
@@ -248,21 +261,28 @@ function wrapCells(line: string, cols: number): string[] {
 function paneView(pane: PaneCapture, redact: NoteRedact): PaneView {
   let lines: string[] = [];
   if (pane.text) {
-    const text = redact(pane.text.join('\n'));
+    const text = redact(pane.text.join('\n'), pane.rows);
     lines = (text === undefined ? [WITHHELD] : text.split('\n')).flatMap((line) => wrapCells(line, Math.max(1, pane.cols))).slice(-pane.rows);
   }
   const clean = (value: string) => redact(value) ?? WITHHELD;
   return { lines, ...(pane.title ? { title: clean(pane.title) } : {}), ...(pane.note ? { note: clean(pane.note) } : {}) };
 }
 
-/** 지금 화면을 가린 내용으로 다시 그린 글. 메모 입력 줄과 앞글쇠 안내는 없다 */
-export function captureScreenText(state: DeskState, size: { cols: number; rows: number }, panes: readonly PaneCapture[], redact: NoteRedact): string[] {
+/** 지금 화면을 가린 내용으로 다시 그린 글. 메모 입력 줄과 앞글쇠 안내는 없다. report.dropped는 버린 글이 있는지다 */
+export function captureScreenText(state: DeskState, size: { cols: number; rows: number }, panes: readonly PaneCapture[], redact: NoteRedact, report: { dropped?: 'all' | 'some' } = {}): string[] {
+  const all = (): string[] => {
+    report.dropped = 'all';
+    return [WITHHELD];
+  };
   const found = { withheld: false };
   const clean = redactDeep({ ...state, note: undefined, prefix: false, browsing: false, kitty: undefined }, redact, found) as DeskState;
-  if (found.withheld) return [WITHHELD];
-  const frame = renderScreen(clean, size, panes.map((pane) => paneView(pane, redact)));
+  if (found.withheld) return all();
+  const views = panes.map((pane) => paneView(pane, redact));
+  const frame = renderScreen(clean, size, views);
   const text = redact(frame.lines.map((line) => stripAnsi(line).trimEnd()).join('\n'));
-  if (text === undefined) return [WITHHELD];
+  if (text === undefined) return all();
+  // 좁은 화면에서는 표시가 잘리므로 칸 내용도 본다
+  if (text.includes('[가리지') || views.some((view) => view.lines.join('').includes('[가리지'))) report.dropped = 'some';
   return text.split('\n').slice(0, MAX_SCREEN_LINES).map((line) => line.slice(0, MAX_LINE_CHARS));
 }
 

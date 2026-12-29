@@ -645,6 +645,8 @@ export class DeskApp {
   readonly #noteOptions: DeskAppOptions['notes'];
   /** 메모 입력을 열 때마다 새로 만든다(시크릿 파일은 바뀔 수 있다) */
   #redact: NoteRedact | undefined;
+  /** 이번 메모의 화면 글에서 버린 것 */
+  #noteDropped: 'all' | 'some' | undefined;
   /** 이번 메모를 남기지 못하는 까닭 */
   #noteBlocked: string | undefined;
   /** 메모 입력을 연 때의 화면과 상태(#1982) */
@@ -998,12 +1000,14 @@ export class DeskApp {
     const size = this.#io.size();
     const state = this.#state;
     let screenText: string[];
+    const report: { dropped?: 'all' | 'some' } = {};
     try {
-      screenText = captureScreenText(state, this.#size(), this.#paneCaptures(), redact);
+      screenText = captureScreenText(state, this.#size(), this.#paneCaptures(), redact, report);
     } catch (error) {
       screenText = [`[화면 글을 뜨지 못했습니다: ${cleanField(redact, messageOf(error))}]`];
     }
     const session = noteSession(state, redact);
+    this.#noteDropped = report.dropped;
     this.#noteCapture = {
       version: 1,
       createdAt: new Date().toISOString(),
@@ -1024,7 +1028,8 @@ export class DeskApp {
     }
     try {
       const id = this.#noteOptions.store.save({ ...capture, text: cleanNoteText(this.#redact, text) });
-      this.#say(`메모를 남겼습니다(${id}) · 목록은 jangseung notes`);
+      const dropped = this.#noteDropped ? ` · 화면 글${this.#noteDropped === 'some' ? ' 일부' : '은'} 빠짐(비밀값 의심)` : '';
+      this.#say(`메모를 남겼습니다(${id})${dropped} · 목록은 jangseung notes`);
     } catch (error) {
       this.#say(`메모를 남기지 못했습니다: ${messageOf(error)}`);
     }

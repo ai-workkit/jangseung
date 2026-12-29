@@ -12,18 +12,19 @@ const SEPARATOR = /[\u2500-\u259f|\u23bf\u23d0]|\s{2,}/g;
 interface Part {
   text: string;
   box: boolean;
+  line: number;
 }
 
-function partsOf(line: string): Part[] {
+function partsOf(line: string, at: number): Part[] {
   const parts: Part[] = [];
   let from = 0;
   let box = false;
   for (const found of line.matchAll(SEPARATOR)) {
-    parts.push({ text: line.slice(from, found.index).trim(), box });
+    parts.push({ text: line.slice(from, found.index).trim(), box, line: at });
     box = found[0].trim() !== '';
     from = found.index + found[0].length;
   }
-  parts.push({ text: line.slice(from).trim(), box });
+  parts.push({ text: line.slice(from).trim(), box, line: at });
   return parts;
 }
 
@@ -33,15 +34,18 @@ interface Stream {
   part: number[];
   starts: Set<number>;
   boxed: boolean[];
+  /** lines[조각 번호]는 그 조각이 있던 줄 */
+  lines: number[];
 }
 
 function streamOf(parts: readonly Part[]): Stream {
-  const stream: Stream = { text: '', part: [], starts: new Set(), boxed: [] };
+  const stream: Stream = { text: '', part: [], starts: new Set(), boxed: [], lines: [] };
   let box = false;
   for (const part of parts) {
     box ||= part.box;
     if (!part.text) continue;
     const id = stream.boxed.push(box) - 1;
+    stream.lines.push(part.line);
     box = false;
     stream.starts.add(stream.text.length);
     for (let at = 0; at < part.text.length; at++) stream.part.push(id);
@@ -61,10 +65,10 @@ function streamsOf(lines: readonly string[]): Stream[] {
     if (columns > 1) for (let at = 0; at < columns; at++) streams.push(streamOf(block.flatMap((parts) => parts[at] ?? [])));
     block = [];
   };
-  for (const line of lines) {
-    if (line.trim()) block.push(partsOf(line));
+  lines.forEach((line, at) => {
+    if (line.trim()) block.push(partsOf(line, at));
     else flush();
-  }
+  });
   flush();
   return streams;
 }
@@ -79,8 +83,18 @@ const COUNT = /^["']?\d[\d.,]*[kKmM%]?[)\]]?[,;]?["']?$/;
 /** 수 뒤의 조각이 값의 나머지처럼 보이는가 */
 const CONTINUATION = /\d|[a-z][A-Z]|^[A-Za-z0-9+/=_.~-]{16,}$/;
 
-function suspiciousShape(stream: Stream): boolean {
-  const { text, part, starts, boxed } = stream;
+/**
+ * 끝을 알 수 없는 값(인증 헤더, 빈칸까지 삼킨 따옴표 값)이 닿는다고 보는 줄 수. 4KB 토큰이 80칸에서 50줄쯤이다.
+ * 빈칸 없이 이어진 값은 끝이 분명하므로 이 상한이 없다
+ */
+const OPEN_REACH = 50;
+/** 인증 방식 낱말처럼 값 앞에 선 한 낱말 */
+const LEADING_WORD = /\S+\s+/y;
+const SOLID = /\S*/y;
+
+/** visibleFrom보다 앞에서 끝나는 것은 화면에 남지 않으므로 세지 않는다 */
+function suspiciousShape(stream: Stream, visibleFrom: number): boolean {
+  const { text, part, starts, boxed, lines } = stream;
   const crossesBox = (from: number, to: number) => boxed.slice(part[from]! + 1, part[to]! + 1).some(Boolean);
   const pieceEnd = (at: number) => {
     let end = at;
@@ -90,6 +104,13 @@ function suspiciousShape(stream: Stream): boolean {
   return joinedCredentialRanges(text, starts).some(({ kind, start, nameEnd, from, to }) => {
     const first = part[from]!;
     const last = part[to - 1]!;
+    // 빈칸 없이 이어진 글은 어디까지든 닿는다. 빈칸이 든 뒷부분만 상한을 둔다
+    LEADING_WORD.lastIndex = from;
+    SOLID.lastIndex = kind === 'header' && LEADING_WORD.test(text) ? LEADING_WORD.lastIndex : from;
+    SOLID.test(text);
+    const solid = lines[part[Math.max(from, SOLID.lastIndex - 1)]!]!;
+    const open = lines[first]! + OPEN_REACH;
+    if (Math.max(solid, kind === 'header' ? open : Math.min(lines[last]!, open)) < visibleFrom) return false;
     if (kind !== 'shape') {
       const masked = MASKED.exec(text.slice(from));
       const after = from + (masked?.[0].length ?? 0);
@@ -118,8 +139,20 @@ function suspiciousShape(stream: Stream): boolean {
 
 const PEM_BLOCK = /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g;
 
-/** 나뉜 비밀이 있을 수 있는가. unmasked는 온전히 보이는 아는 값을 이미 지운 원문, known은 빈칸을 뺀 아는 값 */
-export function hasSplitSecret(original: string, unmasked: string, known: Redactor): boolean {
+/** 빈칸을 뺀 판본에서 화면에 닿을 수 있는 뒷부분. reach는 아는 값이 차지할 수 있는 글자 수다 */
+function visibleTail({ text, part, lines }: Stream, visibleFrom: number, reach: number): string {
+  // 조각의 줄 번호는 커지기만 하므로, 마지막 조각이 화면 위면 판본 전체가 닿지 않는다
+  if ((lines.at(-1) ?? -1) < visibleFrom) return '';
+  let above = 0;
+  for (let at = 0; at < text.length && lines[part[at]!]! < visibleFrom; at++) if (!/\s/.test(text[at]!)) above += 1;
+  return compact(text).slice(Math.max(0, above - reach));
+}
+
+/**
+ * 나뉜 비밀이 있을 수 있는가. original은 원문, unmasked는 온전히 보이는 아는 값을 지운 것(줄 수가 original과 같다), known은 빈칸을 뺀 아는 값.
+ * 글 전체를 보되 visibleFrom 줄부터의 남길 부분에 닿는 것만 센다. 개인 키 시작은 본문이 어디까지인지 몰라 늘 센다
+ */
+export function hasSplitSecret(original: string, unmasked: string, known: Redactor, reach: number, visibleFrom: number): boolean {
   // 줄 단위 규칙이 통째로 가릴 수 있는 것은 시작과 끝이 온전한 블록뿐이다
   const whole = streamOf(original.split('\n').flatMap(partsOf)).text;
   const begins = compact(whole).match(/-----BEGIN[A-Z]*PRIVATEKEY-----/g)?.length ?? 0;
@@ -127,7 +160,7 @@ export function hasSplitSecret(original: string, unmasked: string, known: Redact
 
   const lines = unmasked.split('\n');
   // 아는 값은 정확히 같아야 걸리므로 빈 줄에서 끊지 않는다
-  const dense = [compact(streamOf(lines.flatMap(partsOf)).text), ...streamsOf(lines).map((stream) => compact(stream.text))];
+  const dense = [streamOf(lines.flatMap(partsOf)), ...streamsOf(lines)].map((stream) => visibleTail(stream, visibleFrom, reach));
   if (dense.some((text) => known.redact(text) !== text)) return true;
-  return streamsOf(original.split('\n')).some(suspiciousShape);
+  return streamsOf(original.split('\n')).some((stream) => suspiciousShape(stream, visibleFrom));
 }
