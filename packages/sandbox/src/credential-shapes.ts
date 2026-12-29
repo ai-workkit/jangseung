@@ -53,37 +53,49 @@ export function redactCredentialShapes(value: string): string {
   return redactAssignments(result);
 }
 
-/** 조각을 이어 붙인 글에서는 줄 끝까지 먹는 authorization 규칙과 빈칸이 꼭 있어야 하는 Bearer 규칙을 그대로 쓸 수 없다 */
-const JOINED_PATTERNS: readonly RegExp[] = [
-  ...CREDENTIAL_PATTERNS.slice(0, -2).map(([pattern]) => pattern),
-  /\bBearer\s*[A-Za-z0-9._~+/=-]{8,}/gi,
-  /\b(?:authorization|x-api-key|api-key|proxy-authorization)\s*[:=]\s*(?:(?:Bearer|Basic|token)\s*)?\S+/gi,
-];
+/** 조각을 이어 붙인 글에서는 뒤쪽 낱말 경계를 믿을 수 없다. 개인 키는 부르는 쪽이 따로 본다 */
+const JOINED_SHAPES: readonly RegExp[] = [...CREDENTIAL_PATTERNS.slice(1, -2).map(([pattern]) => pattern), /\bBearer\s*[A-Za-z0-9._~+/=-]{8,}/gi];
+const JOINED_HEADER = /(?:authorization|x-api-key|api-key)["']?\s*[:=]\s*/gi;
+const JOINED_VALUE = /[!-~]+/y;
+
+export interface JoinedRange {
+  kind: 'shape' | 'assign' | 'header';
+  /** 찾은 자리(이름 포함) */
+  start: number;
+  /** 값의 범위(끝 제외) */
+  from: number;
+  to: number;
+}
 
 /**
- * 여러 조각을 빈칸 없이 이은 글에서 자격 증명 모양이 있는 범위를 돌려준다. partStarts는 조각이 시작하는 위치로, 낱말 경계처럼 본다.
- * start는 찾은 자리(이름 포함), from~to(끝 제외)는 가릴 값이다
+ * 여러 조각을 빈칸 없이 이은 글에서 자격 증명 모양·비밀 이름 대입·인증 헤더가 있는 범위를 넓게 찾는다.
+ * partStarts는 조각이 시작하는 위치로, 낱말 경계처럼 본다
  */
-export function credentialShapeRanges(text: string, partStarts: ReadonlySet<number>): Array<{ start: number; from: number; to: number }> {
-  const ranges: Array<{ start: number; from: number; to: number }> = [];
-  for (const source of JOINED_PATTERNS) {
-    const boundary = source.source.startsWith('\\b');
-    const pattern = new RegExp(boundary ? source.source.slice(2) : source.source, source.flags);
+export function joinedCredentialRanges(text: string, partStarts: ReadonlySet<number>): JoinedRange[] {
+  const ranges: JoinedRange[] = [];
+  for (const source of JOINED_SHAPES) {
+    const leading = source.source.startsWith('\\b');
+    const trailing = source.source.endsWith('\\b');
+    const pattern = new RegExp(source.source.slice(leading ? 2 : 0, trailing ? -2 : undefined), source.flags);
     for (let found = pattern.exec(text); found; found = pattern.exec(text)) {
       const at = found.index;
-      if (boundary && at > 0 && /\w/.test(text[at - 1]!) && !partStarts.has(at)) {
+      const to = at + found[0].length;
+      if (leading && at > 0 && /\w/.test(text[at - 1]!) && !partStarts.has(at)) {
         pattern.lastIndex = at + 1;
         continue;
       }
-      ranges.push({ start: at, from: at, to: at + found[0].length });
+      // Bearer는 낱말이 아니라 뒤의 토큰이 값이다
+      const word = /^Bearer\s*/i.exec(found[0])?.[0].length ?? 0;
+      ranges.push({ kind: 'shape', start: at, from: at + word, to });
     }
   }
-  const head = new RegExp(ASSIGN_HEAD.source, ASSIGN_HEAD.flags);
-  const value = new RegExp(ASSIGN_VALUE.source, ASSIGN_VALUE.flags);
-  for (let found = head.exec(text); found; found = head.exec(text)) {
-    if (!SECRET_NAME.test(found[1]!)) continue;
-    value.lastIndex = head.lastIndex;
-    if (value.exec(text)) ranges.push({ start: found.index, from: head.lastIndex, to: value.lastIndex });
+  for (const [kind, source] of [['assign', ASSIGN_HEAD], ['header', JOINED_HEADER]] as const) {
+    const head = new RegExp(source.source, source.flags);
+    for (let found = head.exec(text); found; found = head.exec(text)) {
+      if (kind === 'assign' && !SECRET_NAME.test(found[1]!)) continue;
+      JOINED_VALUE.lastIndex = head.lastIndex;
+      if (JOINED_VALUE.exec(text)) ranges.push({ kind, start: found.index, from: head.lastIndex, to: JOINED_VALUE.lastIndex });
+    }
   }
   return ranges;
 }

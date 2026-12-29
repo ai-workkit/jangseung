@@ -138,20 +138,68 @@ describe('나뉜 값의 정규화 판본(#1982)', () => {
   const redact = createNoteRedactor({ SERVICE_API_TOKEN: KNOWN });
 
   it('테두리 없는 두 단과 가득 찬 줄 뒤의 들여쓰기', () => {
-    const columns = redact(`  ${KNOWN.slice(0, 12)}    왼쪽 옆의 설명\n  ${KNOWN.slice(12)}    다음 설명`)!;
-    expect(columns).not.toContain(KNOWN.slice(12));
-    expect(columns).toContain('왼쪽 옆의 설명');
-    const full = redact(`value ${KNOWN.slice(0, 12)}     ${KNOWN.slice(12)} end`)!;
-    expect(full).not.toContain(KNOWN.slice(12));
+    expect(redact(`  ${KNOWN.slice(0, 12)}    왼쪽 옆의 설명\n  ${KNOWN.slice(12)}    다음 설명`)).toBeUndefined();
+    expect(redact(`value ${KNOWN.slice(0, 12)}     ${KNOWN.slice(12)} end`)).toBeUndefined();
   });
 
-  it('나뉜 비밀 이름의 대입과 Authorization 값', () => {
-    const out = redact(`│ password = Zk4pQw9 │\n│ rT2mVx7LbN       │\n│ Authorization: Basic dXNlcjpw │\n│ YXNzd29yZHZhbHVl │`)!;
-    for (const piece of ['Zk4pQw9', 'rT2mVx7LbN', 'dXNlcjpw', 'YXNzd29yZHZhbHVl']) expect(out).not.toContain(piece);
+  it('나뉜 비밀 이름의 대입', () => {
+    expect(redact(`│ password = Zk4pQw9 │\n│ rT2mVx7LbN       │`)).toBeUndefined();
+    expect(redact(`│ password:        │\n│ rT2mVx7LbN       │`)).toBeUndefined();
   });
 
-  it('위치를 되돌릴 수 없는 인코딩 조각이 보이면 그 글을 남기지 않는다', () => {
+  it('나뉜 인코딩 조각이 보이면 그 글을 남기지 않는다', () => {
     const encoded = Buffer.from(`user:${KNOWN}`).toString('base64');
     expect(redact(`  ${encoded.slice(0, 16)}\n     ${encoded.slice(16)}`)).toBeUndefined();
+  });
+});
+
+describe('의심되면 남기지 않는다: 보안 검토 재현(#1982)', () => {
+  /** 남기지 않았거나, 남겼어도 조각이 없다 */
+  const gone = (out: string | undefined, ...pieces: string[]) => expect(pieces.filter((piece) => out?.includes(piece))).toEqual([]);
+
+  it('1. 값에 , ; & )가 있어도 다른 가림이 읽을 원문을 망가뜨리지 않는다', () => {
+    for (const mark of [',', ';', '&', ')']) {
+      const value = `Qw8rTy2u${mark}Zx5cVb7nMm3`;
+      const redact = createNoteRedactor({ SERVICE_API_TOKEN: value });
+      for (const gap of [' ', '  ', '\n']) gone(redact(`password:${gap}${value}`), 'Zx5cVb7n');
+    }
+  });
+
+  it('2. 빈 줄이 있고 END가 없는 개인 키는 본문이 남지 않는다', () => {
+    const redact = createNoteRedactor({});
+    const body = 'MIIEowIBAAKCAQEAsyntheticBodyLineOne';
+    const text = `-----BEGIN RSA PRIVATE KEY-----\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,00112233\n\n${body}\nsecondSyntheticBodyLineTwo`;
+    gone(redact(text), body, 'secondSynthetic');
+    gone(redact(text.split('\n').map((line) => `│ ${line.padEnd(50)} │`).join('\n')), body, 'secondSynthetic');
+    gone(redact(`-----BEGIN RSA PRIVATE\n KEY-----\n${body}\n-----END RSA PRIVATE KEY-----`.replace('-----END RSA PRIVATE KEY-----', '')), body);
+  });
+
+  it('3. Authorization 값은 방식과 상관없이 뒷줄이 남지 않는다', () => {
+    const redact = createNoteRedactor({});
+    for (const head of ['Digest username=a, response=9f8e7d', 'AWS4-HMAC-SHA256 Credential=abc/2026,', 'ApiKey q1w2e3', 'Custom']) {
+      gone(redact(`Authorization: ${head}\n     Zk4pQw9rT2mVx7Lb`), 'Zk4pQw9rT2mVx7Lb');
+      gone(redact(`│ Authorization: ${head.padEnd(45)} │\n│ ${'Zk4pQw9rT2mVx7Lb'.padEnd(60)} │`), 'Zk4pQw9rT2mVx7Lb');
+    }
+  });
+
+  it('4. 조각 경계에서 끝나고 다음 글자와 붙는 토큰', () => {
+    const redact = createNoteRedactor({});
+    gone(redact('  AKIAIOSFOD\n  NN7EXAMPLE\n  next'), 'NN7EXAMPLE');
+    gone(redact('key AKIAIOSFODNN7EXAMPLEnext'), 'IOSFODNN7EXAMPLE');
+  });
+});
+
+describe('평범한 화면 글은 버리지 않는다(#1982)', () => {
+  const redact = createNoteRedactor({ HOME: '/Users/tester-home', SERVICE_API_TOKEN: 'Mv3xTq8nZr5kLw2pBd7sHf4jCy9g' });
+  const screens: Record<string, string[]> = {
+    '한국어 설명': ['  주문 화면을 고쳤습니다. 다음으로 테스트를 돌립니다', '  결제 모듈의 risk-assessment 와 task-management 를 봤습니다', '  were updated without problems'],
+    '표와 상자': ['╭──────────────────┬───────╮', '│ 파일             │ 줄 수 │', '│ desk.ts          │  3773 │', '╰──────────────────┴───────╯', '│ > 요청을 적으세요        │'],
+    '긴 경로': ['  ⎿  Read apps/studio/lib/server/session-terminal-scrollback.ts', '     ~/Developer/project/packages/sandbox/src/credential-shapes.ts', '     a1b2c3d4e5f6a7b8c9d0a1b2c3d4e5f6a7b8c9d0'],
+    'Claude Code 꼴': ['⏺ Bash(pnpm test)', '  ⎿  Tests  45 passed (45)', '  token: 123', '  Total tokens: 12.5k', '  Next step', '✻ Thinking… (12s · ↓ 1.2k tokens · esc to interrupt)', '  ? for shortcuts            Context left: 45%', '  Auth: 로그인 방식을 확인했습니다', '  다음 줄'],
+    '가려진 값 뒤의 글': ['  Authorization: ***', '  password: ***', '  API_TOKEN=[API_TOKEN 가림]', '  done'],
+    '코드': ['  const total = items.reduce((sum, item) => sum + item.price, 0);', '  tokens: number;', '  }'],
+  };
+  it.each(Object.entries(screens))('%s', (_name, lines) => {
+    expect(redact(lines.join('\n'))).not.toBeUndefined();
   });
 });

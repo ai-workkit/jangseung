@@ -279,6 +279,8 @@ describe('desk 메모(#1982)', () => {
   });
 });
 
+const WITHHELD = '[가리지 못해 남기지 않았습니다]';
+
 /** 앞뒤 어느 조각이든(4글자 이상) 남아 있지 않은가. 줄바꿈 자리의 짧은 뒷조각까지 본다 */
 function remains(text: string, ...pieces: string[]): string[] {
   return pieces.filter((piece) => text.includes(piece));
@@ -302,15 +304,14 @@ describe('CLI가 여백·테두리 안에서 나눈 값(#1982)', () => {
       `  Here is the token ${pieces[0]}\r\n     ${pieces[1]}\r\n     ${pieces[2]} done\r\n\r\n  value ${knownPieces[0]}\r\n     ${knownPieces[1]}\r\n     ${knownPieces[2]}\r\n`,
     );
     expect(remains(screen, ...all)).toEqual([]);
-    expect(screen).toContain('Here is the token');
-    expect(screen).toContain('done');
+    expect(screen).toContain(WITHHELD);
   });
 
   it('테두리 상자', async () => {
     const row = (text: string) => `│ ${text.padEnd(40)} │\r\n`;
     const screen = await capture(`╭${'─'.repeat(42)}╮\r\n${row(`토큰은 ${pieces[0]}`)}${row(pieces[1])}${row(pieces[2])}${row(`비밀 ${knownPieces[0]}`)}${row(knownPieces[1])}${row(knownPieces[2])}╰${'─'.repeat(42)}╯\r\n`);
     expect(remains(screen, ...all)).toEqual([]);
-    expect(screen).toContain('토큰은');
+    expect(screen).toContain(WITHHELD);
   });
 
   it('2분할: 옆 칸 경계와 같은 줄에 놓여도 조각이 남지 않는다', async () => {
@@ -327,8 +328,9 @@ describe('CLI가 여백·테두리 안에서 나눈 값(#1982)', () => {
     const note = await ctx.note();
     const screen = note.screenText.join('\n');
     expect(note.screen).toBe('칸 화면(2칸)');
-    // 두 칸의 글이 모두 화면에 있다
-    expect(screen.split('\n').some((line) => line.includes('│ *') && line.split('│').length >= 4)).toBe(true);
+    // 두 칸 글은 각각 버리고, 화면의 나머지는 남는다
+    expect(screen.split(WITHHELD).length - 1).toBe(2);
+    expect(screen).toContain('jangseung desk');
     expect(remains(screen, ...all)).toEqual([]);
   });
 
@@ -352,6 +354,24 @@ describe('CLI가 여백·테두리 안에서 나눈 값(#1982)', () => {
     const screen = await capture(`${lines.join('\r\n')}\r\n`);
     for (const line of lines) expect(screen).toContain(line.trim());
     expect(screen).not.toContain('***');
+    expect(screen).not.toContain(WITHHELD);
+  });
+
+  it('Claude Code 꼴 화면과 2분할의 평범한 글은 버리지 않는다', async () => {
+    const lines = ['⏺ Bash(pnpm test)', '  ⎿  Tests  45 passed (45)', '  token: 123', '  Total tokens: 12.5k', '✻ Thinking… (↓ 1.2k tokens · esc to interrupt)', '  ? for shortcuts            Context left: 45%', '  Authorization: Bearer abcdefgh12345678'];
+    const ctx = setup([item('a'), item('b')], { cols: 120, rows: 30 });
+    await ctx.open();
+    await ctx.type('\x02l');
+    await ctx.type('\x022');
+    await ctx.type('\x02\x1b[B');
+    await ctx.type('\r');
+    await ctx.data(`${lines.join('\r\n')}\r\n`, 'a');
+    await ctx.data('  두 번째 칸의 설명\r\n', 'b');
+    const screen = (await ctx.note()).screenText.join('\n');
+    expect(screen).not.toContain(WITHHELD);
+    expect(screen).toContain('Total tokens: ***');
+    expect(screen).toContain('두 번째 칸의 설명');
+    expect(screen).not.toContain('abcdefgh12345678');
   });
 });
 

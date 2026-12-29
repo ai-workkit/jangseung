@@ -1,116 +1,112 @@
 /**
- * CLI가 여백·들여쓰기·테두리 안에서 스스로 나눈 값을 가린다. 줄 단위 가림은 나뉜 뒷조각을 모른다.
- * 줄바꿈·앞뒤 들여쓰기·상자 그리기 글자를 뺀 판본을 만들어 찾고, 글자마다 들고 온 원래 자리에 `*`를 쓴다
+ * CLI가 여백·들여쓰기·테두리 안에서 스스로 나눈 값이 있는지 본다. 줄 단위 가림은 나뉜 뒷조각을 모른다.
+ * 여기서는 아무것도 고치지 않는다: 원문의 조각을 빈칸 없이 이은 판본을 검사해, 의심되면 부르는 쪽이 글을 통째로 버린다
  */
-import { credentialShapeRanges } from '@jangseung/sandbox/credential-shapes';
+import type { Redactor } from '@jangseung/sandbox';
+import { joinedCredentialRanges } from '@jangseung/sandbox/credential-shapes';
 
 /** 조각을 가르는 자리: 상자·블록 그리기 글자, 세로줄, CLI가 결과 앞에 붙이는 꺾쇠, 두 칸 넘는 빈칸(여백) */
 const SEPARATOR = /[\u2500-\u259f|\u23bf\u23d0]|\s{2,}/g;
 
-/** 정규화한 판본 하나. at[i]는 text[i]가 온 자리, starts는 조각이 시작하는 위치 */
-interface Stream {
-  text: string;
-  at: Array<{ line: number; col: number; part: number }>;
-  starts: Set<number>;
-}
-
+/** box는 줄 단위 규칙의 `\s*`가 건너지 못하는 구분 글자 바로 뒤의 조각이라는 뜻이다 */
 interface Part {
-  line: number;
-  col: number;
   text: string;
+  box: boolean;
 }
 
-function partsOf(line: string, index: number): Part[] {
+function partsOf(line: string): Part[] {
   const parts: Part[] = [];
   let from = 0;
-  const push = (end: number) => {
-    const raw = line.slice(from, end);
-    const text = raw.trim();
-    parts.push({ line: index, col: from + raw.length - raw.trimStart().length, text });
-  };
+  let box = false;
   for (const found of line.matchAll(SEPARATOR)) {
-    push(found.index);
+    parts.push({ text: line.slice(from, found.index).trim(), box });
+    box = found[0].trim() !== '';
     from = found.index + found[0].length;
   }
-  push(line.length);
+  parts.push({ text: line.slice(from).trim(), box });
   return parts;
 }
 
+/** 이은 판본 하나. part[i]는 text[i]가 든 조각 번호 */
+interface Stream {
+  text: string;
+  part: number[];
+  starts: Set<number>;
+  boxed: boolean[];
+}
+
 function streamOf(parts: readonly Part[]): Stream {
-  const stream: Stream = { text: '', at: [], starts: new Set() };
-  parts.forEach((part, id) => {
-    if (!part.text) return;
+  const stream: Stream = { text: '', part: [], starts: new Set(), boxed: [] };
+  let box = false;
+  for (const part of parts) {
+    box ||= part.box;
+    if (!part.text) continue;
+    const id = stream.boxed.push(box) - 1;
+    box = false;
     stream.starts.add(stream.text.length);
-    for (let offset = 0; offset < part.text.length; offset++) stream.at.push({ line: part.line, col: part.col + offset, part: id });
+    for (let at = 0; at < part.text.length; at++) stream.part.push(id);
     stream.text += part.text;
-  });
+  }
   return stream;
 }
 
-/**
- * 빈 줄로 끊은 덩어리마다 판본을 만든다: 조각을 차례로 이은 것 하나와, 같은 순번의 조각끼리 이은 것(표·여러 단).
- */
+/** 빈 줄로 끊은 덩어리마다: 조각을 차례로 이은 것 하나와, 같은 순번의 조각끼리 이은 것(표·여러 단) */
 function streamsOf(lines: readonly string[]): Stream[] {
   const streams: Stream[] = [];
   let block: Part[][] = [];
   const flush = () => {
     if (!block.length) return;
     streams.push(streamOf(block.flat()));
-    // 테두리 바깥의 빈 조각도 순번을 차지하므로 같은 단이 같은 순번이 된다
     const columns = Math.max(...block.map((parts) => parts.length));
     if (columns > 1) for (let at = 0; at < columns; at++) streams.push(streamOf(block.flatMap((parts) => parts[at] ?? [])));
     block = [];
   };
-  lines.forEach((line, index) => {
-    if (line.trim()) block.push(partsOf(line, index));
+  for (const line of lines) {
+    if (line.trim()) block.push(partsOf(line));
     else flush();
-  });
+  }
   flush();
   return streams;
 }
 
-/** 빈칸을 모두 뺀 글과, 그 글자가 판본의 몇 번째였는지 */
-function compact(text: string): { text: string; from: number[] } {
-  const from: number[] = [];
-  let out = '';
-  for (let at = 0; at < text.length; at++) {
-    if (/\s/.test(text[at]!)) continue;
-    from.push(at);
-    out += text[at];
-  }
-  return { text: out, from };
+const compact = (value: string) => value.replace(/\s+/g, '');
+
+/** 이미 가린 표시와 사용량 같은 수는 뒷줄로 이어지는 비밀로 보지 않는다 */
+const MASKED = /^["']?(?:(?:Bearer|Basic|token)\s*)?(?:\*|\[[^\]]*가림\])/;
+const COUNT = /^["']?\d[\d.,]*[kKmM%]?[)\]]?[,;]?["']?$/;
+
+function suspiciousShape(stream: Stream): boolean {
+  const { text, part, starts, boxed } = stream;
+  const crossesBox = (from: number, to: number) => boxed.slice(part[from]! + 1, part[to]! + 1).some(Boolean);
+  return joinedCredentialRanges(text, starts).some(({ kind, start, from, to }) => {
+    const first = part[from]!;
+    const last = part[to - 1]!;
+    let end = from;
+    while (end < to && part[end] === first) end += 1;
+    const head = text.slice(from, end);
+    if (kind === 'shape') return first !== last || (part[start] !== first && crossesBox(start, from));
+    if (MASKED.test(head)) return false;
+    // Authorization류는 방식을 모르니, 값이 든 조각 뒤에 조각이 있으면 이어졌을 수 있다
+    if (kind === 'header') return first < boxed.length - 1;
+    if (COUNT.test(head)) return false;
+    // 뒤 조각에서 가져온 것이 닫는 기호뿐이면 비밀이 이어진 것이 아니다
+    if (first !== last && !/[A-Za-z0-9]/.test(text.slice(end, to))) return false;
+    return first !== last || (part[start] !== first && crossesBox(start, from));
+  });
 }
 
-/** 판본에서 빈칸을 뺀 글들. 가린 뒤에도 아는 값이 남았는지 볼 때 쓴다 */
-export function normalizedTexts(lines: readonly string[]): string[] {
-  return streamsOf(lines).map((stream) => compact(stream.text).text);
-}
+const PEM_BLOCK = /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g;
 
-/** 나뉜 채로 보이는 값의 글자를 원래 자리에서 `*`로 바꾼다. needles는 빈칸을 뺀 아는 값 */
-export function maskWrapped(lines: readonly string[], needles: readonly string[]): string[] {
-  const chars = lines.map((line) => line.split(''));
-  for (const stream of streamsOf(lines)) {
-    const mask = (from: number, to: number) => {
-      for (let at = from; at < to; at++) {
-        const cell = stream.at[at]!;
-        if (!/\s/.test(chars[cell.line]![cell.col]!)) chars[cell.line]![cell.col] = '*';
-      }
-    };
-    const dense = compact(stream.text);
-    for (const needle of needles) {
-      for (let found = dense.text.indexOf(needle); found >= 0; found = dense.text.indexOf(needle, found + 1)) {
-        const from = dense.from[found]!;
-        const to = dense.from[found + needle.length - 1]! + 1;
-        const first = stream.at[from]!;
-        const last = stream.at[to - 1]!;
-        // 원래 줄에 그대로 있으면 줄 단위 가림의 몫이다
-        if (first.line === last.line && lines[first.line]!.slice(first.col, last.col + 1) === stream.text.slice(from, to) && first.part === last.part) continue;
-        mask(from, to);
-      }
-    }
-    for (const { start, from, to } of credentialShapeRanges(stream.text, stream.starts)) {
-      if (stream.at[start]!.part !== stream.at[to - 1]!.part) mask(from, to);
-    }
-  }
-  return chars.map((line) => line.join(''));
+/** 나뉜 비밀이 있을 수 있는가. unmasked는 온전히 보이는 아는 값을 이미 지운 원문, known은 빈칸을 뺀 아는 값 */
+export function hasSplitSecret(original: string, unmasked: string, known: Redactor): boolean {
+  // 줄 단위 규칙이 통째로 가릴 수 있는 것은 시작과 끝이 온전한 블록뿐이다
+  const whole = streamOf(original.split('\n').flatMap(partsOf)).text;
+  const begins = compact(whole).match(/-----BEGIN[A-Z]*PRIVATEKEY-----/g)?.length ?? 0;
+  if (begins > (original.match(PEM_BLOCK)?.length ?? 0)) return true;
+
+  const lines = unmasked.split('\n');
+  // 아는 값은 정확히 같아야 걸리므로 빈 줄에서 끊지 않는다
+  const dense = [compact(streamOf(lines.flatMap(partsOf)).text), ...streamsOf(lines).map((stream) => compact(stream.text))];
+  if (dense.some((text) => known.redact(text) !== text)) return true;
+  return streamsOf(original.split('\n')).some(suspiciousShape);
 }

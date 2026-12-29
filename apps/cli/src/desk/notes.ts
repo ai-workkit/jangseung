@@ -18,7 +18,7 @@ import type { DeskState } from './keys';
 import { renderScreen, type PaneView } from './render';
 import { charWidth } from './screen';
 import { agentStatus, deskSessions, gateStatus } from './sidebar';
-import { maskWrapped, normalizedTexts } from './wrapped';
+import { hasSplitSecret } from './wrapped';
 
 export const NOTES_DIR = 'desk-notes';
 /** 메모 파일 하나의 상한. 읽기 전에 크기로 본다 */
@@ -141,6 +141,14 @@ function secretsFileValues(env: NodeJS.ProcessEnv, appRoot = process.cwd()): Arr
   }
 }
 
+function realHome(home: string | undefined): string {
+  try {
+    return home ? realpathSync(home) : '';
+  } catch {
+    return home ?? '';
+  }
+}
+
 /** 셸 프롬프트에 보이는 컴퓨터 이름과 `사용자@`. 이슈에 붙는 글이라 함께 가린다 */
 function machineRedactor(): (text: string) => string {
   const full = hostname();
@@ -164,22 +172,22 @@ export function createNoteRedactor(env: NodeJS.ProcessEnv, options: { appRoot?: 
   const home = homeRedactor(env);
   const machine = machineRedactor();
   const bare = (value: string) => value.replace(/\s+/g, '');
-  const secrets = new Redactor(known.map(([name, value]) => [name, bare(value)] as [string, string]).filter(([, value]) => value.length >= MIN_SECRET_LENGTH));
-  const needles = [
-    ...known.flatMap(([, value]) => [value, encodeURIComponent(value), Buffer.from(value).toString('base64').replace(/=+$/, '')]),
-    env.HOME ?? '',
-  ]
-    .map(bare)
-    .filter((needle) => needle.length >= MIN_SECRET_LENGTH);
+  const homes = [...new Set([env.HOME ?? '', realHome(env.HOME)])].filter((value) => value.length >= MIN_SECRET_LENGTH);
+  // 온전히 보이면 줄 단위 가림이 처리하므로, 나뉜 것을 찾을 때만 쓴다
+  const split = new Redactor(
+    [...known, ...homes.map((value): [string, string] => ['HOME', value])]
+      .map(([name, value]): [string, string] => [name, bare(value)])
+      .filter(([, value]) => value.length >= MIN_SECRET_LENGTH),
+  );
 
   const redact = ((text: string) => {
     try {
-      let result = stripAnsi(text).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '');
-      result = redactCredentials(values.redact(maskWrapped(result.split('\n'), needles).join('\n')));
+      const original = stripAnsi(text).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '');
+      const unmasked = homes.reduce((value, dir) => value.split(dir).join('~'), values.redact(original));
+      if (hasSplitSecret(original, unmasked, split)) return undefined;
+      let result = redactCredentials(values.redact(original));
       result = redactCredentialShapes(result).replace(CUT_SHAPES, '***');
       result = machine(home(result));
-      // 되돌려 가리지 못한 조각(인코딩한 값 등)이 정규화 판본에 보이면 남기지 않는다
-      if (normalizedTexts(result.split('\n')).some((joined) => secrets.redact(joined) !== joined)) return undefined;
       return /PRIVATE KEY-----/.test(result) ? undefined : result;
     } catch {
       return undefined;
@@ -208,7 +216,8 @@ function redactDeep(value: unknown, redact: NoteRedact, found: { withheld: boole
     // 시작 표시만 있고 끝이 다른 글(다음 줄)에 있으면 본문을 가릴 수 없다
     const partial = value.includes('PRIVATE KEY-----') && !/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*-----END [A-Z ]*PRIVATE KEY-----/.test(value);
     const result = redact(value);
-    if (partial || result === undefined) found.withheld = true;
+    // 나뉜 값이 의심되는 글은 그 글만 버린다. 키 블록은 본문이 어느 글에 있는지 몰라 화면을 통째로 버린다
+    if (partial) found.withheld = true;
     return result ?? WITHHELD;
   }
   if (Array.isArray(value)) return value.map((entry) => redactDeep(entry, redact, found));
