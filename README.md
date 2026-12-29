@@ -1,6 +1,6 @@
 # jangseung
 
-[![CI](https://github.com/bot-loop/jangseung/actions/workflows/ci.yml/badge.svg)](https://github.com/bot-loop/jangseung/actions/workflows/ci.yml)
+[![CI](https://github.com/ai-workkit/jangseung/actions/workflows/ci.yml/badge.svg)](https://github.com/ai-workkit/jangseung/actions/workflows/ci.yml)
 
 > 에이전트의 완료 선언을 믿지 않는 멀티에이전트 개발 런타임. 후보마다 독립 Git 작업 공간과 샌드박스에서 실행하고 재시작·API 계약·화면·테스트로 검증한 변경만 체크포인트로 남깁니다.
 
@@ -114,14 +114,14 @@
 ### Homebrew로 설치(macOS)
 
 ```bash
-brew install --cask bot-loop/jangseung/jangseung
+brew install --cask ai-workkit/jangseung/jangseung
 jangseung             # 스튜디오를 뒤에서 띄우고 desk를 연다. Ctrl-b n 새 요청, Ctrl-b q 나가기
 jangseung stop        # 뒤에서 도는 스튜디오 끄기
 jangseung update      # 새 판으로 올리기(설치한 tap으로 brew upgrade --cask <tap>/jangseung)
 ```
 
 - macOS 13 이상, Apple Silicon·Intel. 묶음에 Node가 들어 있어 Node·pnpm·Rust를 따로 설치하지 않습니다.
-- 2026-12-23 전에 `dj258255/jangseung` tap으로 설치했다면 한 번만 `brew trust bot-loop/jangseung` 뒤 `brew upgrade --cask bot-loop/jangseung/jangseung`으로 올리세요. 저장소가 `bot-loop`로 옮겨진 뒤 Homebrew가 tap 이름을 바꾸고, 새 이름은 믿는 tap이 아니라서 v0.5.0의 `jangseung update`가 실패합니다([트러블슈팅 1240](docs/troubleshooting.md#1240-저장소를-옮긴-뒤-homebrew가-tap-이름을-bot-loop로-바꾸고-신뢰가-풀려-v050의-jangseung-update가-실패한다)).
+- 옛 tap(`bot-loop/jangseung` 또는 `dj258255/jangseung`)으로 설치했다면 한 번만 `brew trust ai-workkit/jangseung` 뒤 `brew upgrade --cask ai-workkit/jangseung/jangseung`으로 올리세요. 조직 이름이 `ai-workkit`으로 바뀌어 Homebrew가 tap 이름을 바꾸면, 새 이름은 믿는 tap이 아니라서 옛 판의 `jangseung update`가 실패할 것으로 예상합니다([트러블슈팅 1244](docs/troubleshooting.md#1244-조직-이름을-ai-workkit으로-바꾼-뒤-옛-판의-jangseung-update가-올리지-못할-것으로-예상된다)).
 - Docker Desktop 또는 Colima, 로그인된 Claude Code CLI가 필요합니다.
 - 묶음은 Apple 서명·공증을 하지 않았습니다. 설치 단계에서 받은 파일의 격리 표시를 지우고, 받은 파일은 cask의 sha256으로 확인합니다([ADR-305](docs/decisions.md)).
 - 하루 한 번 새 판을 확인해 알립니다. 끄려면 `JANGSEUNG_NO_UPDATE_CHECK=1` 또는 `~/.config/jangseung/desk.json`의 `"updateCheck": false`.
@@ -131,7 +131,7 @@ jangseung update      # 새 판으로 올리기(설치한 tap으로 brew upgrade
 준비물은 Node.js 22 이상, pnpm 10.29.3, Rust 툴체인(cargo, [rustup](https://rustup.rs)), Docker Desktop 또는 Colima입니다. `pnpm install`이 막는 검사 판정의 Rust 모듈을 함께 빌드하고, `pnpm studio`는 뜨기 전에 공개 포트를 여는 Rust 앞단(`cargo build --release -p jangseung-server`, 미리 빌드하려면 `pnpm build:server`)을 빌드합니다. 에이전트를 실행하려면 `ANTHROPIC_API_KEY` 또는 로그인된 Claude Code CLI가 필요합니다.
 
 ```bash
-git clone https://github.com/bot-loop/jangseung.git
+git clone https://github.com/ai-workkit/jangseung.git
 cd jangseung
 corepack enable
 pnpm install

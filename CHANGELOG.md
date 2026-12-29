@@ -8,6 +8,7 @@
 - 화면 확인 대상 페이지가 `blob:`을 겹쳐 쌓은 주소를 넘기면 출처 판정이 스택을 넘겨 프로세스가 통째로 끝나던 것을 `url` 크레이트를 고친 판(2.5.9)으로 올려 막았습니다. 알려진 보안 공지가 있는 `serde_json`·`hono`·`@hono/node-server`·`qs`·`vite`·`cross-spawn`·`semver`도 배포된 지 2주가 지난 고친 판으로 올렸습니다(#1976, 트러블슈팅 1243).
 
 ### 바뀜
+- GitHub 조직 이름이 `bot-loop`에서 `ai-workkit`으로 바뀌었습니다. 새 판 확인과 `jangseung update`가 새 이름을 알고, 새로 설치할 때는 `brew install --cask ai-workkit/jangseung/jangseung`입니다. 옛 tap으로 설치했으면 한 번만 `brew trust ai-workkit/jangseung` 뒤 `brew upgrade --cask ai-workkit/jangseung/jangseung`으로 올리세요(트러블슈팅 1244).
 - desk를 켜면 오래전에 끝난 세션 대신 지금 볼 것이 먼저 보입니다. 저장해 둔 배치에서 끝난 지 7일이 지난 세션의 칸은 비우고(남은 칸이 없으면 카드 화면), 「확인 필요」에 검증을 통과했지만 아직 안 본 세션을 답 대기·실패 다음에 함께 보이며, 사이드바는 7일이 지난 세션을 스페이스마다 「지난 세션 N개」 한 줄로 접고, 멈춘 세션의 카드에는 구독 한도 경고를 붙이지 않습니다. 세션 기록은 지우지 않습니다(#1980).
 - 모델 고르기 목록의 이름과 단가를 Claude Code 별칭이 지금 풀리는 모델(Fable 5.2, Opus 5.6, Sonnet 5.6, Haiku 5.5)로 고쳤습니다. CLI에는 전부터 별칭을 넘기므로 실제로 도는 모델은 그대로입니다. 자동 고르기의 알림 글은 세대 번호를 적지 않습니다(#1977).
 - `jangseung launch`가 띄운 앞단이 준비되기 전에 끝났고 서버 잠금을 쥔 다른 서버도 없으면 90초를 다 기다리지 않고 바로 "준비되기 전에 끝났습니다"와 로그 끝을 냅니다. 같은 때 다른 launch가 이긴 경우(잠금이 쥐어짐)와 잠금을 판정하지 못한 경우는 지금처럼 기다립니다(#1974, 트러블슈팅 1242).
@@ -21,14 +22,14 @@
 
 ### 문서
 - Claude Code 2.1.358에서 신뢰 창 답하기부터 체크포인트까지 확인한 기록을 더하고, README에서 기본 경로가 된 세션 터미널과 `jangseung` 명령의 "실험" 표시를 뺐습니다. Codex CLI는 실험으로 남깁니다(#1318).
-- 저장소를 옮긴 뒤 v0.5.0에서 올리는 법을 바로잡았습니다. Homebrew가 tap 이름을 `bot-loop/jangseung`으로 바꾸고 새 이름은 믿는 tap이 아니라 `jangseung update`가 실패하므로 `brew trust bot-loop/jangseung` 뒤 `brew upgrade --cask bot-loop/jangseung/jangseung`입니다(#1970, 트러블슈팅 1240).
+- 저장소를 옮긴 뒤 v0.5.0에서 올리는 법을 바로잡았습니다. Homebrew가 tap 이름을 `bot-loop/jangseung`으로 바꾸고 새 이름은 믿는 tap이 아니라 `jangseung update`가 실패하므로 `brew trust bot-loop/jangseung` 뒤 `brew upgrade --cask bot-loop/jangseung/jangseung`입니다(#1970, 트러블슈팅 1240). (2026-12-29부터 이 명령은 쓰지 않습니다. 조직 이름이 `ai-workkit`으로 바뀌었으니 위 「아직 릴리스하지 않음」의 명령을 쓰세요.)
 
 ## [0.6.0] - 2026-12-23
 
 저장소와 Homebrew tap이 `bot-loop` 조직으로 옮겨진 뒤의 첫 판입니다. 새 판 확인과 `jangseung update`가 새 주소를 보고, `update`는 설치 기록에 적힌 tap으로 올립니다. v0.5.0은 옛 주소를 보느라 이 판의 알림을 받지 못하고, Homebrew가 tap 이름을 `bot-loop/jangseung`으로 바꾼 뒤에는 `jangseung update`도 실패하니 한 번만 `brew trust bot-loop/jangseung` 뒤 `brew upgrade --cask bot-loop/jangseung/jangseung`으로 올리세요(릴리스 뒤 정정, #1970). 그 밖에 세션 터미널에서 claude를 쓸 때의 마찰(전체 화면 모드·p10k 즉시 프롬프트에서 쓰다 만 글과 대화 이어 붙이기, 세션 도중 CLI 자동 업데이트 끔)을 고쳤고, desk의 확인 필요 줄·같은 제목 세션 구분·사용량 화면을 다듬었고, 관문 토큰과 로컬 토큰 파일을 에이전트에게서 가렸고, 모델 자동 고르기가 Claude 한도 소모 속도를 봅니다. 데이터 폴더 이름은 `jangseung`으로 바뀌었지만 옛 `b-studio` 폴더도 계속 읽습니다. 시험용 Rust 엔진(`--engine rust`)은 여전히 실험이며 이번 판에서 받는 요청이 많이 늘었습니다. 묶음은 Apple 서명·공증을 하지 않았습니다.
 
 ### 바뀜
-- 저장소와 Homebrew tap을 `bot-loop` 조직으로 옮겼습니다. 새로 설치할 때는 `brew install --cask bot-loop/jangseung/jangseung`입니다. 이미 설치했으면 한 번만 `brew trust bot-loop/jangseung` 뒤 `brew upgrade --cask bot-loop/jangseung/jangseung`으로 올리세요(릴리스 뒤 정정, #1970: Homebrew가 tap 이름을 바꾸고 새 이름은 믿는 tap이 아니라서 v0.5.0의 `jangseung update`는 실패합니다).
+- 저장소와 Homebrew tap을 `bot-loop` 조직으로 옮겼습니다. 새로 설치할 때는 `brew install --cask bot-loop/jangseung/jangseung`입니다. 이미 설치했으면 한 번만 `brew trust bot-loop/jangseung` 뒤 `brew upgrade --cask bot-loop/jangseung/jangseung`으로 올리세요(릴리스 뒤 정정, #1970: Homebrew가 tap 이름을 바꾸고 새 이름은 믿는 tap이 아니라서 v0.5.0의 `jangseung update`는 실패합니다). (2026-12-29부터 이 명령은 쓰지 않습니다. 조직 이름이 `ai-workkit`으로 바뀌었으니 위 「아직 릴리스하지 않음」의 명령을 쓰세요.)
 - `jangseung update`가 설치한 tap의 이름(Homebrew 설치 기록)으로 올립니다. 모르는 tap에서 왔으면 올리지 않고 명령을 알립니다(#1964).
 - CI: 단위 시험의 일꾼이 신호로 죽으면 코어 덤프의 스택을 실패 로그에 남깁니다(#1962, #1904).
 - Claude Code를 전체 화면 모드(`tui: fullscreen`)로 써도 세션 터미널의 쓰다 만 글을 저장하고 되살립니다. 대체 화면에서는 입력창의 위아래 가로줄이 터미널 너비를 꽉 채울 때만 읽습니다. 입력창 첫 줄이 `❯` 뒤에 줄바꿈 없는 공백(U+00A0)을 그리는 claude v2.1.352에서도 글을 읽습니다(두 엔진, #1955, ADR-237 덧붙임).
