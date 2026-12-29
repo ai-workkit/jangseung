@@ -12320,5 +12320,5 @@ SIGTERM을 무시하는 가짜 CLI(`ignoreSigterm`, 취소 신호가 CLI에 가�
 ## 1244. 조직 이름을 ai-workkit으로 바꾼 뒤 옛 판의 jangseung update가 올리지 못할 것으로 예상된다
 - 확인한 것(2026-12-29): GitHub 조직 `bot-loop`의 이름을 `ai-workkit`으로 바꾼 뒤 `https://github.com/bot-loop/jangseung/releases/latest`는 새 주소로 301 넘김이다. 새 판 확인은 태그 주소로 바로 넘기는 응답만 받으므로 v0.6.0의 확인은 "모름"이 되고 알림이 오지 않는다.
 - 예상(brew로 돌려 보지 않음): 1240처럼 Homebrew가 자동 갱신 중에 로컬 tap 이름과 설치 기록의 `source.tap`을 `ai-workkit/jangseung`으로 바꾸고, 새 이름은 믿는 tap이 아니어서 신뢰가 풀린다. v0.6.0의 `update`는 아는 tap에 새 이름이 없어, 기록이 이미 바뀌었으면 "모르는 tap"이라며 올리지 않고, 아직 옛 이름이면 옛 이름으로 `brew upgrade`를 부르다가 실패한다.
-- 대응: 한 번만 `brew trust ai-workkit/jangseung` 뒤 `brew upgrade --cask ai-workkit/jangseung/jangseung`. 코드는 새 판 확인 주소를 바꾸고 아는 tap에 `ai-workkit/jangseung`을 더했다(다음 판부터). 올릴 판이 나오기 전에는 `brew upgrade`가 올릴 것이 없다.
+- 대응: 한 번만 `brew trust ai-workkit/jangseung` 뒤 `brew upgrade --cask ai-workkit/jangseung/jangseung`. 코드는 새 판 확인 주소를 바꾸고 아는 tap에 `ai-workkit/jangseung`을 더했다. 놓아준 이름 `bot-loop`의 tap이면 올리지 않고 위 두 명령을 안내한다(다음 판부터). 올릴 판이 나오기 전에는 `brew upgrade`가 올릴 것이 없다.
 - 교훈: 설치본에 조직 이름을 상수로 넣으면 이름을 바꿀 때마다 이미 낸 판이 뒤처진다. 옛 판 사용자가 직접 칠 명령을 문서에 먼저 둔다.

@@ -17053,7 +17053,7 @@ Claude Code 훅 문서의 Stop 절은 "Runs when the main Claude Code agent has 
 - 정정(#1970): 처음에는 "`jangseung update`를 직접 치면 옛 tap 이름으로 올라감"이라 적었으나 틀림. Homebrew가 갱신 중에 로컬 tap을 `bot-loop/jangseung`으로 바꾸고 설치 기록도 고쳐 옛 이름 `dj258255/jangseung/jangseung`이 사라지고, 새 이름은 믿는 tap 목록에 없어 거절됨. v0.5.0은 `brew trust bot-loop/jangseung` 뒤 `brew upgrade --cask bot-loop/jangseung/jangseung`으로 한 번 올려야 함(트러블슈팅 1240). 0.6.0의 `update`는 설치 기록을 읽으므로 바뀐 이름을 따라감.
 
 ### 덧붙임(2026-12-29): 조직 이름을 ai-workkit으로 바꿈
-- 2026-12-29에 GitHub 조직 `bot-loop`의 이름을 `ai-workkit`으로 바꿈. `RELEASE_REPO`를 `ai-workkit/jangseung`으로 바꾸고, `KNOWN_TAPS`는 `ai-workkit/jangseung`을 맨 앞에 더하되 옛 이름 `bot-loop/jangseung`·`dj258255/jangseung`을 남김(Homebrew가 아직 tap 이름을 바꾸지 않은 설치가 있을 수 있음).
+- 2026-12-29에 GitHub 조직 `bot-loop`의 이름을 `ai-workkit`으로 바꿈. `RELEASE_REPO`를 `ai-workkit/jangseung`으로 바꾸고, `KNOWN_TAPS`는 `ai-workkit/jangseung`을 맨 앞에 두고 `dj258255/jangseung`을 남김(내 계정 이름이라 남이 가져갈 수 없음). `bot-loop/jangseung`은 뺌: 놓아준 조직 이름은 다른 사람이 가져갈 수 있어, 그 tap에서 온 설치본은 올리지 않고 새 tap으로 옮기는 명령만 안내함.
 - 같은 날 실제 GitHub의 `/releases/latest`에 한 번씩 물음: 새 주소는 302로 `releases/tag/v0.6.0`, 옛 주소 둘(`bot-loop`·`dj258255`)은 301로 `ai-workkit/jangseung/releases/latest`. 그래서 v0.6.0의 확인은 "모름"이 되어 알림이 오지 않고, v0.5.0도 그대로 "모름"임.
 - 위 2026-12-23 정정의 "0.6.0의 `update`는 바뀐 이름을 따라감"은 이번에는 맞지 않을 것으로 예상함: v0.6.0의 `KNOWN_TAPS`에 `ai-workkit/jangseung`이 없어 설치 기록이 새 이름으로 바뀌었으면 올리지 않고, 아직 옛 이름이면 `brew upgrade` 중의 자동 갱신에서 이름이 바뀌어 실패할 수 있음. brew로는 돌려 보지 않음(트러블슈팅 1244).
 

@@ -11,13 +11,18 @@ import { createStopDeps, isFrontCommand, runStop } from './stop';
 export const CHECK_EXIT = { current: 0, newer: 10, unknown: 11 } as const;
 
 /**
- * 올릴 수 있는 tap(#1964). 새로 설치하면 `ai-workkit/jangseung`이다. 조직 이름을 바꾸기 전(`bot-loop`)이나
- * 저장소를 옮기기 전(`dj258255`)에 설치했고 Homebrew가 아직 로컬 tap 이름을 바꾸지 않았으면 그 옛 이름이 남는다
- * (clone 주소는 GitHub가 넘겨 준다).
+ * 올릴 수 있는 tap(#1964). 새로 설치하면 `ai-workkit/jangseung`이다. 저장소를 옮기기 전(`dj258255`)에 설치했고
+ * Homebrew가 아직 로컬 tap 이름을 바꾸지 않았으면 그 옛 이름이 남는다(clone 주소는 GitHub가 넘겨 준다).
  * tap까지 적은 완전한 이름으로 올려야 공식 저장소나 다른 tap에 같은 이름의 cask가 생겨도 다른 것을 올리지 않고,
  * Homebrew 6+의 tap 신뢰도 설치 때 남은 이름과 맞는다
  */
-export const KNOWN_TAPS: readonly string[] = ['ai-workkit/jangseung', 'bot-loop/jangseung', 'dj258255/jangseung'];
+export const KNOWN_TAPS: readonly string[] = ['ai-workkit/jangseung', 'dj258255/jangseung'];
+
+/**
+ * 조직 이름을 바꾸며 놓아준 이름의 tap. 다른 사람이 그 이름을 가져가면 같은 이름의 tap이 남의 저장소가 될 수 있어
+ * 이 이름으로는 올리지 않고 새 tap으로 옮기는 명령만 안내한다
+ */
+const RELEASED_TAP = 'bot-loop/jangseung';
 
 /** 설치본을 올리는 명령(인자 배열로 넘긴다) */
 export function brewUpgradeArgs(tap: string): readonly string[] {
@@ -168,6 +173,13 @@ export async function runUpdate(options: UpdateOptions, deps: UpdateDeps): Promi
 
   // 어느 tap에서 왔는지 모르면 올리지 않는다: 다른 tap의 같은 이름 cask를 올리거나 tap을 새로 받지 않게. 스튜디오도 멈추기 전에 본다
   const tap = deps.installedTap();
+  if (tap === RELEASED_TAP) {
+    deps.err('이 설치본의 tap은 조직의 옛 이름(bot-loop)을 씁니다. 지금은 우리 이름이 아니라서 그 이름으로 올리지 않았습니다.');
+    deps.err('새 tap을 한 번만 믿는다고 표시한 뒤 올리세요:');
+    deps.err(`  brew trust ${KNOWN_TAPS[0]}`);
+    deps.err(`  brew upgrade --cask ${KNOWN_TAPS[0]}/jangseung`);
+    return 1;
+  }
   if (tap === undefined || !KNOWN_TAPS.includes(tap)) {
     deps.err(tap === undefined ? 'Homebrew 설치 기록에서 이 설치본이 온 tap을 찾지 못해 올리지 않았습니다.' : `이 설치본은 모르는 tap(${tap})에서 왔다고 기록돼 있어 올리지 않았습니다.`);
     deps.err('brew tap으로 받은 tap을 확인한 뒤 맞는 쪽으로 직접 올리세요:');
