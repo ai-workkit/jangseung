@@ -251,6 +251,7 @@
             },
             "gate": {
               "checkpoints": 1,
+              "passedStages": 3,
               "state": "passed"
             },
             "href": "/sessions/<sid>",

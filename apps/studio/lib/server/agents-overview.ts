@@ -186,6 +186,8 @@ const WAITING_KIND: Readonly<Record<string, AgentWaitingKind>> = {
 export interface AgentGateStatus {
   state: 'verifying' | 'passed' | 'failed' | 'none';
   checkpoints: number;
+  /** 통과한 마지막 실행이 남긴 체크포인트의 지난 단계 수(#1983). 남긴 것이 없으면 싣지 않는다 */
+  passedStages?: number;
 }
 
 /** 항목이 속한 작업. href는 그 작업의 화면(비교·병렬 화면에서 그 작업을 연다) */
@@ -723,7 +725,11 @@ export function gateStatusOf(snapshot: SessionSnapshot, recent: readonly StudioE
         : finished?.type === 'run_finished' && finished.status === 'failed'
           ? 'failed'
           : 'none';
-  return { state, checkpoints };
+  // 지난 단계 수는 이번 실행이 마지막 검증 뒤에 남긴 체크포인트의 것만 센다. 앞 체크포인트의 수를 가져오면 다른 내용의 통과가 된다(#1983)
+  const verifiedAt = run.findLastIndex((event) => event.type === 'agent' && event.event === lastVerify);
+  const made = state === 'passed' ? run.slice(verifiedAt + 1).findLast((event) => event.type === 'checkpoint') : undefined;
+  const passed = made?.type === 'checkpoint' ? (made.checkpoint.passedStages?.length ?? 0) : 0;
+  return { state, checkpoints, ...(passed > 0 ? { passedStages: passed } : {}) };
 }
 
 function stateOf(row: AgentRow): AgentState {

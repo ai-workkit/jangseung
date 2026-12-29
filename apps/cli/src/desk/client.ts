@@ -8,7 +8,7 @@
 import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
-import type { ActivityLogView, DeskQaRun, DeskQaStart, DeskRepoList, DeskService, DeskSessionEvent, DeskSubmission } from './types';
+import type { ActivityLogView, DeskQaRun, DeskQaStart, DeskRepoList, DeskService, DeskSessionEvent, DeskSubmission, CheckpointEvidenceView } from './types';
 import type { LiveChangesView } from './changes';
 import type { FolderListingView, FolderProposalView } from './folder';
 import type { DeskPlan } from './plans';
@@ -447,6 +447,11 @@ export class StudioClient {
   /** 체크포인트 하나의 diff(시크릿 값은 서버가 가린다) */
   async checkpointPatch(id: string, sha: string): Promise<string> {
     return (await this.#request<{ patch: string }>('GET', `${sessionPath(id)}/checkpoints/${encodeURIComponent(sha)}`)).patch;
+  }
+
+  /** 체크포인트 하나가 무엇을 확인하고 남았는지(#1983). 옛 스튜디오는 이 경로가 없어 404로 답한다 */
+  checkpointEvidence(id: string, sha: string): Promise<CheckpointEvidenceView> {
+    return this.#request('GET', `${sessionPath(id)}/checkpoints/${encodeURIComponent(sha)}/evidence`);
   }
 
   /** 마지막 체크포인트 뒤의 지금 변경(#924). 시크릿 값과 비밀 파일은 서버가 가리고 뺀다 */

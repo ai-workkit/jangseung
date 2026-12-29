@@ -40,6 +40,7 @@ export const routes: RouteEntry[] = [
   { pattern: "/api/sessions/[id]/changes", load: () => import("../app/api/sessions/[id]/changes/route") },
   { pattern: "/api/sessions/[id]/check-changes", load: () => import("../app/api/sessions/[id]/check-changes/route") },
   { pattern: "/api/sessions/[id]/checkpoints/[sha]", load: () => import("../app/api/sessions/[id]/checkpoints/[sha]/route") },
+  { pattern: "/api/sessions/[id]/checkpoints/[sha]/evidence", load: () => import("../app/api/sessions/[id]/checkpoints/[sha]/evidence/route") },
   { pattern: "/api/sessions/[id]/checkpoints/[sha]/restore", load: () => import("../app/api/sessions/[id]/checkpoints/[sha]/restore/route") },
   { pattern: "/api/sessions/[id]/checkpoints/[sha]/reverify", load: () => import("../app/api/sessions/[id]/checkpoints/[sha]/reverify/route") },
   { pattern: "/api/sessions/[id]/delete", load: () => import("../app/api/sessions/[id]/delete/route") },

@@ -40,7 +40,7 @@ export interface DeskItem {
    */
   terminal?: { cli: 'up' | 'down'; waiting?: 'permission' | 'question' | 'input' | 'idle'; message?: string; draft?: string; inferred?: 'interrupted' };
   /** 게이트: 지금 검증 중인가, 마지막 판정, 체크포인트 수 */
-  gate?: { state: 'verifying' | 'passed' | 'failed' | 'none'; checkpoints: number };
+  gate?: { state: 'verifying' | 'passed' | 'failed' | 'none'; checkpoints: number; passedStages?: number };
   /** 세션 누적 비용(달러) */
   costUsd?: number;
   /** 세션 토큰 합 */
@@ -735,4 +735,19 @@ export interface DeskPhoneDevice {
 export interface DeskPhonePairing {
   payload: string;
   expiresAt: number;
+}
+
+/** 체크포인트 하나의 근거(studio의 checkpoint-evidence.ts, #1983) */
+export interface StageEvidenceView {
+  stage: string;
+  result: 'passed' | 'failed' | 'not_run' | 'no_record';
+  fromCommit?: boolean;
+  checks: Array<{ name: string; ok: boolean; attempts: number; evidence: string[]; detail: string[]; loadMs?: number }>;
+  lines: string[];
+}
+
+export interface CheckpointEvidenceView {
+  sha: string;
+  record: 'gate' | 'partial' | 'none' | 'no_gate';
+  stages: StageEvidenceView[];
 }

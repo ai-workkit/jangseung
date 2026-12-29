@@ -298,7 +298,7 @@ export function headStatus(item: DeskItem, unseen = false): StatusBadge {
   const denied = deniedWrites(item);
   if (denied > 0) return { label: `쓰기 ${denied}번 거절`, tone: 'fail' };
   // 끝난 세션은 결과를 머리에 올린다(#944). 흐린 "CLI 대기"나 안 본 "끝남"만으로는 통과했는지 모른다(#956)
-  if ((status.tone === 'muted' || status.tone === 'ok') && item.gate?.state === 'passed') return { label: '검증 통과', tone: 'ok' };
+  if ((status.tone === 'muted' || status.tone === 'ok') && item.gate?.state === 'passed') return { label: item.gate.passedStages ? `검증 통과 ${item.gate.passedStages}단계` : '검증 통과', tone: 'ok' };
   return status;
 }
 
