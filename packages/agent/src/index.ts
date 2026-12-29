@@ -41,6 +41,7 @@ export { ChangeTracker, rejectedChangeFeedback, type ChangeTrackerOptions, type 
 export { boardMcpToolSpecs, externalBoardAccess, runBoardMcpTool, type BoardMcpToolSpec } from './board-mcp';
 export { handleBoardMcpRequest } from './board-mcp-server';
 export { baselineFromCheckpoints, type BaselineSource } from './test-baseline';
+export type { NewTestBaselineResult, NewTestFile, NewTestReason } from './new-test-baseline';
 export { fetchPage, recheckGateOnMaxTurns, VerificationGate, type GateOutcome, type MaxTurnsRecheck, type PageFetcher, type ServiceRequest, type VerifyMode } from './gate';
 export {
   BrowserUnavailableError,
