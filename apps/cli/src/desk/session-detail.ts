@@ -250,6 +250,9 @@ const RECORD_NOTE: Record<CheckpointEvidenceView['record'], string> = {
 };
 const MIN_WRAP = 40;
 
+/** 게이트의 테스트 근거와 같은 표기: 10초 아래는 소수 한 자리 */
+const took = (ms: number): string => `${ms < 10_000 ? (ms / 1000).toFixed(1) : Math.round(ms / 1000).toLocaleString('ko-KR')}초`;
+
 /** 칸 수를 넘는 줄을 접는다. 명령과 근거는 잘라 숨기지 않는다 */
 function wrap(text: string, width: number): string[] {
   const out: string[] = [];
@@ -281,18 +284,24 @@ function evidenceLines(load: EvidenceLoad | undefined, sha: string, theme: Theme
   for (const stage of view.stages) {
     const result = RESULT_LABEL[stage.result];
     const label = `${STAGE_LABEL[stage.stage] ?? cleanText(stage.stage)}(${cleanText(stage.stage)})`;
-    lines.push(`      ${label}  ${paint(result.color, result.text)}${stage.fromCommit ? paint('muted', ' · 커밋에 통과로 적힘') : ''}`);
+    const spent = stage.durationMs === undefined ? '' : paint('muted', ` · ${took(stage.durationMs)}`);
+    lines.push(`      ${label}  ${paint(result.color, result.text)}${spent}${stage.fromCommit ? paint('muted', ' · 커밋에 통과로 적힘') : ''}`);
     for (const text of stage.lines) lines.push(...block(8, 'muted', text));
     for (const check of stage.checks) {
       const tried = check.attempts > 1 ? ` · ${check.attempts}번째 시도` : '';
       const load_ = check.loadMs === undefined ? '' : ` · 로드 ${check.loadMs}ms`;
-      lines.push(...block(8, check.ok ? undefined : 'red', `${check.ok ? '✓' : '✗'} ${check.name}${tried}${load_}`));
+      const spent = check.durationMs === undefined ? '' : ` · ${took(check.durationMs)}`;
+      lines.push(...block(8, check.ok ? undefined : 'red', `${check.ok ? '✓' : '✗'} ${check.name}${tried}${load_}${spent}`));
+      const command = check.command?.join(' ');
+      if (command && !check.evidence.some((text) => text.includes(command))) lines.push(...block(10, 'muted', `명령: ${command}`));
       for (const text of [...check.evidence, ...check.detail]) lines.push(...block(10, 'muted', text));
     }
     // 명령과 걸린 시간은 테스트 확인의 근거에만 남는다
     const ran = stage.result === 'passed' || stage.result === 'failed';
     const timed = stage.stage === 'test' && stage.checks.length > 0 && stage.checks.every((check) => check.evidence.length > 0);
-    if (ran && !timed) lines.push(...block(8, 'muted', '걸린 시간·돌린 명령: 기록 없음'));
+    if (view.timed) {
+      if (ran && stage.durationMs === undefined) lines.push(...block(8, 'muted', '걸린 시간: 기록 없음'));
+    } else if (ran && !timed) lines.push(...block(8, 'muted', '걸린 시간·돌린 명령: 기록 없음'));
   }
   return lines;
 }

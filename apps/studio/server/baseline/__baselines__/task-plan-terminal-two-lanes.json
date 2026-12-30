@@ -615,6 +615,30 @@
       {
         "event": {
           "ok": true,
+          "timings": [
+            {
+              "endedAt": "<endedAt>",
+              "stage": "run",
+              "startedAt": "<startedAt>"
+            },
+            {
+              "endedAt": "<endedAt>",
+              "stage": "contract_check",
+              "startedAt": "<startedAt>"
+            },
+            {
+              "command": "sh -c true",
+              "endedAt": "<endedAt>",
+              "name": "done-card-1",
+              "stage": "test",
+              "startedAt": "<startedAt>"
+            },
+            {
+              "endedAt": "<endedAt>",
+              "stage": "review",
+              "startedAt": "<startedAt>"
+            }
+          ],
           "type": "gate_done"
         },
         "runId": "<run:1>",
@@ -1005,6 +1029,30 @@
         {
           "event": {
             "ok": true,
+            "timings": [
+              {
+                "endedAt": "<endedAt>",
+                "stage": "run",
+                "startedAt": "<startedAt>"
+              },
+              {
+                "endedAt": "<endedAt>",
+                "stage": "contract_check",
+                "startedAt": "<startedAt>"
+              },
+              {
+                "command": "sh -c true",
+                "endedAt": "<endedAt>",
+                "name": "done-card-1",
+                "stage": "test",
+                "startedAt": "<startedAt>"
+              },
+              {
+                "endedAt": "<endedAt>",
+                "stage": "review",
+                "startedAt": "<startedAt>"
+              }
+            ],
             "type": "gate_done"
           },
           "runId": "<run:1>",

@@ -29,6 +29,8 @@ const VOLATILE_KEYS = new Set([
   'toolMs',
   'latencyMs',
   'startedAt',
+  // 게이트 단계의 끝 시각(`gate_done.timings`, #1997)
+  'endedAt',
   'updatedAt',
   'createdAt',
   'at',

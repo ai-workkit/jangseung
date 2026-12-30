@@ -108,4 +108,61 @@ describe('체크포인트의 근거 (#1983)', () => {
     expect(check!.evidence[0]).toBe('<작업 폴더>/api ~/.npmrc /Users/someone-else/x');
     expect(check!.detail).toEqual(['첫 줄', '[가림]']);
   });
+  // ── 단계별 시간과 명령(#1997) ─────────────────────────────────────────
+
+  const timed = (runId: string, checks: unknown[], timings: unknown[]): StudioEvent[] => {
+    const events = gate(runId, checks);
+    return [...events.slice(0, -1), agent(runId, { type: 'gate_done', ok: true, timings })];
+  };
+
+  it('기록에 남은 시작·끝 시각으로 단계와 검사의 걸린 시간을, 검사의 돌린 명령을 보인다', () => {
+    const view = buildCheckpointEvidence(
+      a,
+      [
+        ...timed('r1', [testCheck('unit-a', 'pnpm test:a'), { stage: 'test', name: 'unit-b', ok: true, attempts: 1 }], [
+          { stage: 'run', startedAt: 1_000, endedAt: 3_500 },
+          { stage: 'contract_check', startedAt: 3_500, endedAt: 3_500 },
+          { stage: 'test', name: 'unit-a', startedAt: 4_000, endedAt: 5_000, command: 'pnpm test:a' },
+          { stage: 'test', name: 'unit-b', startedAt: 4_500, endedAt: 9_000, command: 'pnpm test:b' },
+          { stage: 'review', startedAt: 9_000, endedAt: 9_100 },
+        ]),
+        landed('r1', a),
+      ],
+      clean,
+    );
+    expect(stageOf(view.stages, 'run').durationMs).toBe(2_500);
+    expect(stageOf(view.stages, 'contract_check').durationMs).toBe(0);
+    // 검사가 겹쳐 돌므로 단계는 처음 시작부터 마지막 끝까지다
+    expect(stageOf(view.stages, 'test').durationMs).toBe(5_000);
+    expect(stageOf(view.stages, 'test').checks.map((check) => [check.name, check.durationMs, check.command])).toEqual([
+      ['unit-a', 1_000, ['pnpm test:a']],
+      ['unit-b', 4_500, ['pnpm test:b']],
+    ]);
+    expect(stageOf(view.stages, 'review').durationMs).toBe(100);
+    expect(view.timed).toBe(true);
+  });
+
+  it('시간을 남기기 전의 기록에는 값을 만들지 않는다', () => {
+    const view = buildCheckpointEvidence(a, history, clean);
+    expect(view.timed).toBeUndefined();
+    expect(JSON.stringify(view)).not.toMatch(/durationMs|command/);
+  });
+
+  it('읽을 수 없는 시각은 버리고, 명령은 다시 가린 뒤에 낸다', () => {
+    const view = buildCheckpointEvidence(
+      a,
+      [
+        ...timed('r1', [testCheck('unit-a', 'x')], [
+          { stage: 'run', startedAt: 5, endedAt: 1 },
+          { stage: 'contract_check', startedAt: 'a', endedAt: 2 },
+          { stage: 'test', name: 'unit-a', startedAt: 1, endedAt: 2, command: 'cat /Users/someone/.npmrc secret-value' },
+        ]),
+        landed('r1', a),
+      ],
+      evidenceCleaner((text) => text.replaceAll('secret-value', '[가림]'), [['/Users/someone', '~']]),
+    );
+    expect(stageOf(view.stages, 'run').durationMs).toBeUndefined();
+    expect(stageOf(view.stages, 'contract_check').durationMs).toBeUndefined();
+    expect(stageOf(view.stages, 'test').checks[0]!.command).toEqual(['cat ~/.npmrc [가림]']);
+  });
 });

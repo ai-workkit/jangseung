@@ -374,7 +374,7 @@ describe('정상 경로', () => {
     expect(feedback).toContain('[참고] 서비스 재시작·계약 확인은 통과했습니다.');
     expect(feedback.indexOf('워크플로 검사 실패')).toBeLessThan(feedback.indexOf('검증 통과'));
     expect(types(out.traces[0]!).at(-1)).toBe('gate_done');
-    expect(JSON.parse(out.traces[0]!.events.at(-1)!)).toEqual({ type: 'gate_done', ok: false });
+    expect(JSON.parse(out.traces[0]!.events.at(-1)!)).toMatchObject({ type: 'gate_done', ok: false });
   });
 
   it('필수 단계가 돌지 않았으면 완료로 인정하지 않는다', async () => {
@@ -383,7 +383,7 @@ describe('정상 경로', () => {
       await w.run('missing');
     });
     expect(outcomeOf(out.traces[0]!)).toEqual({ kind: 'exhausted', summary: '워크플로 필수 단계가 실행되지 않아 완료로 인정하지 않습니다: test' });
-    expect(JSON.parse(out.traces[0]!.events.at(-1)!)).toEqual({ type: 'gate_done', ok: false });
+    expect(JSON.parse(out.traces[0]!.events.at(-1)!)).toMatchObject({ type: 'gate_done', ok: false });
   });
 
   it('보호 경로를 바꾸면 review 단계가 실패한다', async () => {
@@ -456,7 +456,7 @@ describe('플랫폼 실패', () => {
     expect(outcomeOf(out.traces[0]!).kind).toBe('exhausted');
     expect(outcomeOf(out.traces[0]!).summary).toContain('바꾼 코드의 문제가 아닙니다');
     expect((out.traces[0]!.state as { attempts: number }).attempts).toBe(0);
-    expect(JSON.parse(out.traces[0]!.events.at(-1)!)).toEqual({ type: 'gate_done', ok: false });
+    expect(JSON.parse(out.traces[0]!.events.at(-1)!)).toMatchObject({ type: 'gate_done', ok: false });
     expect(stagesOf(out.traces[0]!)).not.toContain('review');
   });
 });

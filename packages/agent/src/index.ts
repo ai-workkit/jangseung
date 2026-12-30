@@ -3,6 +3,7 @@ export type {
   AgentRequest,
   AgentResult,
   AgentUsage,
+  GateTiming,
   ModelClient,
   ModelClientInfo,
   ModelPreflight,

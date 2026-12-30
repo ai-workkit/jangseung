@@ -529,6 +529,23 @@
       {
         "event": {
           "ok": true,
+          "timings": [
+            {
+              "endedAt": "<endedAt>",
+              "stage": "run",
+              "startedAt": "<startedAt>"
+            },
+            {
+              "endedAt": "<endedAt>",
+              "stage": "contract_check",
+              "startedAt": "<startedAt>"
+            },
+            {
+              "endedAt": "<endedAt>",
+              "stage": "review",
+              "startedAt": "<startedAt>"
+            }
+          ],
           "type": "gate_done"
         },
         "runId": "<run:2>",
@@ -865,6 +882,23 @@
         {
           "event": {
             "ok": true,
+            "timings": [
+              {
+                "endedAt": "<endedAt>",
+                "stage": "run",
+                "startedAt": "<startedAt>"
+              },
+              {
+                "endedAt": "<endedAt>",
+                "stage": "contract_check",
+                "startedAt": "<startedAt>"
+              },
+              {
+                "endedAt": "<endedAt>",
+                "stage": "review",
+                "startedAt": "<startedAt>"
+              }
+            ],
             "type": "gate_done"
           },
           "runId": "<run:2>",
