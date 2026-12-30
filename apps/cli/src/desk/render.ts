@@ -9,7 +9,7 @@ import { tightestLine, usageScreen } from './usage';
 import { isShellId, sideAgentOf, sideFoldOf, sidePastOf, type DeskState } from './keys';
 import { isPinId, PIN_HINT } from './pinned';
 import { fitHint } from './hints';
-import { computeLayout, fit, fitAnsi, placePanes, stringWidth, tailFit, type Rect } from './screen';
+import { computeLayout, dividerRuns, fit, fitAnsi, placePanes, stringWidth, tailFit, type Rect } from './screen';
 import { renderRuntime, runtimeHint } from './runtime';
 import { fleetsHint, renderFleets } from './fleets';
 import { changesHint, renderChanges } from './changes';
@@ -388,21 +388,18 @@ function renderBody(state: DeskState, size: { cols: number; rows: number }, pane
         ? usageScreen(state, spaceRect(state, size))
         : undefined;
   const placed = layout.panes;
+  const dividers = dividerRuns(layout.lines);
   for (let y = 1; y < rows - 1; y++) {
     let line = hidden ? '' : sideLine(y - 1) + `${border}│${RESET}`;
     if (space) {
       lines.push(line + space.lines[y - 1]!);
       continue;
     }
-    const covering = placed.filter(({ rect }) => y >= rect.y && y < rect.y + rect.h);
-    if (covering.length === 0) {
-      // 4칸의 가운데 가로 구분선
-      const [left, right] = placed.map((entry) => entry.rect);
-      line += `${border}${'─'.repeat(left?.w ?? 0)}${right ? `┼${'─'.repeat(right.w)}` : ''}${RESET}`;
-    } else {
-      covering.sort((a, b) => a.rect.x - b.rect.x);
-      line += covering.map(({ rect, slot }) => paneLine(state, slot, rect, y - rect.y, panes[slot])).join(`${border}│${RESET}`);
-    }
+    const segments = placed
+      .filter(({ rect }) => y >= rect.y && y < rect.y + rect.h)
+      .map(({ rect, slot }) => ({ x: rect.x, text: paneLine(state, slot, rect, y - rect.y, panes[slot]) }));
+    for (const run of dividers.get(y) ?? []) segments.push({ x: run.x, text: `${border}${run.text}${RESET}` });
+    line += segments.sort((a, b) => a.x - b.x).map((segment) => segment.text).join('');
     lines.push(line);
   }
 

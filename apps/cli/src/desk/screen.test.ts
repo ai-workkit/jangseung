@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cleanText, computeLayout, fit, fitAnsi, placePanes, stringWidth, stripAnsi } from './screen';
+import { cleanText, computeLayout, dividerRuns, fit, fitAnsi, gridFor, leafCount, placePanes, PRESET_GRIDS, presetOf, stringWidth, stripAnsi, type PaneGrid } from './screen';
 
 describe('글자 폭', () => {
   it('한글·전각은 두 칸, 영문은 한 칸으로 센다', () => {
@@ -126,5 +126,62 @@ describe('표시용 글 정리: 보이지 않는 형식 문자(#1571)', () => {
 
   it('줄바꿈·한글·이모지·영문은 남는다', () => {
     expect(cleanText('가나\n다 😀 abc')).toBe('가나\n다 😀 abc');
+  });
+});
+
+/** 탭 전의 computeLayout(1·2·4칸)을 그대로 옮긴 셈. 나무로 바꾼 뒤에도 한 칸도 달라지지 않아야 한다(ADR-375) */
+function oldPanes(cols: number, rows: number, layout: 1 | 2 | 4, showSidebar: boolean) {
+  const height = Math.max(1, rows - 2);
+  const sidebarWidth = showSidebar ? Math.max(1, Math.min(32, Math.floor(cols * (cols < 100 ? 0.25 : 0.3)))) : 0;
+  const x0 = showSidebar ? sidebarWidth + 1 : 0;
+  const main = Math.max(1, cols - x0);
+  if (layout === 1) return [{ x: x0, y: 1, w: main, h: height }];
+  const left = Math.max(1, Math.floor((main - 1) / 2));
+  const right = Math.max(1, main - left - 1);
+  const columns = [{ x: x0, w: left }, { x: x0 + left + 1, w: right }];
+  if (layout === 2) return columns.map((column) => ({ ...column, y: 1, h: height }));
+  const upper = Math.max(1, Math.floor((height - 1) / 2));
+  const lower = Math.max(1, height - upper - 1);
+  return [...columns.map((column) => ({ ...column, y: 1, h: upper })), ...columns.map((column) => ({ ...column, y: 1 + upper + 1, h: lower }))];
+}
+
+describe('칸 나누기 나무(#2008, ADR-375)', () => {
+  it('1·2·4칸의 자리가 여러 화면 크기에서 탭 전의 셈과 같다', () => {
+    for (let cols = 20; cols <= 223; cols++) {
+      for (let rows = 6; rows <= 70; rows += 1) {
+        for (const layout of [1, 2, 4] as const) {
+          for (const sidebar of [true, false]) {
+            expect(computeLayout(cols, rows, layout, { sidebar }).panes, `${cols}x${rows} ${layout} ${sidebar}`).toEqual(oldPanes(cols, rows, layout, sidebar));
+          }
+        }
+      }
+    }
+  });
+
+  it('바로 고르는 배치와 잎 수', () => {
+    expect([1, 2, 4].map((layout) => leafCount(PRESET_GRIDS[layout as 1 | 2 | 4]))).toEqual([1, 2, 4]);
+    expect(presetOf(PRESET_GRIDS[4])).toBe(4);
+    expect(presetOf({ dir: 'col', ratio: 0.5, a: 'pane', b: 'pane' })).toBeUndefined();
+    // 칸 수가 다른 나무는 쓰지 않는다
+    expect(gridFor(4, 'pane')).toBe(PRESET_GRIDS[4]);
+  });
+
+  it('한 칸만 더 나눈 배치의 자리와 선(만나는 자리 포함)', () => {
+    const grid: PaneGrid = { dir: 'col', ratio: 0.5, a: { dir: 'row', ratio: 0.5, a: 'pane', b: 'pane' }, b: 'pane' };
+    const layout = computeLayout(10, 9, grid, { sidebar: false });
+    expect(layout.panes).toEqual([{ x: 0, y: 1, w: 4, h: 3 }, { x: 5, y: 1, w: 5, h: 3 }, { x: 0, y: 5, w: 10, h: 3 }]);
+    const runs = dividerRuns(layout.lines);
+    expect(runs.get(1)).toEqual([{ x: 4, text: '│' }]);
+    expect(runs.get(4)).toEqual([{ x: 0, text: '────┴─────' }]);
+    const sideways = computeLayout(10, 9, { dir: 'row', ratio: 0.5, a: { dir: 'col', ratio: 0.5, a: 'pane', b: 'pane' }, b: 'pane' }, { sidebar: false });
+    expect(dividerRuns(sideways.lines).get(4)).toEqual([{ x: 0, text: '────┤' }]);
+  });
+
+  it('탭 줄은 그 스페이스의 탭이 둘 이상일 때만 칸 자리에서 한 줄을 쓰고 사이드바는 그대로다', () => {
+    const view = { layout: 1, focus: 0, tab: 'a', tabs: [{ id: 'a', space: 'shop' }, { id: 'b', space: 'blog' }] };
+    expect(placePanes(100, 30, view)).toEqual(placePanes(100, 30, { layout: 1, focus: 0 }));
+    const two = placePanes(100, 30, { ...view, tabs: [...view.tabs, { id: 'c', space: 'shop' }] });
+    expect(two.panes[0]!.rect).toEqual({ x: 31, y: 2, w: 69, h: 27 });
+    expect(two.sidebar).toEqual(placePanes(100, 30, view).sidebar);
   });
 });
