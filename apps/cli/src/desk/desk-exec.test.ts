@@ -333,3 +333,36 @@ describe('jangseung exec → desk의 셸 칸', () => {
     expect(ctx.shells[0]!.written).toEqual([]);
   });
 });
+
+describe('jangseung exec와 탭(#2008)', () => {
+  it('셸이 두 탭에 하나씩이면 --pane 없이는 고르라고 하고(8) 탭을 알려 주며, 칸 id를 주면 가려진 그 셸에만 넣는다', async () => {
+    const ctx = await start();
+    ctx.shells[0]!.prompt();
+    ctx.io.type('\x02T');
+    ctx.io.type('\x02c');
+    await wait(150);
+    ctx.shells[1]!.prompt();
+    const ambiguous = await ctx.exec(['--', 'echo', 'x']);
+    expect(ambiguous.code).toBe(EXIT.notFound);
+    expect(ambiguous.err.join('\n')).toContain('shop 탭 1, ');
+    expect(ambiguous.err.join('\n')).toContain('shop 탭 2, ');
+    const hidden = await ctx.exec(['--pane', 'shell:1', '--', 'echo', 'x']);
+    expect(hidden.code).toBe(EXIT.ok);
+    expect(ctx.shells[0]!.written).toEqual(['echo x\r']);
+    expect(ctx.shells[1]!.written).toEqual([]);
+  });
+
+  it('닫은 셸 칸의 id는 다음 셸이 받지 않아, 옛 id로는 넣지 않는다(14)', async () => {
+    const ctx = await start();
+    ctx.io.type('\x02x');
+    await wait(30);
+    ctx.io.type('y');
+    await wait(30);
+    ctx.io.type('\x02c');
+    await wait(150);
+    ctx.shells[1]!.prompt();
+    const result = await ctx.exec(['--pane', 'shell:1', '--', 'echo', 'x']);
+    expect(result.code).toBe(EXIT.notShell);
+    expect(ctx.shells[1]!.written).toEqual([]);
+  });
+});
