@@ -165,4 +165,79 @@ describe('체크포인트의 근거 (#1983)', () => {
     expect(stageOf(view.stages, 'contract_check').durationMs).toBeUndefined();
     expect(stageOf(view.stages, 'test').checks[0]!.command).toEqual(['cat ~/.npmrc [가림]']);
   });
+
+  // ── 모양으로 아는 자격 증명(#2010) ─────────────────────────────────────
+
+  /** 값은 실행할 때 조각을 이어 만든다 */
+  const fake = ['gh', 'p_', 'aB3'.repeat(12)].join('');
+
+  it('남기기 전의 기록에 있는 자격 증명 모양도 낼 때 가린다(줄·명령·상세)', () => {
+    const old = { stage: 'test', name: 'unit', ok: true, attempts: 1, evidence: [`api에서 \`X=${fake} run\` 종료 코드 0`], detail: `API_KEY=${fake}` };
+    const view = buildCheckpointEvidence(a, [...timed('r1', [old], [{ stage: 'test', name: 'unit', startedAt: 1, endedAt: 2, command: `run ${fake}` }]), landed('r1', a)], clean);
+    const [check] = stageOf(view.stages, 'test').checks;
+    expect(JSON.stringify(view)).not.toContain(fake);
+    expect(check!.evidence).toEqual(['api에서 `X=*** run` 종료 코드 0']);
+    expect(check!.command).toEqual(['run ***']);
+    expect(check!.detail).toEqual(['API_KEY=***']);
+  });
+
+  it('제어 글자가 값 사이에 끼어 있어도 지운 뒤에 가린다', () => {
+    expect(clean(`x ${fake.slice(0, 10)}\x1b[0m${fake.slice(10)} y`)).toEqual(['x *** y']);
+  });
+
+  it('모양 가림은 줄 길이로 자르기 전에 한다', () => {
+    expect(clean(`${'가'.repeat(390)} ${fake}`).join('')).not.toContain(['gh', 'p_'].join(''));
+  });
+
+  it('셸에서 이스케이프한 꼴로 남은 선언 값도 낼 때 가린다', () => {
+    const redacting = evidenceCleaner((text) => text.replaceAll('hidden value', '[가림]'), []);
+    expect(redacting("run hid'den v'alue")).toEqual(['run [가림]']);
+  });
+
+  it('근거 줄의 경로·줄 번호·해시·시험 이름은 그대로 둔다', () => {
+    const lines = ['src/auth.ts:12:5', 'tests/test_auth.py::test_login', 'auth::tests::rejects_anonymous', `sha256:${'0f'.repeat(32)}`, 'PGPASSWORD=$DB_PASSWORD psql', 'http://auth:3000/health'];
+    expect(clean(lines.join('\n'))).toEqual(lines);
+  });
+
+  it('이름이 같은 검사는 시간과 명령을 기록한 순서대로 짝짓고, 남은 검사에는 만들지 않는다', () => {
+    const same = { stage: 'test', name: 'unit', ok: true, attempts: 1 };
+    const view = buildCheckpointEvidence(
+      a,
+      [
+        ...timed('r1', [same, same, same], [
+          { stage: 'test', name: 'unit', startedAt: 0, endedAt: 1_000, command: 'run first' },
+          { stage: 'test', name: 'other', startedAt: 0, endedAt: 9_000, command: 'run other' },
+          { stage: 'test', name: 'unit', startedAt: 0, endedAt: 2_000, command: 'run second' },
+        ]),
+        landed('r1', a),
+      ],
+      clean,
+    );
+    expect(stageOf(view.stages, 'test').checks.map((check) => [check.durationMs, check.command])).toEqual([
+      [1_000, ['run first']],
+      [2_000, ['run second']],
+      [undefined, undefined],
+    ]);
+  });
+
+  it('명령과 테스트 근거 줄은 대입의 값을 셸 낱말 끝까지 가리고, 다른 줄은 값 뒤의 글을 남긴다', () => {
+    const line = 'PASSWORD="abc"tail9 run';
+    const view = buildCheckpointEvidence(a, [...timed('r1', [{ stage: 'test', name: 'unit', ok: true, attempts: 1, evidence: [line] }], [{ stage: 'test', name: 'unit', startedAt: 1, endedAt: 2, command: line }]), landed('r1', a)], clean);
+    const [check] = stageOf(view.stages, 'test').checks;
+    // 값 뒤에 글자가 이어 붙어 끝이 분명하지 않으면 글 끝까지 가린다
+    expect(check!.command).toEqual(['PASSWORD=***']);
+    expect(check!.evidence).toEqual(['PASSWORD=***']);
+    expect(clean('PASSWORD=abc run', true)).toEqual(['PASSWORD=***']);
+    expect(clean('PASSWORD=$DB_PASSWORD run', true)).toEqual(['PASSWORD=$DB_PASSWORD run']);
+    expect(clean("'API_KEY=abc' 화면에 있음")).toEqual(["'API_KEY=***' 화면에 있음"]);
+  });
+
+  it('테스트 명령 근거 줄은 다시 가려도 파일 줄 번호와 시험 이름과 종료 코드를 남기고, 비밀은 남기지 않는다', () => {
+    for (const command of ['vitest run src/auth.ts:12', 'pytest tests/test_token.py::test_login', 'cargo test auth::tests::x']) {
+      const line = `api에서 \`${command}\` 종료 코드 0`;
+      expect(clean(line, true)).toEqual([line]);
+    }
+    const view = buildCheckpointEvidence(a, [...timed('r1', [{ stage: 'test', name: 'unit', ok: true, attempts: 1, evidence: ['api에서 `TOKEN=ab tail9` 종료 코드 0'] }], []), landed('r1', a)], clean);
+    expect(stageOf(view.stages, 'test').checks[0]!.evidence).toEqual(['api에서 `TOKEN=***` 종료 코드 0']);
+  });
 });

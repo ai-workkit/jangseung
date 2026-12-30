@@ -29,6 +29,7 @@ use jangseung_guard::review_input::template;
 use jangseung_guard::stuck_loading;
 
 use crate::gate_declared::{enc, evidence_or_none, lossy, lossy_str, redact_soft, request_op, response_of, stopped, text_field, Stop};
+use crate::stage_record::record_redacted;
 use crate::verify_io::{call, call_done, req, s, Answer, Fail, Hook, Res};
 
 /// 한 화면 확인의 결과. `Ok(Some(근거))`가 통과, `Err(글)`이 실패다(`executeNode`가 잡아 `failed`로 돌려주는 그 글)
@@ -283,13 +284,10 @@ async fn page_evidence(hook: &Hook, build: impl for<'a> Fn(check_evidence::Redac
     let recorded = recorded.into_inner();
     let mut answers = Vec::with_capacity(recorded.len());
     for text in &recorded {
-        match call(hook, req("declaredRedact", vec![("text", s(enc(text))), ("rethrow", JsValue::Bool(false))])).await? {
-            Answer::Done(value) => match value.prop("text") {
-                Some(JsValue::Str(redacted)) => answers.push(lossy_str(redacted)),
-                _ => return Err(Fail::Hook),
-            },
-            // 가림 함수가 던졌다: 옛 코드는 거기서 멈추고 근거를 비운다
-            Answer::Failed { .. } => return Ok(Vec::new()),
+        // 값은 값 길이 상한으로 잘리므로 모양도 여기서 가린다. 가림 함수가 던졌거나 답에 글자가 없으면 옛 코드처럼 멈추고 근거를 비운다
+        match record_redacted(hook, &enc(text)).await? {
+            Some(redacted) => answers.push(redacted),
+            None => return Ok(Vec::new()),
         }
     }
     if first.is_err() {
@@ -305,7 +303,7 @@ async fn page_evidence(hook: &Hook, build: impl for<'a> Fn(check_evidence::Redac
         }
     });
     match second {
-        Ok(lines) => evidence_or_none(hook, lines).await,
+        Ok(lines) => evidence_or_none(hook, lines, false).await,
         Err(_) => Ok(Vec::new()),
     }
 }
@@ -661,7 +659,7 @@ async fn fallback_probe(cx: &Cx<'_>, browser_message: &str) -> Res<Verdict> {
         cx.warn(format!("[참고] expectInViewport({quoted})가 첫 화면에 보이는지는 확인하지 못했습니다 — 헤드리스 브라우저가 필요합니다")).await?;
     }
     let line = format!("헤드리스 브라우저 없이 {service}{path}의 HTTP 응답({})만 확인했습니다 — 화면은 열지 않았습니다", js_num(status));
-    Ok(Ok(Some(evidence_or_none(hook, vec![lossy_str(&line)]).await?)))
+    Ok(Ok(Some(evidence_or_none(hook, vec![lossy_str(&line)], false).await?)))
 }
 
 #[cfg(test)]
@@ -825,5 +823,52 @@ mod tests {
         assert_eq!(problems(&format!("{{{BASE}}}"), &none).unwrap(), vec!["HTTP 응답 없음 (기대 200)"]);
         let absent = RENDERED.replace(r#""status":200,"#, "");
         assert_eq!(problems(&format!("{{{BASE}}}"), &absent).unwrap(), vec!["HTTP 응답 없음 (기대 200)"]);
+    }
+}
+
+#[cfg(test)]
+mod record_mask_tests {
+    use super::*;
+    use std::sync::Arc;
+
+    fn answering(answer: fn(&JsValue) -> JsValue) -> Hook {
+        Arc::new(move |request: String| {
+            let parsed = js_json::parse_native(&request).expect("요청은 JSON");
+            let reply = js_json::to_native(&answer(&parsed));
+            Box::pin(async move { Some(reply) })
+        })
+    }
+
+    fn evidence(hook: &Hook, expect: &str) -> Vec<String> {
+        let page = js_json::object(vec![("expectStatus", Some(JsValue::Num(200.0))), ("expectText", Some(JsValue::str(expect)))]);
+        let none = || Some(JsValue::Arr(Vec::new()));
+        let result = js_json::object(vec![("status", Some(JsValue::Num(200.0))), ("text", Some(JsValue::str(expect))), ("consoleErrors", none()), ("failedRequests", none()), ("mediaErrors", none()), ("pageErrors", none())]);
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        runtime.block_on(page_evidence(hook, |redact| check_evidence::browser_page_evidence(&page, &result, None, redact))).ok().unwrap()
+    }
+
+    #[test]
+    fn 화면_근거의_값은_값_길이로_자르기_전에_모양을_가린다() {
+        // 값 상한 60에 토큰이 걸치게 놓는다. 시험 값은 실행할 때 조각을 이어 만든다
+        let token = ["gh", "p_", &"aB3".repeat(12)].concat();
+        let hook = answering(|request| js_json::object(vec![("ok", Some(JsValue::Bool(true))), ("text", request.prop("text").cloned())]));
+        let lines = evidence(&hook, &format!("{} {token}", "x".repeat(40)));
+        assert!(!lines.join("\n").contains(&["gh", "p_"].concat()), "{lines:?}");
+        assert!(lines.join("\n").contains("***"), "{lines:?}");
+    }
+
+    #[test]
+    fn 가림_답에_글자가_없으면_화면_근거를_비우고_게이트_오류로_올리지_않는다() {
+        let hook = answering(|_| js_json::object(vec![("ok", Some(JsValue::Bool(true)))]));
+        assert!(evidence(&hook, "주문 목록").is_empty());
+    }
+
+    #[test]
+    fn 화면_근거_줄의_대입은_값만_가리고_뒤의_글을_남긴다() {
+        let hook = answering(|request| js_json::object(vec![("ok", Some(JsValue::Bool(true))), ("text", request.prop("text").cloned())]));
+        for expect in ["API_KEY=abc", "set password=abc"] {
+            let lines = evidence(&hook, expect);
+            assert!(lines[1].ends_with("=***' 화면에 있음"), "{lines:?}");
+        }
     }
 }

@@ -1,6 +1,6 @@
 import { homedir } from 'node:os';
 import { realpathSync } from 'node:fs';
-import type { AgentEvent, Checkpoint, GateTiming, WorkflowCheck } from '@jangseung/agent';
+import { redactRecord, type AgentEvent, type Checkpoint, type GateTiming, type WorkflowCheck } from '@jangseung/agent';
 import type { StudioEvent } from '@/lib/studio-events';
 
 /**
@@ -9,7 +9,7 @@ import type { StudioEvent } from '@/lib/studio-events';
  * 근거는 그 체크포인트의 `checkpoint` 이벤트가 가리키는 실행의, 마지막 검증에서만 읽는다(앞 시도와 다른 실행의 확인을 섞지 않는다).
  * 기록은 상한이 있어 오래된 것부터 잘린다. 검증 결과나 게이트 끝이 없으면 끝까지 읽지 못한 것이라 남은 확인만 보이고 나머지는 "기록 없음"이다.
  * 걸린 시간과 명령은 `gate_done.timings`에 있는 것만 낸다(#1997). 남기기 전의 기록에는 만들지 않는다.
- * 글은 화면으로 나가므로 비밀 값·홈 경로·터미널 제어 문자를 지운 뒤에 자른다.
+ * 글은 화면으로 나가므로 비밀 값·자격 증명 모양·홈 경로·터미널 제어 문자를 지운 뒤에 자른다. 모양 규칙은 게이트가 남길 때와 같은 것이다(ADR-376).
  */
 
 /** 게이트가 검증하는 단계(게이트가 도는 순서) */
@@ -59,7 +59,7 @@ export interface CheckpointEvidence {
 const UNSAFE = /\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?|\x1b\[[0-?]*[ -/]*[@-~]?|\x1b[@-Z\\-_]?|\x9b[0-?]*[ -/]*[@-~]?|[\x00-\x08\x0b-\x1f\x7f\u0080-\u009f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff\ufff9-\ufffb]/g;
 
 /** 글 하나를 화면에 낼 줄들로 바꾼다: 가리고, 지우고, 마지막에 자른다 */
-export type EvidenceCleaner = (text: unknown) => string[];
+export type EvidenceCleaner = (text: unknown, command?: boolean) => string[];
 
 /** `places`는 [실제 경로, 화면에 적을 이름]. 긴 경로부터 바꾸고, 이름이 더 이어지는 다른 폴더(`/Users/a` 옆의 `/Users/ab`)는 건드리지 않는다 */
 export function evidenceCleaner(redact: (text: string) => string, places: ReadonlyArray<readonly [string, string]>): EvidenceCleaner {
@@ -67,10 +67,11 @@ export function evidenceCleaner(redact: (text: string) => string, places: Readon
     .filter(([from]) => from.length > 1)
     .sort((a, b) => b[0].length - a[0].length)
     .map(([from, to]) => [new RegExp(`${from.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w.-])`, 'g'), to] as const);
-  return (text) => {
+  // `command`는 명령이 든 글(게이트가 남긴 명령, 테스트 단계의 근거 줄)이다
+  return (text, command = false) => {
     if (typeof text !== 'string' || text === '') return [];
-    // 제어 글자가 값 사이에 끼어 있으면 지운 뒤에야 맞으므로 앞뒤로 두 번 가린다
-    let safe = redact(redact(text).replace(UNSAFE, ''));
+    // 제어 글자가 값 사이에 끼어 있으면 지운 뒤에야 맞으므로 앞뒤로 두 번 가린다. 모양 규칙은 제어 글자를 지운 글에 건다
+    let safe = redactRecord(redact(text).replace(UNSAFE, ''), redact, command);
     for (const [pattern, to] of patterns) safe = safe.replace(pattern, to);
     const lines = safe.replace(/\t/g, '    ').split('\n').filter((line) => line.trim() !== '');
     const shown = lines.slice(0, MAX_LINES).map((line) => (line.length > MAX_LINE ? `${line.slice(0, MAX_LINE)}…` : line));
@@ -149,7 +150,7 @@ export function buildCheckpointEvidence(checkpoint: Checkpoint, history: readonl
       const at = unmatched.findIndex((entry) => entry.name === name);
       if (at < 0) return {};
       const [found] = unmatched.splice(at, 1);
-      const command = clean(found!.command);
+      const command = clean(found!.command, true);
       return { durationMs: found!.endedAt - found!.startedAt, ...(command.length > 0 ? { command } : {}) };
     };
     const shown = own.map(
@@ -157,7 +158,7 @@ export function buildCheckpointEvidence(checkpoint: Checkpoint, history: readonl
         name: line(check.name),
         ok: check.ok,
         attempts: check.attempts,
-        evidence: (check.evidence ?? []).flatMap(clean),
+        evidence: (check.evidence ?? []).flatMap((text) => clean(text, stage === 'test')),
         detail: clean(check.detail),
         ...(check.metrics?.loadMs === undefined ? {} : { loadMs: check.metrics.loadMs }),
         ...timingOf(check.name),

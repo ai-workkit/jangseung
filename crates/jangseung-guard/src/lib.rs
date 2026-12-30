@@ -19,6 +19,7 @@ pub mod container_policy;
 pub mod container_verify;
 pub mod contract_diff;
 pub mod coordination;
+pub mod credential_shapes;
 pub mod data_dir;
 pub mod database_branches;
 pub mod declared_checks;

@@ -10,15 +10,12 @@
 //! 옮기지 않은 것: 에이전트별 최근 활동 기록(`log`, #1411)은 목록 항목에 싣지 않으므로 옮기지 않았다. 활동 기록 라우트가 생기면 옮긴다.
 //! 훅이 알려 주는 것만 센다. 스튜디오(또는 이 엔진)를 다시 띄우면 비어 있다가 다음 훅에서 다시 찬다(Node와 같다).
 
-use std::sync::OnceLock;
-
+use jangseung_guard::credential_shapes;
 use jangseung_guard::docker_format::strip_ansi;
 use jangseung_guard::js::{is_js_whitespace, trim, trim_end, truncate_utf16, utf16_len};
 use jangseung_guard::js_json::{object, JsObject, JsValue};
-use regex::Regex;
 
 use super::cleanup::iso_from_millis;
-use super::credential_shapes;
 
 /// 대상 한 줄의 상한
 const TARGET_CHARS: usize = 120;
@@ -277,89 +274,6 @@ fn raw_target(tool: &str, input: Option<&JsValue>, cwd: Option<&str>) -> Option<
 
 // ───────────────────────── 가림 ─────────────────────────
 
-fn secret_name() -> &'static Regex {
-    static NAME: OnceLock<Regex> = OnceLock::new();
-    NAME.get_or_init(|| Regex::new(r"(?i)password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|credential|auth").expect("비밀 이름 정규식"))
-}
-
-fn is_name_char(c: char) -> bool {
-    c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-')
-}
-
-/// `password: "값"`·`API_KEY=값` 같은 대입의 값을 가린다(`redactAssignments`). 이름과 빈칸의 길이에 상한이 없다.
-/// 정규식 하나로 하지 않고 "이름+구분자"를 차례로 찾아 이름에 비밀 낱말이 있을 때만 값을 읽는다: 글자마다 한 번씩만 읽어 글 길이에 비례한다.
-/// 이름은 앞 글자가 이름 글자가 아닌 곳에서만 시작한다. 비밀 이름이 아닌 대입은 값을 건너뛰지 않으므로 `x=token=값`의 안쪽 대입도 본다
-fn redact_assignments(value: &str) -> String {
-    let chars: Vec<char> = value.chars().collect();
-    let n = chars.len();
-    let mut out = String::with_capacity(value.len());
-    let mut from = 0usize;
-    let mut i = 0usize;
-    while i < n {
-        if !is_name_char(chars[i]) || (i > 0 && is_name_char(chars[i - 1])) {
-            i += 1;
-            continue;
-        }
-        let mut run_end = i;
-        while run_end < n && is_name_char(chars[run_end]) {
-            run_end += 1;
-        }
-        let mut k = run_end;
-        if k < n && matches!(chars[k], '"' | '\'') {
-            k += 1;
-        }
-        while k < n && is_js_whitespace(chars[k]) {
-            k += 1;
-        }
-        if k >= n || !matches!(chars[k], ':' | '=') {
-            i = run_end;
-            continue;
-        }
-        k += 1;
-        while k < n && is_js_whitespace(chars[k]) {
-            k += 1;
-        }
-        let head_end = k;
-        let name: String = chars[i..run_end].iter().collect();
-        if !secret_name().is_match(&name) {
-            i = head_end;
-            continue;
-        }
-        let Some(value_end) = value_end(&chars, head_end) else {
-            i = head_end;
-            continue;
-        };
-        out.extend(&chars[from..head_end]);
-        out.push_str("***");
-        from = value_end;
-        i = value_end;
-    }
-    out.extend(&chars[from..]);
-    out
-}
-
-/// `"[^"\n]*"|'[^'\n]*'|[^\s,;&)"']+`가 `at`에서 이어 붙는 끝 위치
-fn value_end(chars: &[char], at: usize) -> Option<usize> {
-    let n = chars.len();
-    let first = *chars.get(at)?;
-    if first == '"' || first == '\'' {
-        let mut j = at + 1;
-        while j < n && chars[j] != first && chars[j] != '\n' {
-            j += 1;
-        }
-        if j < n && chars[j] == first {
-            return Some(j + 1);
-        }
-        // 닫는 따옴표가 없으면 세 번째 갈래도 따옴표로 시작할 수 없다
-        return None;
-    }
-    let mut j = at;
-    while j < n && !is_js_whitespace(chars[j]) && !matches!(chars[j], ',' | ';' | '&' | ')' | '"' | '\'') {
-        j += 1;
-    }
-    (j > at).then_some(j)
-}
-
 /// 글 한 덩어리를 가린다(`scrub`). 가리지 못하면(끝 표시만 남은 개인 키 조각) `None`이다: 부른 쪽은 그 글을 싣지 않는다
 fn scrub(raw: &str) -> Option<String> {
     let stripped = strip_ansi(raw);
@@ -368,7 +282,7 @@ fn scrub(raw: &str) -> Option<String> {
     // 저장소의 기본 가림(주소 속 계정 정보)
     result = jangseung_guard::checkpoint_git::redact_credentials(&result);
     result = credential_shapes::redact_early(&result);
-    result = credential_shapes::redact_late(&redact_assignments(&result));
+    result = credential_shapes::redact_late(&credential_shapes::redact_assignments(&result));
     if result.contains("PRIVATE KEY-----") {
         return None;
     }

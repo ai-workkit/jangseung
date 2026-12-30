@@ -168,6 +168,7 @@ export {
   type SessionCommit,
   type SourceRepository,
 } from './checkpoints';
+export { redactRecord } from './check-evidence';
 export {
   addSubIssue,
   buildPullRequest,

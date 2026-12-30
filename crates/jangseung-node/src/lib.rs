@@ -1,7 +1,7 @@
 //! jangseung-guard를 Node에 붙이는 napi 층. 형 변환만 하고 판정은 하지 않는다.
 //! TS 쪽 껍데기는 `packages/sandbox/src/native.ts`다.
 
-use jangseung_guard::{container_policy, docs, js, secrets};
+use jangseung_guard::{container_policy, credential_shapes, docs, js, secrets};
 use napi::{Error, Result};
 use napi_derive::napi;
 
@@ -1183,6 +1183,12 @@ fn redactor<'a, 'f>(redact: &'a Function<'f, String, String>) -> impl Fn(&str) -
 /// 근거 줄에 쓰는 JSON. 판정이 아니라 설명이라 짝 없는 서로게이트는 U+FFFD로 읽는다
 fn evidence_json(json: &str, what: &str) -> Result<JsValue> {
     input(json, what)
+}
+
+/// 확인 기록의 글 하나를 가린다(선언한 값 → 자격 증명 모양). 게이트가 남길 때와 근거 API가 낼 때 같은 규칙이다
+#[napi]
+pub fn redact_record(text: String, command: bool, redact: Function<String, String>) -> Result<String> {
+    fail(credential_shapes::redact_record(&text, command, &redactor(&redact)))
 }
 
 #[napi]

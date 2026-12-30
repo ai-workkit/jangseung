@@ -500,9 +500,11 @@ pub fn redact_credentials(text: &str) -> String {
     let chars: Vec<char> = text.chars().collect();
     let mut out = String::with_capacity(text.len());
     let mut p = 0;
+    // 마지막으로 훑은 스킴 줄기의 끝과 그 끝에서 낸 결과. 줄기 안에서 시작하는 자리는 끝이 같으므로 다시 훑지 않는다(글 길이에 비례)
+    let mut scanned: (usize, Option<usize>) = (0, None);
     while p < chars.len() {
-        if let Some(end) = credential_match(&chars, p) {
-            let scheme_end = chars[p..].iter().position(|&c| c == ':').expect("스킴 뒤 ':'") + p;
+        if let Some(end) = credential_match(&chars, p, &mut scanned) {
+            let scheme_end = scanned.0;
             out.extend(&chars[p..scheme_end]);
             out.push_str("://***@");
             p = end;
@@ -515,14 +517,18 @@ pub fn redact_credentials(text: &str) -> String {
 }
 
 /// `p`에서 시작하는 일치가 있으면 끝 위치(`@` 다음)
-fn credential_match(chars: &[char], p: usize) -> Option<usize> {
+fn credential_match(chars: &[char], p: usize, scanned: &mut (usize, Option<usize>)) -> Option<usize> {
     if !chars[p].is_ascii_alphabetic() || (p > 0 && is_word(chars[p - 1])) {
         return None;
+    }
+    if p < scanned.0 {
+        return scanned.1;
     }
     let mut i = p + 1;
     while i < chars.len() && is_scheme_char(chars[i]) {
         i += 1;
     }
+    *scanned = (i, None);
     if chars.get(i..i + 3) != Some(&[':', '/', '/']) {
         return None;
     }
@@ -532,10 +538,9 @@ fn credential_match(chars: &[char], p: usize) -> Option<usize> {
         i += 1;
     }
     if i > token_start && chars.get(i) == Some(&'@') {
-        Some(i + 1)
-    } else {
-        None
+        scanned.1 = Some(i + 1);
     }
+    scanned.1
 }
 
 /// git이 인덱스 잠금을 얻지 못해 아무것도 하지 않고 끝났는가
