@@ -48,6 +48,11 @@ async function survey(dir: string | readonly string[], only: number | undefined)
   return { found, dead };
 }
 
+/** 여러 셸 가운데 고를 때 보이는 탭 */
+function tabNote(tab: ShellInfo['tab']): string {
+  return tab ? `${tab.space ? `${tab.space} ` : ''}탭 ${tab.number}${tab.name ? ` ${tab.name}` : ''}, ` : '';
+}
+
 /** 어느 desk의 어느 칸에 넣을지 고른다. 못 고르면 사용자가 더 말해야 하는 오류 */
 function choose(found: Found[], pane: string | undefined): { desk: DeskSocket; pane: string } {
   if (pane !== undefined) {
@@ -60,7 +65,7 @@ function choose(found: Found[], pane: string | undefined): { desk: DeskSocket; p
   }
   const all = found.flatMap((entry) => entry.shells.map((shell) => ({ desk: entry.desk, shell })));
   if (all.length === 0) throw new CtlError('열린 셸 칸이 없습니다. desk에서 Ctrl-b c로 셸 칸을 여세요', EXIT.notFound);
-  if (all.length > 1) throw new CtlError(`셸 칸이 ${all.length}개입니다. --pane <칸 id>(와 --desk <pid>)로 고르세요: ${all.map((entry) => `${entry.shell.id}(desk ${entry.desk.pid}, ${entry.shell.state})`).join(', ')}`, EXIT.notFound);
+  if (all.length > 1) throw new CtlError(`셸 칸이 ${all.length}개입니다. --pane <칸 id>(와 --desk <pid>)로 고르세요: ${all.map((entry) => `${entry.shell.id}(desk ${entry.desk.pid}, ${tabNote(entry.shell.tab)}${entry.shell.state})`).join(', ')}`, EXIT.notFound);
   return { desk: all[0]!.desk, pane: all[0]!.shell.id };
 }
 

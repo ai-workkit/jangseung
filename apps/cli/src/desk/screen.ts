@@ -96,11 +96,75 @@ export function fit(text: string, width: number): string {
   return out + ' '.repeat(Math.max(0, width - used));
 }
 
+/** 칸 나누기 나무(ADR-375). row는 좌우, col은 위아래, ratio는 a의 몫이다. a를 먼저 훑은 차례가 칸 순번이다 */
+export type PaneGrid = 'pane' | { dir: 'row' | 'col'; ratio: number; a: PaneGrid; b: PaneGrid };
+
+const split = (dir: 'row' | 'col', a: PaneGrid, b: PaneGrid): PaneGrid => ({ dir, ratio: 0.5, a, b });
+
+/** 바로 고르는 배치 1·2·4칸 */
+export const PRESET_GRIDS: Readonly<Record<PaneLayout, PaneGrid>> = {
+  1: 'pane',
+  2: split('row', 'pane', 'pane'),
+  4: split('col', split('row', 'pane', 'pane'), split('row', 'pane', 'pane')),
+};
+
+export function leafCount(grid: PaneGrid): number {
+  return grid === 'pane' ? 1 : leafCount(grid.a) + leafCount(grid.b);
+}
+
+/** 칸 수에 맞는 바로 고르는 배치(3칸 이상은 4칸) */
+export function presetFor(count: number): PaneLayout {
+  return count <= 1 ? 1 : count === 2 ? 2 : 4;
+}
+
+function sameGrid(a: PaneGrid, b: PaneGrid): boolean {
+  if (a === 'pane' || b === 'pane') return a === b;
+  return a.dir === b.dir && a.ratio === b.ratio && sameGrid(a.a, b.a) && sameGrid(a.b, b.b);
+}
+
+/** 이 나무가 바로 고르는 배치면 그 칸 수 */
+export function presetOf(grid: PaneGrid): PaneLayout | undefined {
+  return ([1, 2, 4] as const).find((layout) => sameGrid(PRESET_GRIDS[layout], grid));
+}
+
+/** 칸 수(layout)와 나무(grid)로 실제 쓸 나무를 고른다. 나무가 없거나 칸 수가 다르면 그 칸 수의 바로 고르는 배치다 */
+export function gridFor(layout: number, grid?: PaneGrid): PaneGrid {
+  return grid !== undefined && leafCount(grid) === layout ? grid : PRESET_GRIDS[presetFor(layout)];
+}
+
+/** 칸 사이의 선 한 줄. v는 세로(len은 높이), h는 가로(len은 폭) */
+export interface Divider {
+  dir: 'v' | 'h';
+  x: number;
+  y: number;
+  len: number;
+}
+
+function place(rect: Rect, grid: PaneGrid, panes: Rect[], lines: Divider[]): void {
+  if (grid === 'pane') {
+    panes.push(rect);
+    return;
+  }
+  const total = grid.dir === 'row' ? rect.w : rect.h;
+  const first = Math.max(1, Math.floor((total - 1) * grid.ratio));
+  const second = Math.max(1, total - first - 1);
+  if (grid.dir === 'row') {
+    place({ ...rect, w: first }, grid.a, panes, lines);
+    lines.push({ dir: 'v', x: rect.x + first, y: rect.y, len: rect.h });
+    place({ ...rect, x: rect.x + first + 1, w: second }, grid.b, panes, lines);
+  } else {
+    place({ ...rect, h: first }, grid.a, panes, lines);
+    lines.push({ dir: 'h', x: rect.x, y: rect.y + first, len: rect.w });
+    place({ ...rect, y: rect.y + first + 1, h: second }, grid.b, panes, lines);
+  }
+}
+
 /**
  * 화면(cols×rows)을 나눈다: 맨 위 한 줄은 머리, 맨 아래 한 줄은 안내, 그 사이 왼쪽은 사이드바, 구분선 한 칸, 오른쪽은 칸.
- * 칸은 1개, 좌우 2개, 2×2 4개다. 칸 사이에도 구분선 한 줄을 둔다. 칸마다 첫 줄은 칸 머리이고 나머지가 터미널이다
+ * 칸은 나누기 나무대로 놓는다(수를 주면 바로 고르는 1·2·4칸). 칸 사이에는 선 한 줄을 둔다. 칸마다 첫 줄은 칸 머리이고 나머지가 터미널이다.
+ * tabBar면 칸 자리의 맨 윗줄을 탭 줄에 내준다(사이드바는 그대로)
  */
-export function computeLayout(cols: number, rows: number, layout: PaneLayout, options: { sidebar?: boolean } = {}): { sidebar: Rect; panes: Rect[] } {
+export function computeLayout(cols: number, rows: number, grid: PaneLayout | PaneGrid, options: { sidebar?: boolean; tabBar?: boolean } = {}): { sidebar: Rect; panes: Rect[]; lines: Divider[] } {
   const top = 1;
   const height = Math.max(1, rows - 2);
   // 사이드바를 숨기면 구분선도 없이 칸이 왼쪽 끝부터 쓴다(#863)
@@ -110,35 +174,73 @@ export function computeLayout(cols: number, rows: number, layout: PaneLayout, op
   const x0 = showSidebar ? sidebarWidth + 1 : 0;
   const main = Math.max(1, cols - x0);
   const sidebar = { x: 0, y: top, w: sidebarWidth, h: height };
-  if (layout === 1) return { sidebar, panes: [{ x: x0, y: top, w: main, h: height }] };
-  const left = Math.max(1, Math.floor((main - 1) / 2));
-  const right = Math.max(1, main - left - 1);
-  const columns = [
-    { x: x0, w: left },
-    { x: x0 + left + 1, w: right },
-  ];
-  if (layout === 2) return { sidebar, panes: columns.map((column) => ({ ...column, y: top, h: height })) };
-  const upper = Math.max(1, Math.floor((height - 1) / 2));
-  const lower = Math.max(1, height - upper - 1);
-  return {
-    sidebar,
-    panes: [
-      ...columns.map((column) => ({ ...column, y: top, h: upper })),
-      ...columns.map((column) => ({ ...column, y: top + upper + 1, h: lower })),
-    ],
-  };
+  const bar = options.tabBar ? 1 : 0;
+  const panes: Rect[] = [];
+  const lines: Divider[] = [];
+  place({ x: x0, y: top + bar, w: main, h: Math.max(1, height - bar) }, typeof grid === 'number' ? PRESET_GRIDS[grid] : grid, panes, lines);
+  return { sidebar, panes, lines };
+}
+
+/** 칸을 놓는 데 필요한 값. DeskState가 이 꼴을 만족한다 */
+export interface PaneViewSpec {
+  layout: number;
+  grid?: PaneGrid;
+  focus: number;
+  zoom?: boolean;
+  sidebarHidden?: boolean;
+  tab?: string;
+  tabs?: ReadonlyArray<{ id: string; space: string }>;
+}
+
+/** 고른 탭의 스페이스에 탭이 둘 이상이면 탭 줄을 쓴다. 하나일 때 숨겨 탭을 쓰지 않는 사람의 칸 크기가 전과 같다 */
+export function tabBarShown(view: Pick<PaneViewSpec, 'tab' | 'tabs'>): boolean {
+  const space = view.tabs?.find((entry) => entry.id === view.tab)?.space;
+  return space !== undefined && view.tabs!.filter((entry) => entry.space === space).length > 1;
 }
 
 /** 화면에 놓는 칸과 그 자리. 크게 보기(zoom)면 고른 칸 하나만 1칸 배치의 자리에 놓는다. 가려진 칸의 세션은 계속 돈다 */
-export function placePanes(
-  cols: number,
-  rows: number,
-  view: { layout: PaneLayout; focus: number; zoom?: boolean; sidebarHidden?: boolean },
-): { sidebar: Rect; panes: Array<{ slot: number; rect: Rect }> } {
+export function placePanes(cols: number, rows: number, view: PaneViewSpec): { sidebar: Rect; panes: Array<{ slot: number; rect: Rect }>; lines: Divider[] } {
   const zoomed = view.zoom === true;
-  const layout = computeLayout(cols, rows, zoomed ? 1 : view.layout, { sidebar: !view.sidebarHidden });
-  if (zoomed) return { sidebar: layout.sidebar, panes: [{ slot: view.focus, rect: layout.panes[0]! }] };
-  return { sidebar: layout.sidebar, panes: layout.panes.map((rect, slot) => ({ slot, rect })) };
+  const layout = computeLayout(cols, rows, zoomed ? 'pane' : gridFor(view.layout, view.grid), { sidebar: !view.sidebarHidden, tabBar: tabBarShown(view) });
+  if (zoomed) return { sidebar: layout.sidebar, panes: [{ slot: view.focus, rect: layout.panes[0]! }], lines: [] };
+  return { sidebar: layout.sidebar, panes: layout.panes.map((rect, slot) => ({ slot, rect })), lines: layout.lines };
+}
+
+/**
+ * 선을 화면 줄마다의 조각으로 바꾼다. 선이 만나는 자리는 이어지는 모양(┼ ├ ┤ ┬ ┴)으로 그린다.
+ * 돌려주는 조각은 그 줄에서 이어진 선 글자들이다
+ */
+export function dividerRuns(lines: readonly Divider[]): Map<number, Array<{ x: number; text: string }>> {
+  const cells = new Map<string, 'v' | 'h'>();
+  const points: Array<{ x: number; y: number; dir: 'v' | 'h' }> = [];
+  for (const line of lines) {
+    for (let at = 0; at < line.len; at++) {
+      const point = { x: line.dir === 'h' ? line.x + at : line.x, y: line.dir === 'v' ? line.y + at : line.y, dir: line.dir };
+      cells.set(`${point.x},${point.y}`, point.dir);
+      points.push(point);
+    }
+  }
+  const is = (x: number, y: number, dir: 'v' | 'h') => cells.get(`${x},${y}`) === dir;
+  const glyph = (x: number, y: number, dir: 'v' | 'h'): string => {
+    if (dir === 'h') {
+      const up = is(x, y - 1, 'v');
+      const down = is(x, y + 1, 'v');
+      return up && down ? '┼' : up ? '┴' : down ? '┬' : '─';
+    }
+    const left = is(x - 1, y, 'h');
+    const right = is(x + 1, y, 'h');
+    return left && right ? '┼' : left ? '┤' : right ? '├' : '│';
+  };
+  const out = new Map<number, Array<{ x: number; text: string }>>();
+  for (const point of points.sort((a, b) => a.y - b.y || a.x - b.x)) {
+    const runs = out.get(point.y) ?? [];
+    const last = runs.at(-1);
+    const text = glyph(point.x, point.y, point.dir);
+    if (last && last.x + last.text.length === point.x) last.text += text;
+    else runs.push({ x: point.x, text });
+    out.set(point.y, runs);
+  }
+  return out;
 }
 
 /** 칸 안의 터미널 크기(머리 한 줄을 뺀다) */

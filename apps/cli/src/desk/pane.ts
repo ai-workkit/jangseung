@@ -149,8 +149,28 @@ export class PaneTerminal {
   }
 
   /** 출력을 넣는다. 해석이 끝나면 풀린다 */
+  #pending = 0;
+
+  /** 넣었지만 아직 해석하지 않은 양 */
+  get pending(): number {
+    return this.#pending;
+  }
+
   write(data: string | Uint8Array): Promise<void> {
-    return new Promise((resolve) => this.#term.write(data, resolve));
+    const size = data.length;
+    this.#pending += size;
+    return new Promise<void>((resolve, reject) => {
+      try {
+        this.#term.write(data, () => {
+          this.#pending -= size;
+          resolve();
+        });
+      } catch (error) {
+        // 밀린 것이 너무 많으면 xterm이 던진다
+        this.#pending -= size;
+        reject(error as Error);
+      }
+    });
   }
 
   resize(cols: number, rows: number): void {
