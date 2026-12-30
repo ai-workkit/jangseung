@@ -9,6 +9,7 @@ import { artSize } from './cards';
 import { isShellId } from './keys';
 import type { KittyImages } from './kitty';
 import { fit, fitAnsi, stringWidth, tailFit } from './screen';
+import { gatherShells, TOO_MANY_SHELLS } from './splits';
 import type { PaneLayout } from './screen';
 import { backendLabel, compactTokens, totalTokens, type StatusBadge } from './sidebar';
 import { defaultSprite, frameAt, spriteLines, type Sprite } from './sprite';
@@ -136,10 +137,13 @@ export function openableMembers(fleet: DeskFleet): DeskFleetMember[] {
  * 다른 세션 칸은 비운다(세션은 계속 돈다). 자리가 모자라면 까닭을 돌려준다
  */
 export function placeMembers(desk: { layout: number; focus: number; slots: ReadonlyArray<string | undefined> }, ids: readonly string[]): { layout: PaneLayout; focus: number; slots: Array<string | undefined> } | { error: string } {
+  // 다섯째 뒤의 셸(직접 나눈 배치)은 앞 네 자리로 옮긴다. 옮길 수 없으면 놓지 않는다
+  const gathered = gatherShells(desk.slots);
+  if (!gathered) return { error: TOO_MANY_SHELLS };
   for (const layout of [1, 2, 4] as const) {
-    const free = desk.slots.map((id, slot) => (slot < layout && !isShellId(id) ? slot : -1)).filter((slot) => slot >= 0);
+    const free = gathered.map((id, slot) => (slot < layout && !isShellId(id) ? slot : -1)).filter((slot) => slot >= 0);
     if (free.length < ids.length) continue;
-    const slots = desk.slots.map((id) => (isShellId(id) ? id : undefined));
+    const slots = gathered.map((id) => (isShellId(id) ? id : undefined));
     ids.forEach((id, index) => {
       slots[free[index]!] = id;
     });

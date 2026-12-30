@@ -129,6 +129,27 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+describe('직접 나눈 배치와 활동 기록 고정(#2008)', () => {
+  it('빈 칸이 없는 직접 나눈 배치는 바로 고르는 4칸으로 덮지 않는다', async () => {
+    const ctx = setup();
+    ctx.io.type('\x02|');
+    ctx.io.type('\x02-');
+    await tick();
+    // 세 칸을 채운다
+    ctx.app.state.slots = ['a', 'b', 'shell:9', undefined];
+    const grid = JSON.stringify(ctx.app.state.grid);
+    ctx.io.type('\x02w');
+    ctx.io.type('s');
+    await tick();
+    ctx.io.type('\x1b[C');
+    ctx.io.type('p');
+    await tick();
+    expect(ctx.app.state.layout).toBe(3);
+    expect(JSON.stringify(ctx.app.state.grid)).toBe(grid);
+    expect(ctx.app.state.inside?.note).toContain('빈 칸이 없습니다');
+  });
+});
+
 describe('활동 기록 칸 자료 받기(#1411)', () => {
   it('에이전트 안 화면과 고정한 칸이 같은 세션을 보면 요청은 간격마다 하나다(두 벌 나가지 않는다)', async () => {
     const ctx = setup();

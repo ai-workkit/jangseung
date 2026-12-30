@@ -457,6 +457,33 @@ describe('desk의 탭: 넘친 탭 줄의 클릭', () => {
   }, 60_000);
 });
 
+describe('desk의 탭: 누른 탭 안에서 뗀 것은 누르기다', () => {
+  it('넘친 줄에서 고르지 않은 탭을 누르고 한 칸 옆(누른 탭 범위 안)에서 떼도 차례는 그대로다', async () => {
+    for (let count = 3; count <= 8; count++) {
+      const ctx = start([item('a')], { tabsStore: preloaded(named(count)) });
+      ctx.app.state.view = undefined;
+      const order = ctx.app.state.tabs.map((tab) => tab.id);
+      for (let cols = 60; cols <= 93; cols++) {
+        ctx.io.cols = cols;
+        for (const pick of [0, -1]) {
+          const spot = barOf(ctx).spots.filter((entry) => entry.id !== ctx.app.state.tab).at(pick);
+          if (!spot) continue;
+          for (let x = spot.x; x < spot.x + spot.width - 1; x++) {
+            for (const [down, up] of [[x, x + 1], [x + 1, x]] as const) {
+              // 고른 탭이 바뀌면 줄이 다시 놓인다. 누를 때마다 같은 처음 상태에서 본다
+              const target = barOf(ctx).spots.find((entry) => entry.id !== ctx.app.state.tab && down >= entry.x && down < entry.x + entry.width);
+              if (!target || up < target.x || up >= target.x + target.width || down >= cols || up >= cols) continue;
+              ctx.io.press(down, 1);
+              ctx.io.press(up, 1, true);
+              expect([count, cols, down, up, ctx.app.state.tabs.map((tab) => tab.id).join()]).toEqual([count, cols, down, up, order.join()]);
+            }
+          }
+        }
+      }
+    }
+  }, 60_000);
+});
+
 describe('desk의 탭: 닫기 확인 줄', () => {
   it('80열에서 질문은 한 번이고 「y 닫기」가 보인다', async () => {
     const ctx = start([item('a')], { tabsStore: preloaded([saved('t0', { name: '가'.repeat(64) })]) });
@@ -506,6 +533,18 @@ describe('desk의 탭: 탭 줄 마우스는 앞글쇠를 남기지 않는다', (
     expect(ctx.app.state.tabName?.id).toBe(ctx.app.state.tab);
     expect(ctx.app.state.prefix).toBe(false);
     expect(ctx.app.state.copy).toBeUndefined();
+  });
+});
+
+describe('desk의 탭: 탭 줄 마우스는 칸 해석기의 복사 모드를 끝낸다', () => {
+  it('고른 탭을 다시 눌러 이름을 붙일 때도 칸의 복사 모드가 끝난다(탭이 바뀌지 않는 길)', async () => {
+    const ctx = start([item('a')]);
+    await ctx.keys('\x02c', '\x02T', '\x02c', '\x02[');
+    const exit = vi.spyOn(PaneTerminal.prototype, 'exitCopy');
+    click(ctx, barOf(ctx).spots.find((spot) => spot.id === ctx.app.state.tab)!.x + 1, 1);
+    await wait();
+    expect(ctx.app.state.tabName).toBeDefined();
+    expect(exit).toHaveBeenCalled();
   });
 });
 

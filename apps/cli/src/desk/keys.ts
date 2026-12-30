@@ -44,7 +44,8 @@ import type { KittyImages } from './kitty';
 import { openPlans, plansKey, plansPaste, type PlansEffect, type PlansState } from './plans';
 import { openRecords, recordsKey, type RecordsLoad, type RecordsState } from './records';
 import { detailKey, openDetail, type DetailAction, type DetailState } from './session-detail';
-import { gridFor, presetOf, PRESET_GRIDS, type PaneGrid, type PaneLayout } from './screen';
+import { gridFor, neighborLeaf, presetOf, PRESET_GRIDS, type PaneGrid, type PaneLayout } from './screen';
+import { AT_LIMIT, equalizePanes, gatherShells, NARROW, narrowNow, nudge, removePane, splitPane, TOO_MANY_SHELLS } from './splits';
 import { openRuntime, runtimeKey, runtimePaste, type RuntimeEffect, type RuntimeState } from './runtime';
 import { requirementsKey, requirementsPaste, type RequirementsEffect, type RequirementsState } from './requirements';
 import { openSettings, settingsKey, settingsPaste, type SettingsEffect, type SettingsState } from './settings';
@@ -78,7 +79,7 @@ const MOUSE = /^\x1b\[<(\d+);(\d+);(\d+)([Mm])/;
 const LAYOUTS: readonly PaneLayout[] = [1, 2, 4];
 const SHIFT_TAB = '\x1b[Z';
 /** 앞글쇠 다음 칸·탭을 다루는 키(카드·사용량 화면에서 누르면 칸 화면으로 돌아와서 한다) */
-const PANE_KEY = /^[1-4ozl[xc\r\nTN<>XO\t]$/;
+const PANE_KEY = /^[1-9ozl[xc\r\nTN<>XO\t|\-HJKLR]$/;
 /** 셸 칸 자리에 다른 것을 열려고 할 때의 안내. 셸 칸은 x와 desk 나가기로만 끝낸다 */
 /** 도움말을 굴리는 키와 그만큼(#945). 쪽은 넉넉히 잡고 그리는 쪽이 끝에 맞춘다 */
 const HELP_PAGE = 10;
@@ -172,6 +173,10 @@ export interface DeskState {
   lastTab: LastTab[];
   /** 탭 이름을 쓰는 중 */
   tabName?: { id: string; text: string };
+  /** 칸 크기 바꾸기 모드(앞글쇠 다음 R). 켜져 있으면 키와 붙여넣기는 칸으로 가지 않는다 */
+  resizing?: boolean;
+  /** 밖 터미널 크기. desk.ts가 채운다. 나누기와 크기 바꾸기의 최소 크기를 여기서 잰다 */
+  size?: { cols: number; rows: number };
   /** 스크립트에 열어 둔 셸 칸 id. desk.ts가 채운다(다른 탭의 셸은 칸 머리가 보이지 않아 맨 위 줄에 센다) */
   openShells?: string[];
   prefix: boolean;
@@ -293,6 +298,8 @@ export type Effect =
   | { type: 'close'; slot: number; id: string; confirmed?: boolean }
   /** 칸 배치가 바뀌었다(칸 수, 크게 보기, 사이드바) */
   | { type: 'layout' }
+  /** 크기 모드에서 선을 옮겼다(done이 없으면 화면만 맞추고 알림은 멈춘 뒤에). done: 모드를 끝냈다(저장한다) */
+  | { type: 'resize'; done?: true }
   | { type: 'copy'; id: string; action: CopyAction; text?: string }
   /** confirmed: 셸 칸이 남은 채 나가도 된다고 답했다 */
   | { type: 'quit'; confirmed?: boolean }
@@ -420,7 +427,7 @@ export function handleInput(start: DeskState, chunk: string, final = false): { s
       at += mouse[0].length;
       if (state.note) continue;
       // 묻거나 쓰는 중(도움말·확인·이름·새 요청·설정·요구사항·기록·세션 자세히·작업 나누기·여러 AI 비교·실행)의 마우스는 버린다. 앞글쇠 뒤의 마우스는 앞글쇠를 푼다
-      if (state.help || state.confirm || state.rename || state.tabName || state.prompt || state.settings || state.requirements || state.records || state.detail || state.plans || state.fleets || state.runtime || state.folder || state.changes || state.switcher || state.tree || state.inside) continue;
+      if (state.resizing || state.help || state.confirm || state.rename || state.tabName || state.prompt || state.settings || state.requirements || state.records || state.detail || state.plans || state.fleets || state.runtime || state.folder || state.changes || state.switcher || state.tree || state.inside) continue;
       if (state.prefix) state = { ...state, prefix: false, browsing: false, sidePastAt: undefined, ...(state.message === BROWSING ? { message: undefined } : {}) };
       effects.push({ type: 'mouse', button: Number(mouse[1]), x: Number(mouse[2]) - 1, y: Number(mouse[3]) - 1, release: mouse[4] === 'm' });
       continue;
@@ -429,6 +436,18 @@ export function handleInput(start: DeskState, chunk: string, final = false): { s
       const key = nextKey(input, at);
       at += key.length;
       state = noteKey(state, key, effects);
+      continue;
+    }
+    if (state.resizing) {
+      // 크기 모드: 앞글쇠는 모드를 끝내고 아래에서 새 앞글쇠로 본다. 그 밖의 키는 모두 여기서 끝난다
+      if (input[at] === prefixOf(state)) {
+        state = { ...state, resizing: undefined };
+        effects.push({ type: 'resize', done: true });
+        continue;
+      }
+      const key = nextKey(input, at);
+      at += key.length;
+      state = resizeKey(state, key, effects);
       continue;
     }
     if (state.heldPrefix) {
@@ -663,7 +682,8 @@ export function handleInput(start: DeskState, chunk: string, final = false): { s
 export function tabCommand(state: DeskState, key: 'T' | 'N' | 'X'): { state: DeskState; effects: Effect[] } {
   const effects: Effect[] = [];
   const next = commandKey({ ...state, copy: undefined, heldPrefix: undefined, prefix: true }, key, effects);
-  return { state: prunePins({ ...next, prefix: false, browsing: false }), effects };
+  // T·N·X는 어느 갈래로 끝나든 앞글쇠를 푼 상태를 돌려준다
+  return { state: prunePins(next), effects };
 }
 
 /** 어느 탭의 칸에도 없는 활동 기록 칸의 상태를 지운다 */
@@ -693,6 +713,7 @@ function heldTail(text: string, marker: string): number {
 function pasteContent(state: DeskState, content: string, ended: boolean, effects: Effect[]): DeskState {
   const pasting = state.pasting!;
   const next: DeskState = ended ? { ...state, pasting: undefined } : { ...state, pasting: { sent: pasting.sent || content.length > 0 } };
+  if (state.resizing) return next;
   if (state.note) return { ...next, note: { text: noteAppend(state.note.text, content.replace(/\r\n?|\n/g, ' ').replace(/[\x00-\x1f\x7f]/g, '')) } };
   // 빠른 전환 목록이면 거르기에 넣는다(#922)
   if (state.switcher) return { ...next, switcher: switcherPaste(state.switcher, content) };
@@ -811,6 +832,38 @@ function noteKey(state: DeskState, key: string, effects: Effect[]): DeskState {
   const char = key === '\n' ? ' ' : key;
   if (char.codePointAt(0)! < 32) return state;
   return { ...state, note: { text: noteAppend(note.text, char) } };
+}
+
+const RESIZE_KEYS: Readonly<Record<string, 'left' | 'right' | 'up' | 'down'>> = {
+  h: 'left', [LEFT]: 'left', [LEFT_APP]: 'left',
+  l: 'right', [RIGHT]: 'right', [RIGHT_APP]: 'right',
+  k: 'up', [UP]: 'up', [UP_APP]: 'up',
+  j: 'down', [DOWN]: 'down', [DOWN_APP]: 'down',
+};
+
+function resizeKey(state: DeskState, key: string, effects: Effect[]): DeskState {
+  if (key === '\r' || key === '\n' || key === ESC || key === '\x03') {
+    effects.push({ type: 'resize', done: true });
+    return { ...state, resizing: undefined, message: undefined };
+  }
+  if (key === '=') {
+    const even = equalizePanes(state);
+    if ('error' in even) return { ...state, message: even.error };
+    effects.push({ type: 'resize' });
+    return { ...even.state, message: undefined };
+  }
+  const toward = RESIZE_KEYS[key];
+  if (!toward) return state;
+  const moved = nudge(state, toward);
+  if (!moved) return { ...state, message: toward === 'left' || toward === 'right' ? '좌우로 나눈 선이 없습니다' : '위아래로 나눈 선이 없습니다' };
+  effects.push({ type: 'resize' });
+  return { ...moved.state, message: moved.blocked ? AT_LIMIT : undefined };
+}
+
+/** 고른 칸을 바꾼다. 크게 보거나 좁아서 하나만 보이면 새 칸의 크기를 알려야 한다 */
+function focusPane(state: DeskState, done: DeskState, slot: number, effects: Effect[]): DeskState {
+  if (slot !== state.focus && (state.zoom || narrowNow(state))) effects.push({ type: 'layout' });
+  return { ...done, focus: slot };
 }
 
 function commandKey(start: DeskState, key: string, effects: Effect[]): DeskState {
@@ -956,17 +1009,30 @@ function commandKey(start: DeskState, key: string, effects: Effect[]): DeskState
     else effects.push({ type: 'open', slot: brought.state.focus, id: item.id });
     return brought.state;
   }
-  if (/^[1-4]$/.test(key)) {
+  if (/^[1-9]$/.test(key)) {
     const slot = Number(key) - 1;
-    if (slot >= state.layout) return done;
-    // 크게 보기 중이면 새로 고른 칸을 크게 본다
-    if (state.zoom && slot !== state.focus) effects.push({ type: 'layout' });
-    return { ...done, focus: slot };
+    return slot >= state.layout ? done : focusPane(state, done, slot, effects);
   }
-  if (key === 'o') {
-    if (state.layout < 2) return done;
+  if (key === 'o') return state.layout < 2 ? done : focusPane(state, done, (state.focus + 1) % state.layout, effects);
+  if (key === 'H' || key === 'J' || key === 'K' || key === 'L') {
+    const slot = neighborLeaf(gridFor(state.layout, state.grid), state.focus, ({ H: 'left', J: 'down', K: 'up', L: 'right' } as const)[key]);
+    return slot === undefined ? done : focusPane(state, done, slot, effects);
+  }
+  // 셸을 여는 중(같은 입력 조각의 앞 키)에 칸 순번을 바꾸면 셸이 다른 칸에 열린다
+  if ((key === '|' || key === '-' || key === 'l' || (key === 'x' && !state.slots[state.focus])) && effects.some((effect) => effect.type === 'shell' && effect.tab === state.tab)) {
+    return { ...done, message: '셸을 여는 중이라 칸 배치를 바꾸지 않았습니다. 다시 누릅니다' };
+  }
+  if (key === '|' || key === '-') {
+    const split = splitPane(done, key === '|' ? 'row' : 'col');
+    if ('error' in split) return { ...done, message: narrowNow(state) ? `${NARROW} 보이는 중이라 나누지 않았습니다` : split.error };
+    effects.push({ type: 'layout' });
+    return split.state;
+  }
+  if (key === 'R') {
+    if (state.layout < 2) return { ...done, message: '칸이 하나라 바꿀 크기가 없습니다. | 나 - 로 나눈 뒤 씁니다' };
+    if (narrowNow({ ...state, zoom: false })) return { ...done, message: `${NARROW} 보이는 중이라 크기를 바꾸지 않습니다. 터미널을 넓힙니다` };
     if (state.zoom) effects.push({ type: 'layout' });
-    return { ...done, focus: (state.focus + 1) % state.layout };
+    return { ...done, resizing: true, zoom: false, message: undefined };
   }
   if (key === 'z') {
     effects.push({ type: 'layout' });
@@ -1065,13 +1131,21 @@ function commandKey(start: DeskState, key: string, effects: Effect[]): DeskState
     const preset = presetOf(gridFor(state.layout, state.grid));
     const layout = preset === undefined ? 4 : LAYOUTS[(LAYOUTS.indexOf(preset) + 1) % LAYOUTS.length]!;
     // 줄어든 배치 밖의 세션 칸은 비운다(세션은 계속 돈다). 셸 칸은 가려 두고 셸도 계속 돈다: 칸 수를 다시 늘리면 그 자리에 보인다
-    const slots = state.slots.map((id, slot) => (slot < layout || isShellId(id) ? id : undefined));
+    const gathered = gatherShells(state.slots);
+    if (!gathered) return { ...done, message: TOO_MANY_SHELLS };
+    const slots = gathered.map((id, slot) => (slot < layout || isShellId(id) ? id : undefined));
     effects.push({ type: 'layout' });
     return { ...done, layout, grid: PRESET_GRIDS[layout], slots, focus: Math.min(state.focus, layout - 1), zoom: false };
   }
   if (key === 'x') {
     const id = state.slots[state.focus];
-    if (!id) return done;
+    if (!id) {
+      // 빈 칸에서 한 번 더 누르면 칸을 없앤다. 칸이 하나면 그대로다
+      const removed = removePane(done);
+      if (!removed) return done;
+      effects.push({ type: 'layout' });
+      return removed;
+    }
     // 셸 칸은 비우면 셸이 끝난다. 살아 있는지는 desk가 알아 한 번 묻는다
     if (isShellId(id)) {
       effects.push({ type: 'close', slot: state.focus, id });
@@ -1226,7 +1300,8 @@ function pinActivity(start: DeskState, session: string, agent: string, effects: 
   let grid = start.grid;
   const empty = (): number => start.slots.findIndex((slot, at) => slot === undefined && at < layout);
   let target = empty();
-  if (target < 0 && layout < 4) {
+  // 직접 나눈 배치는 바로 고르는 배치로 덮지 않는다
+  if (target < 0 && layout < 4 && presetOf(gridFor(layout, grid)) !== undefined) {
     layout = layout < 2 ? 2 : 4;
     grid = PRESET_GRIDS[layout === 2 ? 2 : 4];
     target = empty();
