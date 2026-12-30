@@ -1690,7 +1690,7 @@ mod tests {
         let home = std::env::var("HOME").expect("HOME");
         assert_eq!(recorded_command(&format!("cat {home}/.npmrc {home}-other/x hidden-value"), None), Some(format!("sh -c cat ~/.npmrc {home}-other/x [가림]")));
         // 상한에 걸치는 값이 잘린 조각으로 남지 않는다
-        let long = format!("{}hidden-value", "a".repeat(232));
+        let long = format!("{}hidden-value{}", "a".repeat(226), "b".repeat(50));
         let recorded = recorded_command(&long, None).unwrap();
         assert!(!recorded.contains("hidd"), "{recorded}");
         assert!(recorded.ends_with('…'), "{recorded}");
