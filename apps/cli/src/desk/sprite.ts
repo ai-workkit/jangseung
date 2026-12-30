@@ -359,7 +359,46 @@ export function spriteFromRows(rows: readonly string[], colors: Readonly<Record<
   return { width, height, pixels };
 }
 
-/** desk가 가진 기본 그림: 작은 로봇(이 저장소에서 새로 그린 것). 몸 색만 AI마다 다르다 */
+/**
+ * desk가 가진 기본 그림(모두 이 저장소에서 새로 그린 것). 색이 없어도 가려지게 AI마다 윤곽부터 다르다(#2009):
+ * Claude Code는 귀와 말린 꼬리의 고양이, Codex는 낮고 넓은 거북, Gemini는 둥근 갓과 늘어진 다리의 해파리, 모르는 AI는 로봇.
+ * 가장 작은 그림 자리(12칸×5줄 = 12×10픽셀)에 줄이지 않고 들어가는 크기로 둔다
+ */
+const CAT = [
+  ' b    b   ',
+  ' bb  bb   ',
+  ' bbbbbb   ',
+  ' bkbbkb   ',
+  ' bbwwbb bb',
+  '  bbbb   b',
+  ' bbbbbb  b',
+  ' bbbbbbb b',
+  ' bbbbbbbbb',
+  ' ww  ww   ',
+];
+const TURTLE = [
+  '         bbb',
+  '   cccc  bkb',
+  ' ccbccbc bbb',
+  ' cbccccbc bb',
+  'cccbccbcccbb',
+  'ccbccccbccb ',
+  'bbbbbbbbbb  ',
+  ' bb    bb   ',
+  ' bb    bb   ',
+];
+const JELLYFISH = [
+  '    bbbb    ',
+  '  bbbbbbbb  ',
+  ' bbbbbbbbbb ',
+  ' bwkbbbbkwb ',
+  ' bbbbbbbbbb ',
+  'b bb bb bb b',
+  '  b  bb  b  ',
+  ' b   bb   b ',
+  '  b  bb  b  ',
+  ' b   bb   b ',
+];
 const ROBOT = [
   '    aa    ',
   '    aa    ',
@@ -372,14 +411,20 @@ const ROBOT = [
   'cc bbbb cc',
   '   b  b   ',
 ];
-const BODY: Record<string, string> = { 'claude-code': '#e8956b', codex: '#8aa4c8', gemini: '#7fb7a4' };
+const INK = { a: '#f9e2af', w: '#eff1f5', k: '#1e1e2e' };
+/** AI마다의 기본 그림. 같은 AI는 같은 객체다(Kitty 경로가 그림을 객체로 기억한다) */
+const CHARACTERS = new Map<string, Sprite>([
+  ['claude-code', spriteFromRows(CAT, { ...INK, b: '#e8956b' })],
+  ['codex', spriteFromRows(TURTLE, { ...INK, b: '#8aa4c8', c: '#5b7099' })],
+  ['gemini', spriteFromRows(JELLYFISH, { ...INK, b: '#7fb7a4' })],
+]);
+const UNKNOWN_CHARACTER = spriteFromRows(ROBOT, { ...INK, b: '#a6adc8', c: '#6c7086' });
 
 export function defaultSprite(backend: string | undefined): Sprite {
-  const body = (backend && BODY[backend]) ?? '#a6adc8';
-  return spriteFromRows(ROBOT, { a: '#f9e2af', b: body, c: '#6c7086', w: '#eff1f5', k: '#1e1e2e' });
+  return (backend !== undefined && CHARACTERS.get(backend)) || UNKNOWN_CHARACTER;
 }
 
-/** 서브에이전트의 기본 그림: 프로펠러와 어두운 눈가리개가 있는 도우미 로봇. 메인의 로봇(안테나, 흰 얼굴)과 윤곽부터 다르다 */
+/** 서브에이전트의 기본 그림: 프로펠러와 어두운 눈가리개가 있는 도우미 로봇. 메인의 캐릭터와 모르는 AI의 로봇(안테나, 흰 얼굴)과 윤곽부터 다르다 */
 const HELPER = [
   ' cccccccc ',
   '    cc    ',

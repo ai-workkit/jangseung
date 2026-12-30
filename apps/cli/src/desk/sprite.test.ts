@@ -124,11 +124,12 @@ describe('반칸 블록 그림', () => {
     expect(line).not.toContain(';2;');
   });
 
-  it('기본 그림은 AI마다 몸 색이 다르다', () => {
-    const claude = defaultSprite('claude-code');
-    const codex = defaultSprite('codex');
-    expect(claude.width).toBe(10);
-    expect(Buffer.from(claude.pixels).equals(Buffer.from(codex.pixels))).toBe(false);
+  it('기본 그림은 AI마다 몸 색도 다르다(모양은 characters.test.ts)', () => {
+    const colors = (backend: string | undefined) => spriteLines(defaultSprite(backend), 14, 7, DEFAULT_THEME).join('');
+    expect(colors('claude-code')).toContain('232;149;107');
+    expect(colors('codex')).toContain('138;164;200');
+    expect(colors('gemini')).toContain('127;183;164');
+    expect(colors(undefined)).toContain('166;173;200');
   });
 });
 
