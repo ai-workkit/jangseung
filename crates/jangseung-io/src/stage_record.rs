@@ -89,24 +89,20 @@ async fn declared_redacted(hook: &Hook, wire: &str) -> Res<Option<String>> {
 /// 기록에 남길 글 하나를 가린다: 선언한 값 → 자격 증명 모양. `wire`는 경계의 꼴(TS가 보낸 글자)이고 답은 푼 글이다
 pub(crate) async fn record_redacted(hook: &Hook, wire: &str) -> Res<Option<String>> {
     let Some(result) = declared_redacted(hook, wire).await? else { return Ok(None) };
-    Ok(Some(credential_shapes::mask_record_shapes(&result)))
+    Ok(Some(credential_shapes::mask_record_shapes(&result, false)))
 }
 
 /// 명령이 든 글을 가린다(`credential_shapes::redact_record`와 같은 차례). 선언한 값을 셸에서 이스케이프한 꼴로 적었으면 따옴표를 푼 글을 가려 남긴다.
-/// 푼 글이 원래 글과 같으면 가림 함수를 더 부르지 않는다
+/// 푼 글이 원래 글과 같으면 가림 함수를 더 부르지 않는다. 대입의 값은 셸 낱말 끝까지 가린다
 pub(crate) async fn record_redacted_command(hook: &Hook, wire: &str) -> Res<Option<String>> {
-    let Some(mut result) = declared_redacted(hook, wire).await? else { return Ok(None) };
-    for step in credential_shapes::UNQUOTE_STEPS {
-        let plain = step(&result);
-        if plain == result {
-            continue;
-        }
-        let Some(redacted) = declared_redacted(hook, &enc(&plain)).await? else { return Ok(None) };
-        if redacted != plain {
-            result = redacted;
-        }
+    let Some(result) = declared_redacted(hook, wire).await? else { return Ok(None) };
+    let mut unquoting = credential_shapes::Unquoting::new(result);
+    loop {
+        let Some(plain) = unquoting.ask().map(enc) else { break };
+        let Some(redacted) = declared_redacted(hook, &plain).await? else { return Ok(None) };
+        unquoting.answer(redacted);
     }
-    Ok(Some(credential_shapes::mask_record_shapes(&result)))
+    Ok(unquoting.finish().map(|result| credential_shapes::mask_record_shapes(&result, true)))
 }
 
 /// 기록에 남길 명령: 비밀 값과 자격 증명 모양을 가리고, 홈 경로를 가린 뒤에 자른다

@@ -1187,8 +1187,8 @@ fn evidence_json(json: &str, what: &str) -> Result<JsValue> {
 
 /// 확인 기록의 글 하나를 가린다(선언한 값 → 자격 증명 모양). 게이트가 남길 때와 근거 API가 낼 때 같은 규칙이다
 #[napi]
-pub fn redact_record(text: String, redact: Function<String, String>) -> Result<String> {
-    fail(credential_shapes::redact_record(&text, &redactor(&redact)))
+pub fn redact_record(text: String, command: bool, redact: Function<String, String>) -> Result<String> {
+    fail(credential_shapes::redact_record(&text, command, &redactor(&redact)))
 }
 
 #[napi]

@@ -219,4 +219,13 @@ describe('체크포인트의 근거 (#1983)', () => {
       [undefined, undefined],
     ]);
   });
+
+  it('명령과 테스트 근거 줄은 대입의 값을 셸 낱말 끝까지 가리고, 다른 줄은 값 뒤의 글을 남긴다', () => {
+    const line = 'PASSWORD="abc"tail9 run';
+    const view = buildCheckpointEvidence(a, [...timed('r1', [{ stage: 'test', name: 'unit', ok: true, attempts: 1, evidence: [line] }], [{ stage: 'test', name: 'unit', startedAt: 1, endedAt: 2, command: line }]), landed('r1', a)], clean);
+    const [check] = stageOf(view.stages, 'test').checks;
+    expect(check!.command).toEqual(['PASSWORD=*** run']);
+    expect(check!.evidence).toEqual(['PASSWORD=*** run']);
+    expect(clean("'API_KEY=abc' 화면에 있음")).toEqual(["'API_KEY=***' 화면에 있음"]);
+  });
 });

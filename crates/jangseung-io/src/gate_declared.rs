@@ -661,7 +661,7 @@ async fn run_concurrency(ctx: &Arc<Ctx>, node: &NodeSpec, index: usize) -> Res<R
         };
     }
     // 통과한 확인의 결과 요약은 근거 줄처럼 남는다. 선언한 값은 응답을 받을 때 호스트가 이미 가렸으므로 모양만 가린다. 판정은 위에서 끝났다
-    ctx.notes.lock().expect("notes").insert(node.name.clone(), credential_shapes::mask_record_shapes(&note));
+    ctx.notes.lock().expect("notes").insert(node.name.clone(), credential_shapes::mask_record_shapes(&note, false));
     Ok(Ok(None))
 }
 
@@ -1756,6 +1756,76 @@ mod tests {
             for shown in [command_of_first(&declared), evidence_of_first(&declared)] {
                 assert!(shown.contains("[가림]") && !shown.contains("x9"), "{form} → {shown}");
             }
+        }
+    }
+
+    #[test]
+    fn 두_겹으로_이스케이프한_선언_값도_가린다() {
+        let secret = ["ab cd", "-tail9"].concat();
+        // 한 겹은 `\ `, 두 겹은 `\\\ `다
+        let written = [r"ab\\\ cd".to_owned() + "-tail9", r#""ab\\\ cd"#.to_owned() + r#"-tail9""#];
+        for form in &written {
+            let declared = run_command_test(&format!("run {form}"), &secret, None);
+            for shown in [command_of_first(&declared), evidence_of_first(&declared)] {
+                assert!(!shown.contains("tail9"), "{form} → {shown}");
+            }
+        }
+    }
+
+    #[test]
+    fn 강한_비밀_이름에는_콜론_예외를_주지_않는다() {
+        let value = ["tail", "9x"].concat();
+        for text in [
+            format!("password::{value}"),
+            format!("db_secret::{value}"),
+            format!("x:api_key:{value}"),
+            format!("x:token:{value}"),
+            format!("credential: 비밀값뿐{}", "값"),
+            "passwd:9.8.7".to_owned(),
+            "secret:latest".to_owned(),
+            "https://token:4444444/p".to_owned(),
+        ] {
+            let shown = command_of_first(&run_command_test(&format!("run {text}"), "", None));
+            assert!(shown.contains("***"), "{text} → {shown}");
+        }
+    }
+
+    #[test]
+    fn 명령의_대입_값은_셸_낱말_끝까지_가린다() {
+        for command in [
+            r#"PASSWORD="abc"tail9 run"#,
+            r#"PASSWORD=abc"de"'fg'tail9 run"#,
+            r"PASSWORD=abc\ tail9 run",
+            r#"PASSWORD="abc tail9"#,
+            r#"PASSWORD='abc tail9"#,
+            r#"curl -d "password=abc tail9" http://h"#,
+            r"TOKEN=$'ab\' tail9' run",
+            "PASSWORD=abc,tail9 run",
+            r#"PASSWORD=abc,"tail9" run"#,
+            "PASSWORD=$(echo abc tail9) run",
+            "PASSWORD=${UNSET:-abc tail9} run",
+            "PASSWORD=`echo abc tail9` run",
+            "PASSWORD=(abc tail9) run",
+            r#"PASSWORD=$(echo ")" tail9) run"#,
+        ] {
+            let declared = run_command_test(command, "", None);
+            for shown in [command_of_first(&declared), evidence_of_first(&declared)] {
+                assert!(shown.contains("***") && !shown.contains("tail9"), "{command} → {shown}");
+            }
+        }
+    }
+
+    #[test]
+    fn 명령의_값_뒤에_이어지는_것은_남긴다() {
+        for (command, shown) in [
+            (r#"curl -d "password=abc" http://h/p"#, r#"curl -d "password=***" http://h/p"#),
+            (r"-e 'API_KEY=abc' image run", r"-e 'API_KEY=***' image run"),
+            (r#"curl -d '{"password":"abc","user":"kim"}' u"#, r#"curl -d '{"password":***,"user":"kim"}' u"#),
+            (r#"curl -d "user=kim&password=abc&x=1" u"#, r#"curl -d "user=kim&password=***&x=1" u"#),
+            ("TOKEN=abc; pytest -q", "TOKEN=***; pytest -q"),
+            ("TOKEN=abc pytest -q | tee log", "TOKEN=*** pytest -q | tee log"),
+        ] {
+            assert_eq!(command_of_first(&run_command_test(command, "", None)), format!("sh -c {shown}"), "{command}");
         }
     }
 

@@ -862,4 +862,13 @@ mod record_mask_tests {
         let hook = answering(|_| js_json::object(vec![("ok", Some(JsValue::Bool(true)))]));
         assert!(evidence(&hook, "주문 목록").is_empty());
     }
+
+    #[test]
+    fn 화면_근거_줄의_대입은_값만_가리고_뒤의_글을_남긴다() {
+        let hook = answering(|request| js_json::object(vec![("ok", Some(JsValue::Bool(true))), ("text", request.prop("text").cloned())]));
+        for expect in ["API_KEY=abc", "set password=abc"] {
+            let lines = evidence(&hook, expect);
+            assert!(lines[1].ends_with("=***' 화면에 있음"), "{lines:?}");
+        }
+    }
 }

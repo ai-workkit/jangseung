@@ -294,26 +294,31 @@ fn is_name_char(c: char) -> bool {
 /// 정규식 하나로 하지 않고 "이름+구분자"를 차례로 찾아 이름에 비밀 낱말이 있을 때만 값을 읽는다: 글자마다 한 번씩만 읽어 글 길이에 비례한다.
 /// 이름은 앞 글자가 이름 글자가 아닌 곳에서만 시작한다. 비밀 이름이 아닌 대입은 값을 건너뛰지 않으므로 `x=token=값`의 안쪽 대입도 본다
 pub fn redact_assignments(value: &str) -> String {
-    assignments(value, |_| false)
+    assignments(value, Ends::Plain, |_, _, _, _| false)
 }
 
-/// 대입처럼 읽힌 자리. `name..name_end`가 이름, `name_end..head_end`가 구분자, `head_end..value_end`가 값이다
-struct Assignment<'a> {
-    chars: &'a [char],
-    name: usize,
-    name_end: usize,
-    head_end: usize,
-    value_end: usize,
+/// 대입의 값이 어디서 끝나는지 정하는 규칙
+#[derive(Clone, Copy, PartialEq)]
+enum Ends {
+    /// 터미널 활동 기록: 따옴표 한 조각이거나 빈칸·구분자 앞까지
+    Plain,
+    /// 근거 줄: `Plain`에 더해, 닫지 않은 따옴표는 끝까지
+    Line,
+    /// 명령: 셸 낱말 끝까지(이어 붙은 따옴표·비따옴표 조각, 역슬래시)
+    Word,
 }
 
-/// `keep`이 참이면 그 자리는 가리지 않고, 값 안쪽의 대입은 이어서 본다
-fn assignments(value: &str, keep: impl Fn(&Assignment) -> bool) -> String {
+/// `keep`(이름 첫 자리, 이름 끝, 값 첫 자리, 값 끝)이 참이면 그 자리는 가리지 않고, 값 안쪽의 대입은 이어서 본다.
+/// 값 끝을 아직 모를 때는 값 끝에 `None`을 넘긴다: 값을 읽지 않고 남길 자리를 먼저 거른다(글 길이에 비례)
+fn assignments(value: &str, ends: Ends, keep: impl Fn(&[char], (usize, usize), usize, Option<usize>) -> bool) -> String {
     let chars: Vec<char> = value.chars().collect();
     let n = chars.len();
     let mut out = String::with_capacity(value.len());
     let mut from = 0usize;
     let mut i = 0usize;
-    let mut plain_end: Option<usize> = None;
+    let mut quoting = Quoting::default();
+    // 닫는 짝이 없던 `\"`: (역슬래시 수, 따옴표). 같은 짝을 다시 끝까지 찾지 않는다
+    let mut unclosed: Vec<(usize, char)> = Vec::new();
     while i < n {
         if !is_name_char(chars[i]) || (i > 0 && is_name_char(chars[i - 1])) {
             i += 1;
@@ -324,8 +329,10 @@ fn assignments(value: &str, keep: impl Fn(&Assignment) -> bool) -> String {
             run_end += 1;
         }
         let mut k = run_end;
-        if k < n && matches!(chars[k], '"' | '\'') {
-            k += 1;
+        // 기록에서는 `\"password\":`처럼 이스케이프한 따옴표도 건너뛴다
+        let slashes = if ends == Ends::Plain { 0 } else { chars[k..].iter().take(MAX_ESCAPES).take_while(|c| **c == '\\').count() };
+        if matches!(chars.get(k + slashes), Some('"' | '\'')) {
+            k += slashes + 1;
         }
         while k < n && is_js_whitespace(chars[k]) {
             k += 1;
@@ -340,26 +347,30 @@ fn assignments(value: &str, keep: impl Fn(&Assignment) -> bool) -> String {
         }
         let head_end = k;
         let name: String = chars[i..run_end].iter().collect();
-        if !secret_name().is_match(&name) {
+        if !secret_name().is_match(&name) || keep(&chars, (i, run_end), head_end, None) {
             i = head_end;
             continue;
         }
-        // 남긴 자리 안쪽에서 다시 읽으면 따옴표 없는 값의 끝은 앞에서 찾은 것과 같다: 다시 훑지 않는다(글 길이에 비례)
-        let found = match plain_end {
-            Some(end) if head_end < end && !matches!(chars[head_end], '"' | '\'' | ',' | ';' | '&' | ')') && !is_js_whitespace(chars[head_end]) => Some(end),
-            _ => {
-                let found = value_end(&chars, head_end);
-                if found.is_some() && !matches!(chars[head_end], '"' | '\'') {
-                    plain_end = found;
+        let found = match ends {
+            Ends::Plain => value_end(&chars, head_end),
+            Ends::Line => masked_end(&chars, head_end)
+                .or_else(|| escaped_quote_end(&chars, head_end, &mut unclosed))
+                .or_else(|| value_end(&chars, head_end))
+                .or_else(|| matches!(chars.get(head_end), Some('"' | '\'')).then(|| unterminated(&chars, head_end)).flatten()),
+            Ends::Word => masked_end(&chars, head_end).or_else(|| {
+                let outer = quoting.at(&chars, head_end);
+                match escaped_quote_end(&chars, head_end, &mut unclosed) {
+                    // 닫는 `\"` 뒤에 이어 붙은 조각까지 낱말이다
+                    Some(quoted) => Some(word_end(&chars, quoted, outer, true).unwrap_or(quoted)),
+                    None => word_end(&chars, head_end, outer, false),
                 }
-                found
-            }
+            }),
         };
         let Some(value_end) = found else {
             i = head_end;
             continue;
         };
-        if keep(&Assignment { chars: &chars, name: i, name_end: run_end, head_end, value_end }) {
+        if keep(&chars, (i, run_end), head_end, Some(value_end)) {
             i = head_end;
             continue;
         }
@@ -370,6 +381,150 @@ fn assignments(value: &str, keep: impl Fn(&Assignment) -> bool) -> String {
     }
     out.extend(&chars[from..]);
     out
+}
+
+/// 값 앞 역슬래시를 세는 상한
+const MAX_ESCAPES: usize = 16;
+
+/// 이미 `***`인 값은 거기서 끝난다. 다시 걸어도 뒤의 괄호·따옴표를 먹지 않는다
+fn masked_end(chars: &[char], at: usize) -> Option<usize> {
+    let rest = chars.get(at..)?;
+    let closed = rest.get(3).is_none_or(|c| is_js_whitespace(*c) || matches!(c, '}' | ']' | ',' | ';' | '&' | '|' | ')'))
+        || (rest.get(3) == Some(&'\\') && matches!(rest.get(4), Some('"' | '\'')));
+    (rest.starts_with(&['*', '*', '*']) && closed).then_some(at + 3)
+}
+
+/// 값이 `\"…\"`(안쪽 셸·JSON의 따옴표)이면 같은 수의 역슬래시가 붙은 따옴표 뒤까지다. 닫는 짝이 없으면 글 끝까지다
+fn escaped_quote_end(chars: &[char], at: usize, unclosed: &mut Vec<(usize, char)>) -> Option<usize> {
+    let slashes = chars.get(at..)?.iter().take(MAX_ESCAPES).take_while(|c| **c == '\\').count();
+    let quote = *chars.get(at + slashes).filter(|c| slashes > 0 && matches!(c, '"' | '\''))?;
+    if unclosed.contains(&(slashes, quote)) {
+        return Some(chars.len());
+    }
+    let mut run = 0;
+    for (i, c) in chars.iter().enumerate().skip(at + slashes + 1) {
+        if *c == quote && run == slashes {
+            return Some(i + 1);
+        }
+        run = if *c == '\\' { run + 1 } else { 0 };
+    }
+    unclosed.push((slashes, quote));
+    Some(chars.len())
+}
+
+/// 그 줄에서 닫히지 않는 따옴표의 값은 글 끝까지다
+fn unterminated(chars: &[char], at: usize) -> Option<usize> {
+    (chars.len() > at + 1).then_some(chars.len())
+}
+
+/// 앞에서부터 읽어 온 셸의 따옴표 상태. 자리는 뒤로만 간다(글 길이에 비례)
+#[derive(Default)]
+struct Quoting {
+    at: usize,
+    open: Option<char>,
+}
+
+impl Quoting {
+    /// `to` 자리에서 열려 있는 따옴표
+    fn at(&mut self, chars: &[char], to: usize) -> Option<char> {
+        while self.at < to {
+            match (self.open, chars[self.at]) {
+                (None, c @ ('"' | '\'')) => self.open = Some(c),
+                (Some(open), c) if c == open => self.open = None,
+                (None | Some('"'), '\\') => self.at += 1,
+                _ => {}
+            }
+            self.at += 1;
+        }
+        self.open
+    }
+}
+
+/// `at`에서 시작하는 값이 셸 낱말로 끝나는 자리. `outer`는 값 앞에서 열려 있는 따옴표다(`-d "password=값 값"`).
+/// 따옴표 조각과 비따옴표 조각을 이어 읽고, 닫지 않은 따옴표는 끝까지다
+fn word_end(chars: &[char], at: usize, mut outer: Option<char>, quoted: bool) -> Option<usize> {
+    let n = chars.len();
+    let ends = |j: usize| chars.get(j).is_none_or(|c| is_js_whitespace(*c) || matches!(c, ';' | '&' | '|' | ')' | ',' | '}' | ']'));
+    // `,`는 JSON·목록의 구분일 때만 끝이다(`a,b`는 한 값)
+    let comma_ends = |j: usize| chars.get(j + 1).is_none_or(|c| is_js_whitespace(*c) || matches!(c, '"' | '\'' | '}'));
+    // 따옴표 안에서는 다음 `이름=`이 이어질 때만 `&`·`;`에서 끝난다(폼 본문, 접속 문자열)
+    let next_assignment = |j: usize| {
+        let name = chars[j + 1..].iter().take(MAX_KEPT_VALUE).take_while(|c| is_name_char(**c) || **c == ' ').count();
+        name > 0 && chars.get(j + 1 + name) == Some(&'=')
+    };
+    // 바깥 따옴표 안에서 값이 따옴표로 시작하면 그 조각 뒤는 구분자에서 끝난다(`'{"password":"x","user":…}'`)
+    let nested = outer.is_some() && quoted || outer.is_some() && matches!(chars.get(at), Some('"' | '\'') if chars.get(at).copied() != outer);
+    let mut piece: Option<(char, bool)> = None;
+    // `$(…)`, `${…}`, `이름=(…)` 안은 빈칸이 있어도 한 낱말이다
+    let mut groups: Vec<char> = Vec::new();
+    let mut j = at;
+    while j < n {
+        let c = chars[j];
+        if let Some((open, escapes)) = piece {
+            if c == '\\' && escapes {
+                j += 2;
+                continue;
+            }
+            if c == open {
+                piece = None;
+            }
+            j += 1;
+            continue;
+        }
+        if outer.is_none() {
+            let opens = match c {
+                '(' if j == at || chars[j - 1] == '$' || !groups.is_empty() => Some(')'),
+                '{' if (j > at && chars[j - 1] == '$') || !groups.is_empty() => Some('}'),
+                _ => None,
+            };
+            if let Some(close) = opens {
+                groups.push(close);
+                j += 1;
+                continue;
+            }
+            if !groups.is_empty() {
+                match c {
+                    '\\' => j += 1,
+                    '"' | '\'' | '`' => piece = Some((c, c != '\'')),
+                    _ if groups.last() == Some(&c) => {
+                        groups.pop();
+                    }
+                    _ => {}
+                }
+                j += 1;
+                continue;
+            }
+        }
+        if outer == Some(c) {
+            if ends(j + 1) {
+                break;
+            }
+            outer = None;
+        } else if c == '\\' && outer != Some('\'') {
+            j += 2;
+            continue;
+        } else if matches!(c, '"' | '\'') && (outer.is_none() || j == at) {
+            piece = Some((c, c == '"' || (j > at && chars[j - 1] == '$')));
+        } else if c == '`' && outer.is_none() && !(j > at && ends(j + 1)) {
+            piece = Some((c, true));
+        } else if c == '`' && ends(j + 1) {
+            break;
+        } else if outer.is_none() {
+            // `,`는 낱말의 일부다. 뒤가 빈칸이거나 글 끝일 때만 끝으로 본다
+            if is_js_whitespace(c) || matches!(c, ';' | '&' | '|' | '(' | ')' | '<' | '>') || (c == ',' && chars.get(j + 1).is_none_or(|next| is_js_whitespace(*next))) {
+                break;
+            }
+        } else if nested {
+            if is_js_whitespace(c) || matches!(c, ',' | '}' | ']') {
+                break;
+            }
+        } else if (matches!(c, '&' | ';') && next_assignment(j)) || (c == ',' && comma_ends(j)) {
+            break;
+        }
+        j += 1;
+    }
+    let end = j.min(n);
+    (end > at).then_some(end)
 }
 
 /// `"[^"\n]*"|'[^'\n]*'|[^\s,;&)"']+`가 `at`에서 이어 붙는 끝 위치
@@ -403,25 +558,38 @@ const KEY_LEFTOVER_MASK: &str = "[개인 키 가림]";
 const MAX_KEPT_VALUE: usize = 400;
 
 /// 줄 번호 앞의 이름으로 치는 확장자
-const SOURCE_EXTENSIONS: [&str; 24] = ["c", "cjs", "cpp", "cs", "go", "h", "java", "js", "json", "jsx", "kt", "md", "mjs", "php", "py", "rb", "rs", "sh", "sql", "swift", "toml", "ts", "tsx", "yaml"];
+const SOURCE_EXTENSIONS: [&str; 29] = ["vue", "svelte", "scss", "tf", "kts", "c", "cjs", "cpp", "cs", "go", "h", "java", "js", "json", "jsx", "kt", "md", "mjs", "php", "py", "rb", "rs", "sh", "sql", "swift", "toml", "ts", "tsx", "yaml"];
 
 fn matches_whole(pattern: &OnceLock<Regex>, source: &str, text: &str) -> bool {
     pattern.get_or_init(|| Regex::new(source).expect("기록 예외 정규식")).is_match(text)
 }
 
+/// `at`에서 `마디::`가 이어지는가
+fn module_path(chars: &[char], at: usize) -> bool {
+    let segment = chars.get(at..).map_or(0, |rest| rest.iter().take(MAX_KEPT_VALUE).take_while(|c| c.is_alphanumeric() || **c == '_').count());
+    segment > 0 && chars.get(at + segment..at + segment + 2) == Some(&[':', ':'])
+}
+
 /// 대입처럼 보이지만 값이 비밀이 아닌 꼴. 근거 줄의 뜻(파일과 줄, 시험 이름, 주소, 변수 이름)이 사라지지 않게 남긴다.
 /// 여기에 더하는 것은 가림을 좁히는 일이다: 값 전체가 정해진 꼴일 때만 남긴다
-fn not_a_secret(found: &Assignment) -> bool {
-    let Assignment { chars, name, name_end, head_end, value_end } = *found;
+fn not_a_secret(chars: &[char], (name, name_end): (usize, usize), head_end: usize, value_end: Option<usize>) -> bool {
     // 이미 가린 자리(`[NAME 가림]`). 표시 뒤에 값이 더 이어지면 가린다
     if already_masked(chars, head_end) {
         return true;
     }
     let colon = chars.get(name_end) == Some(&':');
+    let called: String = chars[name..name_end].iter().collect();
+    // `:`로 이은 꼴의 예외는 강한 비밀 이름(password·token·*key 등으로 끝나는 이름)에는 주지 않는다. 가운데 낱말만 든 모듈 이름(`token_store::tests`)은 남긴다. 확장자가 붙은 파일 이름(`secrets.ts`)은 이름이 아니라 경로다
+    static STRONG: OnceLock<Regex> = OnceLock::new();
+    let extension = called.rsplit_once('.').map(|(_, extension)| extension);
+    let file = extension.is_some_and(|extension| SOURCE_EXTENSIONS.contains(&extension)) || matches!(called.as_str(), "Dockerfile" | "Makefile") || called.ends_with(".Dockerfile");
+    let colon_allowed = file || !matches_whole(&STRONG, r"(?i)(password|passwd|pwd|secret|token|credential|(api|access|private)[_-]?key)[0-9]*$", &called);
     // 모듈 경로·시험 이름(`auth::tests::x`, `test_auth.py::test_login`)
-    if colon && chars.get(name_end + 1) == Some(&':') {
+    // 강한 이름의 모듈(`local_token::tests::x`)은 마디가 둘 이상 이어질 때만 남긴다. `password::값`은 가린다
+    if colon && chars.get(name_end + 1) == Some(&':') && (colon_allowed || module_path(chars, name_end + 2)) {
         return true;
     }
+    let Some(value_end) = value_end else { return false };
     // 아래는 값 전체의 꼴을 본다. 긴 값은 남기는 꼴이 아니다
     if value_end - head_end > MAX_KEPT_VALUE {
         return false;
@@ -433,27 +601,46 @@ fn not_a_secret(found: &Assignment) -> bool {
     if matches_whole(&VARIABLE, r"^\$(?:[A-Z_][A-Z0-9_]*|\{[A-Z_][A-Z0-9_]*\})$", bare) {
         return true;
     }
+    // 설정 이름의 뜻이 값의 꼴을 정하는 것: 시간(`TOKEN_TTL=3600`), 이 컴퓨터의 주소(`AUTH_URL=http://localhost:3000`), 소켓 자리(`SSH_AUTH_SOCK=/tmp/a.sock`)
+    static SETTING: OnceLock<[(Regex, Regex); 3]> = OnceLock::new();
+    let settings = SETTING.get_or_init(|| {
+        [
+            (r"(?i)[_-](ttl|timeout|expiry|expires_in|max_age)$", r"^[0-9]{1,9}[smhd]?$"),
+            (r"(?i)[_-](url|uri|endpoint)$", r"^https?://(localhost|127\.0\.0\.1)(:[0-9]{1,5})?(/[A-Za-z_./-]{0,40})?$"),
+            (r"(?i)[_-](sock|socket)$", r"^/[A-Za-z0-9_./-]*(sock|socket|agent\.[0-9]+|Listeners)$"),
+        ]
+        .map(|(name, value)| (Regex::new(name).expect("설정 이름 정규식"), Regex::new(value).expect("설정 값 정규식")))
+    });
+    if settings.iter().any(|(name, value)| name.is_match(&called) && value.is_match(bare)) {
+        return true;
+    }
+    // 오류 이름 뒤의 설명(`AuthError: invalid signature`)
+    if colon && head_end > name_end + 1 && (called.ends_with("Error") || called.ends_with("Exception")) {
+        return true;
+    }
+    // `--auth=none`
+    if colon_allowed && bare == "none" {
+        return true;
+    }
     // 참·거짓·빈 값(`$.authorized = true`)
     if matches!(bare, "true" | "false" | "null") {
         return true;
     }
     // 토큰 수(`MAX_TOKENS=4096`, `"outputTokens": 10`). 이름이 복수형 tokens로 끝나고 값이 수일 때만
-    let called: String = chars[name..name_end].iter().collect();
     if called.to_ascii_lowercase().ends_with("tokens") && !bare.is_empty() && bare.chars().all(|c| c.is_ascii_digit() || c == '_') {
         return true;
     }
     // `이름: 우리말 설명`(시험 이름). `:` 뒤를 띄웠고 값에 ASCII 글자가 하나도 없을 때만
-    if colon && head_end > name_end + 1 && !bare.is_empty() && !bare.is_ascii() && bare.chars().all(|c| !c.is_ascii()) {
+    if colon && colon_allowed && head_end > name_end + 1 && !bare.is_empty() && bare.chars().all(|c| !c.is_ascii()) {
         return true;
     }
     // 아래는 `이름:값`을 빈칸 없이 붙여 쓴 꼴만 본다
-    if !(colon && head_end == name_end + 1) {
+    if !(colon && colon_allowed && head_end == name_end + 1) {
         return false;
     }
     // 파일의 줄·열 번호(`auth.ts:12:5`)
     static POSITION: OnceLock<Regex> = OnceLock::new();
-    let extension: String = chars[name..name_end].iter().rev().take_while(|c| **c != '.').collect::<Vec<_>>().into_iter().rev().collect();
-    if extension.len() < name_end - name && SOURCE_EXTENSIONS.contains(&extension.as_str()) && matches_whole(&POSITION, r"^[0-9]+(?::[0-9]+)*:?$", &value) {
+    if file && matches_whole(&POSITION, r"^[0-9]+(?::[0-9]+)*:?$", &value) {
         return true;
     }
     // 주소의 호스트와 포트(`http://auth:3000/health`)
@@ -482,9 +669,11 @@ fn already_masked(chars: &[char], at: usize) -> bool {
     chars[..close].ends_with(&[' ', '가', '림']) && chars.get(close + 1).is_none_or(|c| is_js_whitespace(*c) || matches!(c, ',' | ';' | '&' | ')' | '"' | '\''))
 }
 
-/// 확인 기록에 거는 모양 규칙: 주소 속 계정 정보 → 모양 → 비밀 이름의 대입 → 늦게 거는 모양
-pub fn mask_record_shapes(value: &str) -> String {
-    let result = redact_late(&assignments(&redact_early(&crate::checkpoint_git::redact_credentials(value)), not_a_secret));
+/// 확인 기록에 거는 모양 규칙: 주소 속 계정 정보 → 모양 → 비밀 이름의 대입 → 늦게 거는 모양.
+/// `command`는 명령이 든 글이다: 대입의 값을 셸 낱말 끝까지 가린다. 근거 줄은 값 뒤의 글을 남긴다
+pub fn mask_record_shapes(value: &str, command: bool) -> String {
+    let early = redact_early(&crate::checkpoint_git::redact_credentials(value));
+    let result = redact_late(&assignments(&early, if command { Ends::Word } else { Ends::Line }, not_a_secret));
     if result.contains("PRIVATE KEY-----") {
         return KEY_LEFTOVER_MASK.to_owned();
     }
@@ -540,25 +729,78 @@ fn unquoted_loose(text: &str) -> String {
     out
 }
 
-/// 선언한 값을 셸에서 이스케이프한 꼴로 적었는지 보려고 푸는 차례. 두 번째 것은 따옴표를 두 겹 감싼 꼴이다
-pub const UNQUOTE_STEPS: [fn(&str) -> String; 3] = [unquoted_shell, unquoted_shell, unquoted_loose];
+/// 따옴표를 푼 글에서 다시 선언한 값이 나올 때 되풀이하는 상한. 넘으면 그 글은 남기지 않는다
+const UNQUOTE_ROUNDS: usize = 8;
 
-/// 확인 기록의 글 하나를 가린다(자르기 전에). `redact`는 세션이 아는 비밀 값 가림이다. 순서: 선언한 값 → 따옴표를 푼 글에 선언한 값이 있으면 푼 글을 가려 남김 → 모양.
-/// 게이트(`jangseung-io`)는 비동기 콜백이라 같은 차례를 따로 짠다
-pub fn redact_record(text: &str, redact: &dyn Fn(&str) -> Result<String, String>) -> Result<String, String> {
-    let mut result = redact(text)?;
-    for step in UNQUOTE_STEPS {
-        let plain = step(&result);
-        if plain == result {
-            continue;
+/// 선언한 값을 셸에서 이스케이프한 꼴로 적었는지 찾는 차례. 가림 함수를 부르는 쪽(동기 [`redact_record`], 게이트의 비동기 콜백)이 같은 차례를 지나게 상태만 든다:
+/// [`Unquoting::ask`]가 준 글을 가림 함수에 넣어 [`Unquoting::answer`]로 돌려준다.
+///
+/// 푼 글을 들고 가며 다음 단계를 그 위에 건다(두 겹 이스케이프). 느슨한 풀기는 푼 글과 남길 글 모두에 건다.
+/// 선언한 값이 나오면 가린 푼 글을 남길 글로 삼고 처음부터 다시 본다
+pub struct Unquoting {
+    current: String,
+    plain: String,
+    step: usize,
+    round: usize,
+    asked: String,
+}
+
+impl Unquoting {
+    pub fn new(redacted: String) -> Self {
+        Unquoting { plain: redacted.clone(), current: redacted, step: 0, round: 0, asked: String::new() }
+    }
+
+    /// 가림 함수에 넣을 다음 글. 더 없으면 `None`
+    pub fn ask(&mut self) -> Option<&str> {
+        while self.round < UNQUOTE_ROUNDS {
+            let next = match self.step {
+                0 | 1 => unquoted_shell(&self.plain),
+                2 => unquoted_loose(&self.plain),
+                3 => unquoted_loose(&self.current),
+                _ => return None,
+            };
+            let base = if self.step == 3 { &self.current } else { &self.plain };
+            if next == *base {
+                self.step += 1;
+                continue;
+            }
+            self.asked = next;
+            return Some(&self.asked);
         }
-        let redacted = redact(&plain)?;
-        if redacted != plain {
-            result = redacted;
+        None
+    }
+
+    pub fn answer(&mut self, redacted: String) {
+        if redacted == self.asked {
+            self.plain = redacted;
+            self.step += 1;
+        } else {
+            self.current = redacted.clone();
+            self.plain = redacted;
+            self.step = 0;
+            self.round += 1;
         }
     }
-    Ok(mask_record_shapes(&result))
+
+    /// 남길 글. 상한까지 풀어도 선언한 값이 계속 나오면 `None`이다(남기지 않는다)
+    pub fn finish(self) -> Option<String> {
+        (self.round < UNQUOTE_ROUNDS).then_some(self.current)
+    }
 }
+
+/// 확인 기록의 글 하나를 가린다(자르기 전에). `redact`는 세션이 아는 비밀 값 가림이다. 순서: 선언한 값 → 따옴표를 푼 글에 선언한 값이 있으면 푼 글을 가려 남김 → 모양.
+/// 게이트(`jangseung-io`)는 비동기 콜백이라 같은 차례를 [`Unquoting`]으로 따로 지난다
+pub fn redact_record(text: &str, command: bool, redact: &dyn Fn(&str) -> Result<String, String>) -> Result<String, String> {
+    let mut unquoting = Unquoting::new(redact(text)?);
+    while let Some(plain) = unquoting.ask() {
+        let redacted = redact(plain)?;
+        unquoting.answer(redacted);
+    }
+    Ok(unquoting.finish().map_or_else(|| UNKNOWN_MASK.to_owned(), |result| mask_record_shapes(&result, command)))
+}
+
+/// 풀기가 끝나지 않은 글 대신 남기는 표시
+const UNKNOWN_MASK: &str = "***";
 
 #[cfg(test)]
 mod tests {
@@ -648,8 +890,80 @@ mod tests {
             "echo $PATH --token-env PAYMENT_API_KEY",
             "GET /api/auth/callback?next=%2Forders",
         ] {
-            assert_eq!(mask_record_shapes(text), text);
+            assert_eq!(mask_record_shapes(text, false), text);
         }
+    }
+
+    #[test]
+    fn 명령_모드의_규칙도_경로와_시험_이름을_남기고_다시_걸어도_같다() {
+        for text in ["sh -c vitest run src/auth.ts:12:5", "pytest tests/test_token.py::test_login secrets.ts:12", "cargo test auth::tests::x", "test local_token::tests::토큰 ... ok", "PGPASSWORD=$DB_PASSWORD psql", "http://auth:3000/health", "-e 'API_KEY=***' run", "curl -d \"password=***\" u"] {
+            assert_eq!(mask_record_shapes(text, true), text);
+        }
+    }
+
+    #[test]
+    fn 이스케이프한_따옴표_안의_값도_가리고_다시_걸어도_같다() {
+        let value = ["ab", "tail9"].concat();
+        for text in [
+            r#"sh -c "API_KEY=\"V\" run""#,
+            r#"sh -c "API_KEY=\"ab V\" run""#,
+            r#"curl -d "{\"password\":\"V\"}" u"#,
+            r#"curl -d "{\"password\": \"ab V\", \"n\":1}" u"#,
+            r#"sh -c "sh -c \"TOKEN=\\\"V\\\" x\"""#,
+            r#"API_KEY=\"V"#,
+            r#"API_KEY=\"ab\"V run"#,
+        ] {
+            let text = text.replace('V', &value);
+            for command in [true, false] {
+                if !command && text.ends_with("V run".replace('V', &value).as_str()) {
+                    continue;
+                }
+                let once = mask_record_shapes(&text, command);
+                assert!(once.contains("***") && !once.contains("tail9"), "{command} {text} → {once}");
+                assert_eq!(mask_record_shapes(&once, command), once, "{text}");
+            }
+        }
+    }
+
+    #[test]
+    fn 줄_번호와_설정_값과_시험_이름은_남긴다() {
+        for text in [
+            "src/auth.vue:12",
+            "src/token.svelte:12:5",
+            "styles/auth.scss:3",
+            "infra/secrets.tf:42",
+            "build/auth.gradle.kts:7",
+            "auth.Dockerfile:3",
+            "AuthError: invalid signature",
+            "TOKEN_TTL=3600 run",
+            "AUTH_URL=http://localhost:3000",
+            "SSH_AUTH_SOCK=/tmp/ssh-x/agent.123",
+            "server --auth=none",
+            "pnpm run test:auth:e2e",
+            "auth::tests::x",
+            "pytest test_auth.py::test_login",
+        ] {
+            for command in [true, false] {
+                assert_eq!(mask_record_shapes(text, command), text, "{command}");
+            }
+        }
+        // 값의 꼴이 다르면 남기지 않는다
+        for text in ["TOKEN_TTL=abc123", "AUTH_URL=http://localhost:3000/?k=abc123", "AUTH_URL=http://example.com/abc123", "SSH_AUTH_SOCK=abc123", "password=none"] {
+            assert!(mask_record_shapes(text, false).contains("***"), "{text}");
+        }
+    }
+
+    #[test]
+    fn 주소_속_계정_정보_가림은_긴_덩어리에서도_선형이고_결과가_같다() {
+        use crate::checkpoint_git::redact_credentials;
+        assert_eq!(redact_credentials("a-b.c://u:p@h x+https://t@h"), "a-b.c://***@h x+https://***@h");
+        assert_eq!(redact_credentials("sk-sk-a://h/p sk-sk://@h"), "sk-sk-a://h/p sk-sk://@h");
+        let started = std::time::Instant::now();
+        for text in ["sk-".repeat(200_000), format!("{}://{}", "a-".repeat(100_000), "x".repeat(200_000))] {
+            assert_eq!(redact_credentials(&text), text);
+            mask_record_shapes(&text, true);
+        }
+        assert!(started.elapsed() < std::time::Duration::from_secs(20));
     }
 
     #[test]
@@ -669,7 +983,7 @@ mod tests {
             (format!("API_KEY=[X 가림]{value}"), "API_KEY=*** 가림]".to_owned() + &value),
             (format!("https://auth:{value}"), "https://auth:***".to_owned()),
         ] {
-            let masked = mask_record_shapes(&text);
+            let masked = mask_record_shapes(&text, false);
             if text.contains("[X 가림]") {
                 assert!(masked.starts_with("API_KEY=***"), "{masked}");
             } else {
@@ -682,9 +996,9 @@ mod tests {
     fn 기록_규칙은_다시_걸어도_결과가_같다() {
         let value = body(36);
         for text in [format!("API_KEY={value} Authorization: Bearer {value}"), format!("https://u:{value}@h/x ghp_{value}"), "auth.ts:12 -----END PRIVATE KEY-----".to_owned()] {
-            let once = mask_record_shapes(&text);
+            let once = mask_record_shapes(&text, false);
             assert!(!once.contains(&value), "{once}");
-            assert_eq!(mask_record_shapes(&once), once);
+            assert_eq!(mask_record_shapes(&once, false), once);
         }
     }
 
@@ -693,11 +1007,11 @@ mod tests {
         let time = |unit: &str, length: usize| {
             let text = unit.repeat(length / unit.len());
             let started = std::time::Instant::now();
-            redact_record(&text, &|line| Ok(line.to_owned())).expect("가림");
+            redact_record(&text, true, &|line| Ok(line.to_owned())).expect("가림");
             started.elapsed()
         };
         let started = std::time::Instant::now();
-        for unit in ["token=a ", "auth::", ":auth:a", "://auth:1", "x.ts:1 password:", "API_KEY=[", "\\'\"", "$'", "a_auth:", "secret=$"] {
+        for unit in ["sk-", "a.", "password=\\\"", "password=\\'x ", "a_token=\"", "password=\"a\"", "'password=a ", "auth=a;", "token::",  "token=a ", "auth::", ":auth:a", "://auth:1", "x.ts:1 password:", "API_KEY=[", "\\'\"", "$'", "a_auth:", "secret=$"] {
             time(unit, 800_000);
         }
         assert!(started.elapsed() < std::time::Duration::from_secs(60), "{:?}", started.elapsed());

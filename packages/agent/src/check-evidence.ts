@@ -16,10 +16,10 @@ type Redact = (text: string) => string;
 
 /**
  * 확인 기록의 글 하나를 가린다: 시크릿 값(`redact`)과, 모양으로 아는 자격 증명·비밀 이름의 대입(ADR-376). 자르기 전에, 글 전체에 건다.
- * 게이트가 남길 때 쓰는 것과 같은 규칙이라 근거를 낼 때 다시 걸어도 결과가 같다
+ * 게이트가 남길 때 쓰는 것과 같은 규칙이라 근거를 낼 때 다시 걸어도 결과가 같다. `command`는 명령이 든 글이다: 대입의 값을 셸 낱말 끝까지 가린다
  */
-export function redactRecord(text: string, redact: Redact): string {
-  return native.redactRecord(text, redact);
+export function redactRecord(text: string, redact: Redact, command = false): string {
+  return native.redactRecord(text, command, redact);
 }
 
 /** 줄 수와 길이를 묶고 시크릿 값을 가린다. 화면·api에서 온 값이 섞일 수 있다 */
