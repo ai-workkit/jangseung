@@ -313,8 +313,10 @@ enum Ends {
 fn assignments(value: &str, ends: Ends, keep: impl Fn(&[char], (usize, usize), usize, Option<usize>) -> bool) -> String {
     let chars: Vec<char> = value.chars().collect();
     let n = chars.len();
-    let mut out = String::with_capacity(value.len());
-    let mut from = 0usize;
+    // 가릴 자리. 첫 자리는 늘어나기만 하고, 겹치면 하나로 합친다
+    let mut spans: Vec<(usize, usize)> = Vec::new();
+    // 따옴표 없는 `value_end`의 마지막 끝(그 안에서 시작하는 값은 끝이 같다)
+    let mut plain = 0usize;
     let mut i = 0usize;
     let mut quoting = Quoting::default();
     // 닫는 짝이 없던 `\"`: (역슬래시 수, 따옴표). 같은 짝을 다시 끝까지 찾지 않는다
@@ -351,19 +353,39 @@ fn assignments(value: &str, ends: Ends, keep: impl Fn(&[char], (usize, usize), u
             i = head_end;
             continue;
         }
+        // 명령에서는 값 앞에 열린 따옴표를 알아야 값과 가린 표시가 어디서 끝나는지 정한다
+        let outer = if ends == Ends::Word { quoting.at(&chars, head_end) } else { None };
+        if ends != Ends::Plain && kept_mask(&chars, head_end, ends, outer) {
+            i = head_end;
+            continue;
+        }
+        let simple = if matches!(chars.get(head_end), Some('"' | '\'')) {
+            value_end(&chars, head_end)
+        } else if head_end < plain {
+            Some(plain)
+        } else {
+            value_end(&chars, head_end).inspect(|end| plain = *end)
+        };
+        // 이미 가릴 자리 안의 이름은 뒤로 더 나갈 때만 본다(글 길이에 비례). 길게 읽은 값이 다음 이름을 먹어도 그 값이 남지 않는다
+        let covered = spans.last().map_or(0, |span| span.1);
+        if head_end < covered && simple.is_none_or(|end| end <= covered) {
+            i = head_end;
+            continue;
+        }
         let found = match ends {
-            Ends::Plain => value_end(&chars, head_end),
-            Ends::Line => masked_end(&chars, head_end)
+            Ends::Plain => simple,
+            Ends::Line => masked_end(&chars, head_end, ends, outer)
                 .or_else(|| escaped_quote_end(&chars, head_end, &mut unclosed))
-                .or_else(|| value_end(&chars, head_end))
+                .or(simple)
                 .or_else(|| matches!(chars.get(head_end), Some('"' | '\'')).then(|| unterminated(&chars, head_end)).flatten()),
-            Ends::Word => masked_end(&chars, head_end).or_else(|| {
-                let outer = quoting.at(&chars, head_end);
-                match escaped_quote_end(&chars, head_end, &mut unclosed) {
+            // 셸 낱말로 읽은 끝이 `value_end`보다 짧으면(값 안의 `|` `<` `>` `(`, 따옴표 상태를 잘못 센 것) 긴 쪽을 쓴다. 명령 배열은 셸을 거치지 않는다
+            Ends::Word => masked_end(&chars, head_end, ends, outer).or_else(|| {
+                let word = match escaped_quote_end(&chars, head_end, &mut unclosed) {
                     // 닫는 `\"` 뒤에 이어 붙은 조각까지 낱말이다
                     Some(quoted) => Some(word_end(&chars, quoted, outer, true).unwrap_or(quoted)),
-                    None => word_end(&chars, head_end, outer, false),
-                }
+                    None => command_value_end(&chars, head_end, outer),
+                };
+                word.max(simple)
             }),
         };
         let Some(value_end) = found else {
@@ -374,10 +396,19 @@ fn assignments(value: &str, ends: Ends, keep: impl Fn(&[char], (usize, usize), u
             i = head_end;
             continue;
         }
-        out.extend(&chars[from..head_end]);
+        match spans.last_mut() {
+            Some(last) if head_end < last.1 => last.1 = last.1.max(value_end),
+            _ => spans.push((head_end, value_end)),
+        }
+        // 터미널 활동 기록은 옛 그대로 값 뒤에서 이어 본다
+        i = if ends == Ends::Plain { value_end } else { head_end };
+    }
+    let mut out = String::with_capacity(value.len());
+    let mut from = 0usize;
+    for (start, end) in spans {
+        out.extend(&chars[from..start]);
         out.push_str("***");
-        from = value_end;
-        i = value_end;
+        from = end;
     }
     out.extend(&chars[from..]);
     out
@@ -386,12 +417,83 @@ fn assignments(value: &str, ends: Ends, keep: impl Fn(&[char], (usize, usize), u
 /// 값 앞 역슬래시를 세는 상한
 const MAX_ESCAPES: usize = 16;
 
+/// 가린 표시 바로 뒤(`at`)에서 낱말이 끝나는가.
+/// `,` `}` `]` 뒤에 글자가 이어지면 같은 낱말이다(바깥 따옴표 안의 JSON만 따옴표·닫는 기호가 이어질 수 있다)
+fn mask_boundary(chars: &[char], at: usize, ends: Ends, outer: Option<char>) -> bool {
+    let blank = |j: usize| chars.get(j).is_none_or(|c| is_js_whitespace(*c) || matches!(c, ';' | '&' | ')'));
+    let escaped_quote = |j: usize| chars.get(j) == Some(&'\\') && matches!(chars.get(j + 1), Some('"' | '\''));
+    if blank(at) {
+        return true;
+    }
+    match chars[at] {
+        ',' | '}' | ']' | '|' | '<' | '>' => {
+            // 이어지는 기호를 모두 지난 자리에 글자가 있으면 같은 낱말이다
+            let run = chars[at..].iter().take(MAX_KEPT_VALUE).take_while(|c| matches!(c, ',' | '}' | ']' | '|' | '<' | '>')).count();
+            let next = at + run;
+            blank(next) || ((ends != Ends::Word || outer.is_some()) && (matches!(chars.get(next), Some('"' | '\'')) || escaped_quote(next)))
+        }
+        c @ ('"' | '\'') => ends != Ends::Word || outer == Some(c),
+        _ => escaped_quote(at) && (ends != Ends::Word || outer.is_some()),
+    }
+}
+
 /// 이미 `***`인 값은 거기서 끝난다. 다시 걸어도 뒤의 괄호·따옴표를 먹지 않는다
-fn masked_end(chars: &[char], at: usize) -> Option<usize> {
-    let rest = chars.get(at..)?;
-    let closed = rest.get(3).is_none_or(|c| is_js_whitespace(*c) || matches!(c, '}' | ']' | ',' | ';' | '&' | '|' | ')'))
-        || (rest.get(3) == Some(&'\\') && matches!(rest.get(4), Some('"' | '\'')));
-    (rest.starts_with(&['*', '*', '*']) && closed).then_some(at + 3)
+fn masked_end(chars: &[char], at: usize, ends: Ends, outer: Option<char>) -> Option<usize> {
+    (chars.get(at..)?.starts_with(&['*', '*', '*']) && mask_boundary(chars, at + 3, ends, outer)).then_some(at + 3)
+}
+
+/// `at`(따옴표 하나는 건너뛴다)에서 시작하는 `[… 가림]`의 닫는 괄호 자리
+fn mask_close(chars: &[char], at: usize) -> Option<usize> {
+    let at = if matches!(chars.get(at), Some('"' | '\'')) { at + 1 } else { at };
+    if chars.get(at) != Some(&'[') {
+        return None;
+    }
+    // 선언 이름은 짧다. 닫는 괄호를 글 끝까지 찾지 않는다(글 길이에 비례)
+    let close = chars[at..].iter().take(MAX_KEPT_VALUE).position(|c| *c == ']').map(|found| at + found)?;
+    (chars[..close].ends_with(&[' ', '가', '림']) && !chars[at + 1..close].contains(&'[')).then_some(close)
+}
+
+/// 값이 이미 가린 표시 하나뿐인가. 명령에서는 낱말 전체가 표시(양쪽 따옴표 허용)일 때만 남긴다
+fn kept_mask(chars: &[char], at: usize, ends: Ends, outer: Option<char>) -> bool {
+    let Some(close) = mask_close(chars, at) else { return false };
+    let mut after = close + 1;
+    if ends != Ends::Word {
+        return chars.get(after).is_none_or(|c| is_js_whitespace(*c) || matches!(c, ',' | ';' | '&' | ')' | '"' | '\''));
+    }
+    if let Some(quote @ ('"' | '\'')) = chars.get(at) {
+        if chars.get(after) != Some(quote) {
+            return false;
+        }
+        after += 1;
+    }
+    mask_boundary(chars, after, ends, outer)
+}
+
+/// 명령의 값을 셸 낱말로 읽은 끝. 따옴표로 시작하는 값은 따옴표 상태를 잘못 셌을 수 있어 바깥 따옴표가 없다고도 읽어 본다.
+/// 부르는 쪽이 `value_end`와 견줘 긴 쪽을 쓴다
+fn command_value_end(chars: &[char], at: usize, outer: Option<char>) -> Option<usize> {
+    // `[A 가림]뒤`처럼 표시 뒤에 이어 붙은 글까지 낱말이다
+    if let Some(close) = mask_close(chars, at).filter(|_| chars.get(at) == Some(&'[')) {
+        return Some(word_end(chars, close + 1, outer, false).unwrap_or(close + 1));
+    }
+    let found = word_end(chars, at, outer, false);
+    // `"password="`처럼 바깥 따옴표를 닫는 자리(`found` 없음)는 여기서 더 읽지 않는다
+    if found.is_some() && outer.is_some() && chars.get(at).copied() == outer {
+        return found.max(word_end(chars, at, None, false));
+    }
+    found
+}
+
+/// 큰따옴표 안의 치환(`$(…)`, `${…}`, 백틱)이 `at`에서 시작하고, 안에 따옴표·중첩이 있거나 닫히지 않아 값의 끝을 확신할 수 없는가
+fn uncertain_substitution(chars: &[char], at: usize) -> bool {
+    let (from, close) = match (chars[at], chars.get(at + 1)) {
+        ('`', _) => (at + 1, '`'),
+        ('$', Some('(')) => (at + 2, ')'),
+        ('$', Some('{')) => (at + 2, '}'),
+        _ => return false,
+    };
+    let inner = chars.get(from..).unwrap_or_default().iter().find(|c| **c == close || matches!(c, '"' | '\'' | '(' | '{' | '`' | '\\'));
+    inner != Some(&close)
 }
 
 /// 값이 `\"…\"`(안쪽 셸·JSON의 따옴표)이면 같은 수의 역슬래시가 붙은 따옴표 뒤까지다. 닫는 짝이 없으면 글 끝까지다
@@ -461,6 +563,9 @@ fn word_end(chars: &[char], at: usize, mut outer: Option<char>, quoted: bool) ->
     while j < n {
         let c = chars[j];
         if let Some((open, escapes)) = piece {
+            if open == '"' && uncertain_substitution(chars, j) {
+                return Some(n);
+            }
             if c == '\\' && escapes {
                 j += 2;
                 continue;
@@ -494,6 +599,9 @@ fn word_end(chars: &[char], at: usize, mut outer: Option<char>, quoted: bool) ->
                 j += 1;
                 continue;
             }
+        }
+        if outer == Some('"') && uncertain_substitution(chars, j) {
+            return Some(n);
         }
         if outer == Some(c) {
             if ends(j + 1) {
@@ -573,10 +681,6 @@ fn module_path(chars: &[char], at: usize) -> bool {
 /// 대입처럼 보이지만 값이 비밀이 아닌 꼴. 근거 줄의 뜻(파일과 줄, 시험 이름, 주소, 변수 이름)이 사라지지 않게 남긴다.
 /// 여기에 더하는 것은 가림을 좁히는 일이다: 값 전체가 정해진 꼴일 때만 남긴다
 fn not_a_secret(chars: &[char], (name, name_end): (usize, usize), head_end: usize, value_end: Option<usize>) -> bool {
-    // 이미 가린 자리(`[NAME 가림]`). 표시 뒤에 값이 더 이어지면 가린다
-    if already_masked(chars, head_end) {
-        return true;
-    }
     let colon = chars.get(name_end) == Some(&':');
     let called: String = chars[name..name_end].iter().collect();
     // `:`로 이은 꼴의 예외는 강한 비밀 이름(password·token·*key 등으로 끝나는 이름)에는 주지 않는다. 가운데 낱말만 든 모듈 이름(`token_store::tests`)은 남긴다. 확장자가 붙은 파일 이름(`secrets.ts`)은 이름이 아니라 경로다
@@ -614,8 +718,9 @@ fn not_a_secret(chars: &[char], (name, name_end): (usize, usize), head_end: usiz
     if settings.iter().any(|(name, value)| name.is_match(&called) && value.is_match(bare)) {
         return true;
     }
-    // 오류 이름 뒤의 설명(`AuthError: invalid signature`)
-    if colon && head_end > name_end + 1 && (called.ends_with("Error") || called.ends_with("Exception")) {
+    // 오류 이름 뒤의 설명(`AuthError: invalid signature`). 값이 따옴표 없는 짧은 소문자 낱말이고 소문자 낱말이 이어지는 문장일 때만
+    if colon && head_end > name_end + 1 && (called.ends_with("Error") || called.ends_with("Exception")) && value.len() <= 20 && value.bytes().all(|b| b.is_ascii_lowercase())
+        && chars.get(value_end) == Some(&' ') && chars.get(value_end + 1).is_some_and(char::is_ascii_lowercase) {
         return true;
     }
     // `--auth=none`
@@ -656,17 +761,6 @@ fn not_a_secret(chars: &[char], (name, name_end): (usize, usize), head_end: usiz
     // 이미지·패키지의 판(`oauth2-proxy:v7.5.1`)
     static TAG: OnceLock<Regex> = OnceLock::new();
     matches_whole(&TAG, r"^(?:latest|v?[0-9]+(?:\.[0-9]+)+(?:-[a-z0-9.]+)?)$", &value)
-}
-
-/// `at`(따옴표 하나는 건너뛴다)에서 `[… 가림]`이 시작하고 바로 뒤에서 값이 끝난다
-fn already_masked(chars: &[char], at: usize) -> bool {
-    let at = if matches!(chars.get(at), Some('"' | '\'')) { at + 1 } else { at };
-    if chars.get(at) != Some(&'[') {
-        return false;
-    }
-    // 선언 이름은 짧다. 닫는 괄호를 글 끝까지 찾지 않는다(글 길이에 비례)
-    let Some(close) = chars[at..].iter().take(MAX_KEPT_VALUE).position(|c| *c == ']').map(|found| at + found) else { return false };
-    chars[..close].ends_with(&[' ', '가', '림']) && chars.get(close + 1).is_none_or(|c| is_js_whitespace(*c) || matches!(c, ',' | ';' | '&' | ')' | '"' | '\''))
 }
 
 /// 확인 기록에 거는 모양 규칙: 주소 속 계정 정보 → 모양 → 비밀 이름의 대입 → 늦게 거는 모양.
@@ -923,6 +1017,99 @@ mod tests {
                 assert_eq!(mask_record_shapes(&once, command), once, "{text}");
             }
         }
+    }
+
+    fn 가려진다(texts: &[&str], command: bool) {
+        for text in texts {
+            let once = mask_record_shapes(text, command);
+            assert!(once.contains("***") && !once.contains("tail9"), "{command} {text} → {once}");
+            assert_eq!(mask_record_shapes(&once, command), once, "{text}");
+        }
+    }
+
+    #[test]
+    fn 따옴표_상태를_잘못_세도_따옴표_값은_끝까지_가린다() {
+        가려진다(
+            &[
+                "# it's here\nPASSWORD='ab tail9' run",
+                "# it's here\nPASSWORD=\"ab tail9\" run",
+                "# it's here\nPASSWORD='ab'tail9 run",
+                "# it's here\nPASSWORD='ab cd'tail9 run",
+                "echo $'it\\'s'; PASSWORD='ab tail9' run",
+            ],
+            true,
+        );
+    }
+
+    #[test]
+    fn 오류_이름_뒤의_값은_짧은_소문자_낱말만_남긴다() {
+        assert_eq!(mask_record_shapes("AuthError: invalid signature", false), "AuthError: invalid signature");
+        for command in [true, false] {
+            가려진다(&["AuthError: Ab9tail9", "TokenException: \"ab tail9\"", "SecretError: ab-tail9", "PasswordError: 'tail'", "AuthError: tail"], command);
+        }
+    }
+
+    #[test]
+    fn 큰따옴표_안의_치환에_따옴표가_있으면_글_끝까지_가린다() {
+        가려진다(
+            &[
+                r#"PASSWORD="$(echo "ab tail9")" run"#,
+                r#"PASSWORD="${X:-"ab tail9"}" run"#,
+                r#"PASSWORD="`echo "ab tail9"`" run"#,
+                r#"PASSWORD="$(a $(b) "ab tail9")" run"#,
+                r#"PASSWORD=x"$(echo "ab tail9")" run"#,
+                r#"curl -d "password=$(echo "ab tail9")" u"#,
+            ],
+            true,
+        );
+        assert_eq!(mask_record_shapes(r#"PASSWORD="$(cat f)" run"#, true), "PASSWORD=*** run");
+    }
+
+    #[test]
+    fn 명령에서_이미_가린_표시는_낱말_전체일_때만_남긴다() {
+        가려진다(
+            &[
+                "PASSWORD=[A 가림]tail9 run",
+                r#"PASSWORD=[A 가림]"tail9" run"#,
+                r#"PASSWORD="[A 가림]"tail9 run"#,
+                "PASSWORD='[A 가림]'tail9 run",
+                "PASSWORD=***,tail9 run",
+                "PASSWORD=***}tail9 run",
+                "PASSWORD=***]tail9 run",
+                r#"PASSWORD=***"tail9" run"#,
+                r#"PASSWORD=***,"tail9" run"#,
+            ],
+            true,
+        );
+        for text in ["PASSWORD=[A 가림] run", "-e 'API_KEY=[A 가림]' run", r#"PASSWORD="[A 가림]"; run"#, "PASSWORD=*** run", r#"curl -d '{"password":***,"user":1}' u"#] {
+            assert_eq!(mask_record_shapes(text, true), text);
+        }
+    }
+
+    #[test]
+    fn 명령의_따옴표_없는_값은_구분_글자_뒤까지_가린다() {
+        가려진다(
+            &[
+                "env API_KEY=Ab3(tail9 pytest",
+                "--db-password=Ab3|tail9",
+                "TOKEN=Ab3<tail9",
+                "DB_PASSWORD=Ab3>tail9",
+                "# 5\" disk\nPASSWORD=\"ab tail9\" run",
+                "# it's\nPASSWORD=ab|tail9 run",
+            ],
+            true,
+        );
+        for command in [true, false] {
+            가려진다(&["PASSWORD=***|]tail9 run", "PASSWORD=[tail9[A 가림]<", "PASSWORD=***}tail9 run", "PASSWORD=***]tail9 run", "TokenError: tail9x", "AuthException: hunter"], command);
+        }
+    }
+
+    #[test]
+    fn 길게_읽은_값이_다음_비밀_이름을_먹어도_그_값은_남지_않는다() {
+        for command in [true, false] {
+            가려진다(&["auth:,token: tail9", "secret::\\auth: tail9", "password=***|tail9", "TOKEN=***<tail9 run", "api_key=***>tail9"], command);
+        }
+        가려진다(&["password=a|token= tail9 run", "PASSWORD=x>secret : 'ab tail9'"], true);
     }
 
     #[test]
