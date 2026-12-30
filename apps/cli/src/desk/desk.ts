@@ -13,7 +13,7 @@ import { StudioClient, StudioRequestError, findStudio, splitChoice } from './cli
 import { connectRemote } from './remote-desk';
 import { colorDepth, deskConfigDir, loadDeskConfig, loadDeskLayout, saveDeskConfig, saveDeskLayout, type DeskConfig, type DeskLayout, type DeskPrefix } from './config';
 import { createDraftStore, draftFits, MAX_DRAFT_BYTES, MAX_DRAFTS, type DeskDraftStore } from './drafts';
-import { BROWSING, SHELL_ID, SHELL_TAKEN, flushPending, handleInput, initialState, prunePins, isShellId, openFolderScreen, pasteFor, promptProjects, reselect, setSidePast, sideAgentOf, sideFoldOf, sidePastOf, toInnerKeys, type DeskState, type Effect, type SessionAction } from './keys';
+import { BROWSING, SHELL_ID, SHELL_TAKEN, flushPending, handleInput, initialState, prunePins, isShellId, openFolderScreen, pasteFor, promptProjects, reselect, setSidePast, sideAgentOf, sideFoldOf, sidePastOf, toInnerKeys, tabCommand, type DeskState, type Effect, type SessionAction } from './keys';
 import { insideFailed, insideLoaded, type InsideState } from './inside';
 import { isPinId, pinFailed, pinLoaded, pinTitle, renderPin, scrollPin, type PinState } from './pinned';
 import { changesFailed, changesLoaded, openChanges, type ChangesEffect, type ChangesState, type DeskComment } from './changes';
@@ -26,11 +26,11 @@ import { ExecServer, deskExecDir, type ExecHost, type ShellInfo } from './exec-s
 import { planShell } from './shell-integration';
 import { ShellExec, type ExecRequest } from './shell-exec';
 import type { DeskPlan, LaneChoice, PlansEffect, PlansState } from './plans';
-import { spaceItems, spaceScreen, spriteFor } from './cards';
+import { clipWords, spaceItems, spaceScreen, spriteFor } from './cards';
 import { helpMaxOffset, plusTabRect, previewLine, renderScreen, sidebarView, spaceRect, type PaneView } from './render';
 import { recordsScrollLimit, statsLoad, type RecordsLoad } from './records';
 import { gridFor, leafCount, placePanes, PRESET_GRIDS, tabBarShown, terminalSize, type PaneLayout } from './screen';
-import { CLOSE_TAB, paneScreen, tabBarLayout } from './tab-bar';
+import { CLOSE_TAB, paneScreen, TAB_NAME_WIDTH, tabBarLayout } from './tab-bar';
 import { adoptOrphanTabs, allPanes, allSlots, closeTab, currentPanes, currentTab, dropTab, emptyPanes, newTabId, openSession, placeQuietly, removeSessions, showTab, SLOT_COUNT, spaceTabs, type SavedTab, type TabsSnapshot } from './tabs';
 import { createTabsStore, mirrorOf, type DeskTabsStore } from './tabs-store';
 import { parsePatch, type DetailAction, type DetailState, type EvidenceLoad } from './session-detail';
@@ -654,7 +654,7 @@ export class DeskApp {
   #tabClock = 0;
   #shownTab = '';
   /** 탭 줄에서 누른 탭(놓을 때 옮기기나 이름 붙이기를 가린다) */
-  #tabPress: { id: string; wasCurrent: boolean } | undefined;
+  #tabPress: { id: string; x: number; y: number; wasCurrent: boolean } | undefined;
   /** 쓰던 요청 글(#1380): 이름 → 글. 나중에 고친 것이 뒤에 온다 */
   readonly #drafts = new Map<string, string>();
   readonly #draftStore: DeskDraftStore | undefined;
@@ -776,8 +776,11 @@ export class DeskApp {
     let selected = Math.max(0, listed.findIndex((item) => !endedLongAgo(item, Date.now(), kept)));
     // 탭이 여럿이면 고른 탭의 고른 칸에서 시작한다(다른 스페이스를 고른 채 시작하지 않는다)
     if ((restored.state.tabs?.length ?? 0) > 1) {
-      const focused = listed.findIndex((item) => item.id === restored.state.slots?.[restored.state.focus ?? 0]);
-      if (focused >= 0) selected = focused;
+      const space = restored.state.tabs!.find((tab) => tab.id === restored.state.tab)?.space;
+      const inSlot = (id: string | undefined) => listed.findIndex((item) => item.id === id);
+      // 고른 칸의 세션, 그 탭의 다른 칸, 그 스페이스의 첫 세션 차례다
+      const found = [inSlot(restored.state.slots?.[restored.state.focus ?? 0]), ...(restored.state.slots ?? []).map(inSlot), listed.findIndex((item) => item.projectName === space && !endedLongAgo(item, Date.now(), kept))].find((at) => at >= 0);
+      if (found !== undefined) selected = found;
     }
     this.#state = { ...initialState(), items: ordered, selected, ...(options.experimental === false ? { experimental: false } : {}), theme, sprites: options.sprites ?? {}, ...kitty, ...prefix, ...warnings, ...restored.state, ...(open ? {} : { view: 'space' as const }) };
     if (restored.notices.length) this.#state = { ...this.#state, message: [this.#state.message, ...restored.notices].filter(Boolean).join(' / ') };
@@ -1238,7 +1241,7 @@ export class DeskApp {
         return;
       }
       case 'shell':
-        void this.#openShell(effect.slot);
+        void this.#openShell(effect.slot, effect.tab);
         return;
       case 'scriptOpen': {
         const shell = this.#shells.get(effect.id);
@@ -3027,7 +3030,7 @@ export class DeskApp {
     const { cols, rows } = this.#size();
     const plus = y === 0 ? plusTabRect(state, cols) : undefined;
     if (plus && x >= plus.x) {
-      if (press) this.#take(handleInput({ ...state, prefix: true }, 'T'));
+      if (press) this.#tabCommand('T');
       return true;
     }
     const x0 = state.sidebarHidden ? 0 : placePanes(cols, rows, state).sidebar.w + 1;
@@ -3035,10 +3038,12 @@ export class DeskApp {
     const bar = onBar ? tabBarLayout(state, x0, cols - x0) : undefined;
     const spot = bar?.spots.find((entry) => x >= entry.x && x < entry.x + entry.width);
     if (release && pressed) {
-      if (spot && spot.id !== pressed.id) {
+      // 좌표가 그대로면 누르기다. 누른 순간 고른 탭이 바뀌어 줄이 다시 놓이면 같은 자리에 다른 탭이 올 수 있다
+      const moved = x !== pressed.x || y !== pressed.y;
+      if (moved && spot && spot.id !== pressed.id) {
         this.#state = dropTab(this.#state, pressed.id, spot.id);
         this.#saveLayout();
-      } else if (spot && pressed.wasCurrent) this.#take(handleInput({ ...this.#state, prefix: true }, 'N'));
+      } else if (pressed.wasCurrent && (!moved || spot?.id === pressed.id)) this.#tabCommand('N');
       this.#scheduleRender();
       return true;
     }
@@ -3047,14 +3052,23 @@ export class DeskApp {
     this.#clearSelection();
     const arrow = bar.before?.x === x ? bar.before.id : bar.after?.x === x ? bar.after.id : undefined;
     if (spot?.close !== undefined && x >= spot.close && x < spot.close + CLOSE_TAB.length) {
-      this.#take(handleInput({ ...state, prefix: true }, 'X'));
+      this.#tabCommand('X');
       return true;
     }
     const target = arrow ?? spot?.id;
     if (!target) return true;
-    if (spot) this.#tabPress = { id: target, wasCurrent: target === state.tab };
+    if (spot) this.#tabPress = { id: target, x, y, wasCurrent: target === state.tab };
     if (target !== state.tab) this.#take({ state: showTab(state, target), effects: [{ type: 'layout' }] });
     return true;
+  }
+
+  /**
+   * 마우스가 시키는 탭의 일. 키를 흘려 넣지 않고 바로 한다: 복사 모드나 입력 줄이 키를 가져가면 앞글쇠가 켜진 채 남아
+   * 다음에 친 글자가 명령이 된다. 복사 모드는 끝낸다
+   */
+  #tabCommand(key: 'T' | 'N' | 'X'): void {
+    for (const pane of this.#panes.values()) if (pane.inCopy) pane.exitCopy();
+    this.#take(tabCommand(this.#state, key));
   }
 
   /** 탭 닫기. 무언가 열려 있으면 한 번 묻는다. 세션과 CLI는 계속 돌고 셸은 끝난다 */
@@ -3062,10 +3076,12 @@ export class DeskApp {
     const found = allPanes(this.#state).find((entry) => entry.tab.id === id);
     if (!found) return;
     const open = found.panes.slots.filter((slot): slot is string => slot !== undefined);
-    const name = `${spaceTabs(this.#state, found.tab.space).findIndex((tab) => tab.id === id) + 1}${found.tab.name ? ` ${found.tab.name}` : ''}`;
+    const number = spaceTabs(this.#state, found.tab.space).findIndex((tab) => tab.id === id) + 1;
+    // 긴 이름이 물음의 「y 닫기」를 화면 밖으로 밀지 않게 탭 줄과 같은 폭에서 자른다
+    const name = `${number}${found.tab.name ? ` ${clipWords(found.tab.name, TAB_NAME_WIDTH)}` : ''}`;
     if (!confirmed && open.length > 0) {
       const live = open.filter((slot) => isShellId(slot) && !this.#shells.get(slot)?.ended).length;
-      this.#state = { ...this.#state, confirm: { action: 'tab', id, title: `‹${name}› 탭을 닫을까요?${live ? ` 셸 ${live}개가 함께 끝납니다.` : ''}` } };
+      this.#state = { ...this.#state, confirm: { action: 'tab', id, title: `‹${name}› 탭을 닫을까요?${live ? ` 셸 ${live}개가 끝납니다.` : ''}` } };
       return;
     }
     this.#state = prunePins({ ...closeTab(this.#state, id), message: `‹${name}› 탭을 닫았습니다` });
@@ -3211,9 +3227,26 @@ export class DeskApp {
    * 고른 칸에 그냥 셸을 연다(#873). desk가 직접 띄우는 로그인 셸이라 스튜디오와 관문을 거치지 않는다.
    * 칸 해석기·복사 모드·마우스·붙여넣기는 세션 칸과 같다
    */
-  async #openShell(slot: number): Promise<void> {
+  async #openShell(slot: number, tab: string): Promise<void> {
     if (this.#shells.size >= MAX_SHELLS) {
       this.#say(`셸 칸은 모든 탭을 합쳐 ${MAX_SHELLS}개까지입니다. 쓰지 않는 셸을 Ctrl-b x로 끝낸 뒤 다시 엽니다`);
+      return;
+    }
+    // 같은 입력 조각의 다음 키가 탭을 바꿨을 수 있다. 셸은 부탁한 탭에 연다
+    const chosen = this.#state.tab;
+    const back = () => {
+      if (chosen === tab) return;
+      this.#state = showTab(this.#state, chosen);
+      this.#slotsChanged();
+    };
+    if (chosen !== tab) {
+      this.#state = showTab(this.#state, tab);
+      if (this.#state.tab !== tab) return;
+    }
+    // 앞서 부탁한 셸이 이미 그 칸에 있으면 덮지 않는다(셸은 확인 없이 끝내지 않는다)
+    if (isShellId(this.#state.slots[slot])) {
+      back();
+      this.#say(SHELL_TAKEN);
       return;
     }
     const id = `${SHELL_ID}${++this.#shellSeq}`;
@@ -3227,6 +3260,7 @@ export class DeskApp {
     this.#slotsChanged();
     this.#saveLayout();
     const size = this.#ensurePanes().find((entry) => entry.id === id)?.size ?? { cols: 80, rows: 24 };
+    back();
     // 셸 통합(OSC 133)을 넣을 수 있는 셸(zsh·bash)이면 임시 파일로 넣는다. 사용자의 rc 파일은 고치지 않는다
     const plan = planShell(shellEnvOf(this.#shellEnv).SHELL || '/bin/sh', shellEnvOf(this.#shellEnv), this.#shellTmp ? { tmpRoot: this.#shellTmp } : {});
     entry.cleanup = plan.cleanup;

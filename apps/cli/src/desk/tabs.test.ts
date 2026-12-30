@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { initialState, type DeskState } from './keys';
-import { renderTabBar } from './tab-bar';
+import { insideLoaded, openInside } from './inside';
+import { handleInput, initialState, prunePins, type DeskState } from './keys';
+import { renderTabBar, tabBarLayout } from './tab-bar';
 import { adoptOrphanTabs, allPanes, bringSession, closeTab, createTab, currentTab, cycleTab, dropTab, moveTab, openSession, placeQuietly, renameTab, showTab, spaceTabs, tabStatus, MAX_TABS_PER_SPACE } from './tabs';
 import type { DeskItem } from './types';
 
@@ -153,6 +154,66 @@ describe('탭(#2008)', () => {
     const both = tabStatus(items, new Set(), new Set(['c']), { grid: { dir: 'row', ratio: 0.5, a: 'pane', b: { dir: 'row', ratio: 0.5, a: 'pane', b: 'pane' } }, slots: ['a', 'b', 'c'], focus: 0, zoom: false });
     expect([both.rank, both.flagged]).toEqual([3, true]);
     expect(tabStatus(items, new Set(), new Set(), { grid: 'pane', slots: ['shell:1'], focus: 0, zoom: false }).badge).toBeUndefined();
+  });
+
+  it('조용히 놓기: 그 스페이스 탭의 빈 칸을 먼저 쓰고, 고른 칸의 세션을 덮지 않는다', () => {
+    let state: DeskState = { ...open(base(), 'a'), layout: 2, grid: { dir: 'row', ratio: 0.5, a: 'pane', b: 'pane' } };
+    const sent = state.tab;
+    state = newTab(state);
+    const placed = placeQuietly(state, 'b', 'shop', sent);
+    expect(showTab(placed, sent).slots.slice(0, 2)).toEqual(['a', 'b']);
+    expect(placed.tab).toBe(state.tab);
+  });
+
+  it('조용히 놓기: 셸은 덮지 않는다', () => {
+    let state: DeskState = { ...open(base(), 'a'), slots: ['shell:1', undefined, undefined, undefined] };
+    const sent = state.tab;
+    state = newTab(state);
+    const placed = placeQuietly(state, 'b', 'shop', sent);
+    expect(showTab(placed, sent).slots[0]).toBe('shell:1');
+    expect(allPanes(placed).flatMap((entry) => entry.panes.slots)).toContain('b');
+  });
+
+  it('조용히 놓기: 이미 어느 칸에 있으면 아무것도 하지 않는다', () => {
+    let state = open(base(), 'a');
+    const sent = state.tab;
+    state = newTab(state);
+    expect(placeQuietly(state, 'a', 'shop', sent)).toBe(state);
+  });
+
+  it('다른 탭으로 가면 복사 모드 상태가 없다', () => {
+    let state = open(base(), 'a');
+    const first = state.tab;
+    state = newTab(state);
+    expect(showTab({ ...state, copy: {} as never }, first).copy).toBeUndefined();
+  });
+
+  it('탭 줄이 넘치면 고른 탭이 보이고 가려진 쪽에 화살표를 둔다', () => {
+    let state = open(base(), 'a');
+    for (let count = 1; count < 12; count++) state = newTab(state);
+    state = showTab(state, state.tabs[6]!.id);
+    const layout = tabBarLayout(state, 0, 24);
+    expect(layout.spots.map((spot) => spot.id)).toContain(state.tab);
+    expect(layout.before && layout.after).toBeTruthy();
+    expect(layout.after!.x).toBeLessThan(24);
+  });
+
+  it('다른 탭에 고정한 활동 기록은 다시 고정하지 않고 알린다', () => {
+    const data = { agents: [{ id: 'main', main: true, entries: [] }] };
+    const press = (state: DeskState) => handleInput({ ...state, inside: insideLoaded(openInside('a', '요청 a'), data) }, 'p').state;
+    let state = press(open(base(), 'a'));
+    const pin = state.slots.find((id) => id?.startsWith('pin:'))!;
+    expect(pin).toBeDefined();
+    state = press(newTab(state));
+    expect(state.slots).not.toContain(pin);
+    expect(state.inside!.note).toContain('다른 탭');
+  });
+
+  it('활동 기록 상태는 가려진 탭의 칸에 있으면 남는다', () => {
+    let state: DeskState = { ...open(base(), 'a'), slots: ['pin:a:main', undefined, undefined, undefined], pins: { 'pin:a:main': { session: 'a', agent: 'main', offset: 0 } as never } };
+    state = newTab(state);
+    expect(prunePins(state).pins).toHaveProperty('pin:a:main');
+    expect(handleInput(state, '\x02l').state.pins).toHaveProperty('pin:a:main');
   });
 });
 

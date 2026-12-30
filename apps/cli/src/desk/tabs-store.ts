@@ -7,7 +7,7 @@
  * - 쓰기 직전에 다시 읽어 탭 단위로 합친다. 이 desk가 바꾼 탭은 이 desk의 것, 아니면 파일의 것이다
  */
 import { pickDataPathIn } from '@jangseung/spec/data-dirs';
-import { chmodSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { DeskLayout } from './config';
 import { gridFor, leafCount, presetFor, presetOf, PRESET_GRIDS, type PaneGrid, type PaneLayout } from './screen';
@@ -32,7 +32,8 @@ interface FileTabs {
   mirror: { tab: string; now: Four | null; before: Four | null };
 }
 
-type Read = { kind: 'none' } | { kind: 'ok'; data: FileTabs } | { kind: 'broken' } | { kind: 'newer' };
+/** lossy: 살릴 수 없어 버린 탭이 있다 */
+type Read = { kind: 'none' } | { kind: 'ok'; data: FileTabs; lossy: boolean } | { kind: 'broken' } | { kind: 'newer' };
 
 export interface LoadedDesk {
   /** 옛 배치 파일의 값(사이드바 숨김·안 본 표시, 탭 파일이 없으면 칸 배치도) */
@@ -125,15 +126,17 @@ function parseFile(value: unknown): Read {
   const before = parseFour(value.mirror.before);
   if (now === undefined || before === undefined) return { kind: 'broken' };
   const ids = new Set<string>();
+  let lossy = false;
   const parsed = value.tabs.flatMap((entry) => {
     const tab = parseTab(entry);
+    if (!tab) lossy = true;
     // 같은 탭 id는 뒤의 것을 버린다
     if (!tab || ids.has(tab.id)) return [];
     ids.add(tab.id);
     return [tab];
   });
   const lastTab = (Array.isArray(value.lastTab) ? value.lastTab : []).flatMap((entry) => (isObject(entry) && typeof entry.space === 'string' && typeof entry.tab === 'string' && ids.has(entry.tab) ? [{ space: entry.space, tab: entry.tab }] : []));
-  return { kind: 'ok', data: { lastTab, tabs: onePaneEach(parsed, [value.mirror.tab]), mirror: { tab: value.mirror.tab, now, before } } };
+  return { kind: 'ok', lossy, data: { lastTab, tabs: onePaneEach(parsed, [value.mirror.tab]), mirror: { tab: value.mirror.tab, now, before } } };
 }
 
 export function readTabsFile(file: string): Read {
@@ -174,12 +177,22 @@ export function createTabsStore(dir: string, layoutFile: LayoutFile): DeskTabsSt
   const inFile = new Set<string>();
   /** 읽으면서 고친 탭(옛 판의 변경). 저장하기 전까지 이 desk의 것이 이긴다 */
   const dirty = new Set<string>();
+  /**
+   * 마지막으로 읽거나 쓴 정상 파일의 탭. 켜 둔 사이 파일이 지워지거나 깨지면 이것을 파일의 것으로 본다:
+   * 「파일이 없다」는 「다른 desk가 닫았다」가 아니다
+   */
+  let seen: FileTabs | undefined;
   let baseOrder: string[] = [];
   let baseLast: LastTab[] = [];
 
   const aside = () => {
     const path = file();
     renameSync(path, `${path}.broken`);
+  };
+  /** 버리는 탭이 있으면 저장이 덮기 전에 원래 내용을 남긴다 */
+  const keepCopy = () => {
+    const path = file();
+    copyFileSync(path, `${path}.broken`);
   };
 
   const changed = (tab: SavedTab) => dirty.has(tab.id) || base.get(tab.id) !== print(tab);
@@ -238,6 +251,13 @@ export function createTabsStore(dir: string, layoutFile: LayoutFile): DeskTabsSt
           notices.push(`${TABS_FILE}을 읽지 못해 칸 배치만으로 시작합니다`);
         }
       }
+      if (read.kind === 'ok') {
+        seen = read.data;
+        if (read.lossy) {
+          keepCopy();
+          notices.push(`${TABS_FILE}의 탭 일부를 읽지 못해 원래 파일을 ${TABS_FILE}.broken에 복사해 두었습니다`);
+        }
+      }
       const out = { ...(layout ? { layout } : {}), notices };
       if (read.kind !== 'ok' || read.data.tabs.length === 0) return out;
       const { data } = read;
@@ -274,13 +294,14 @@ export function createTabsStore(dir: string, layoutFile: LayoutFile): DeskTabsSt
         aside();
         read = { kind: 'none' };
       }
+      if (read.kind === 'ok' && read.lossy) keepCopy();
       const marks = { sidebarHidden: snapshot.sidebarHidden, flagged: snapshot.flagged, unseenDone: snapshot.unseenDone };
       const mine = snapshot.tabs.find((tab) => tab.id === snapshot.tab) ?? snapshot.tabs[0]!;
       if (read.kind === 'newer') {
         layoutFile.save({ ...mirrorOf(mine), ...marks });
         return;
       }
-      const merged = merge(read.kind === 'ok' ? read.data : undefined, snapshot);
+      const merged = merge(read.kind === 'ok' ? read.data : seen, snapshot);
       const mirrored = mirrorOf(merged.tabs.find((tab) => tab.id === snapshot.tab) ?? mine);
       const current = layoutFile.load();
       const content: FileTabs & { version: number } = {
@@ -295,6 +316,7 @@ export function createTabsStore(dir: string, layoutFile: LayoutFile): DeskTabsSt
       writeFileSync(temp, `${JSON.stringify({ ...content, tabs: content.tabs.map((tab) => ({ ...tab, slots: tab.slots.map((id) => id ?? null) })) }, null, 2)}\n`, { mode: 0o600 });
       chmodSync(temp, 0o600);
       renameSync(temp, path);
+      seen = content;
       for (const tab of merged.tabs) inFile.add(tab.id);
       dirty.clear();
       track(snapshot);

@@ -485,7 +485,7 @@ function renderBody(state: DeskState, size: { cols: number; rows: number }, pane
         confirm.action === 'close'
           ? ` 이 칸의 셸을 끝낼까요? 셸에서 돌던 것도 함께 끝납니다 · y 끝내기 · 다른 키 그만두기`
           : confirm.action === 'tab'
-          ? ` ${confirm.title} 탭을 닫을까요? 세션과 CLI는 계속 돕니다 · y 닫기 · 다른 키 그만두기`
+          ? ` ${confirm.title} y 닫기 · 다른 키 그만두기 · 세션과 CLI는 계속 돕니다`
           : confirm.action === 'quit'
           ? ` ${confirm.title}이 desk와 함께 끝납니다(세션 칸의 CLI는 계속 돕니다). 나갈까요? · y 나가기 · 다른 키 그만두기`
           : confirm.action === 'stop'

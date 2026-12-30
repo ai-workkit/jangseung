@@ -485,7 +485,7 @@ describe('마우스와 앞글쇠 설정(#874)', () => {
 describe('셸 칸 키(#873)', () => {
   it('Ctrl-b c는 고른 칸에 새 셸 칸을 열라고 한다', () => {
     const { state, effects } = handleInput(withItems(), '\x02c');
-    expect(effects).toEqual([{ type: 'shell', slot: 0 }]);
+    expect(effects).toEqual([{ type: 'shell', slot: 0, tab: 'first' }]);
     expect(state.prefix).toBe(false);
   });
 
@@ -582,7 +582,7 @@ describe('스페이스 화면 키(#887)', () => {
     expect(picked.focus).toBe(1);
     expect(picked.view).toBeUndefined();
     const shell = handleInput(spaced(), '\x02c');
-    expect(shell.effects).toEqual([{ type: 'shell', slot: 0 }]);
+    expect(shell.effects).toEqual([{ type: 'shell', slot: 0, tab: 'first' }]);
     expect(shell.state.view).toBeUndefined();
     // 사이드바 고르기(↑↓)는 스페이스 화면에 그대로 있는다
     expect(handleInput(spaced(), '\x02\x1b[B').state.view).toBe('space');

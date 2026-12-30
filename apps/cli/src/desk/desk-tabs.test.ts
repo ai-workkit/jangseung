@@ -9,7 +9,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { loadDeskLayout, saveDeskLayout } from './config';
 import { DeskApp, type DeskAppOptions, type DeskClient, type DeskIo, type ShellPty, type SpawnShell } from './desk';
 import { PaneTerminal } from './pane';
-import { stripAnsi } from './screen';
+import { placePanes, stripAnsi, tabBarShown } from './screen';
+import { CLOSE_TAB, tabBarLayout } from './tab-bar';
+import { handleInput } from './keys';
+import type { DeskPlan } from './plans';
+import type { SavedTab, TabsSnapshot } from './tabs';
+import type { DeskTabsStore } from './tabs-store';
 import { allPanes, allSlots, spaceTabs } from './tabs';
 import { createTabsStore, TABS_FILE } from './tabs-store';
 import type { DeskItem, DeskTerminalMessage } from './types';
@@ -41,14 +46,25 @@ class FakeClient {
     this.items = [...this.items, item('new')];
     return { session: { id: 'new' }, routing: { backend: 'claude-code' }, terminal: { opened: true, pasted: true } };
   }
-  async open() {}
+  opened: string[] = [];
+  /** 통로를 끊는다(재연결 시험) */
+  fail: Array<{ id: string; reject: (error: Error) => void }> = [];
+  async open(id: string) {
+    this.opened.push(id);
+  }
   async resize() {}
+  async stop() {}
+  async resume() {}
+  async boot() {}
   async input(id: string, data: string) {
     this.inputs.push({ id, data });
   }
   stream(ids: readonly string[], on: (id: string, message: DeskTerminalMessage) => void, signal: AbortSignal): Promise<void> {
     this.streams.push({ id: ids[0]!, send: (message) => on(ids[0]!, message), signal });
-    return new Promise((resolve) => signal.addEventListener('abort', () => resolve()));
+    return new Promise((resolve, reject) => {
+      this.fail.push({ id: ids[0]!, reject });
+      signal.addEventListener('abort', () => resolve());
+    });
   }
   live(id: string) {
     return this.streams.filter((stream) => stream.id === id && !stream.signal.aborted);
@@ -61,8 +77,10 @@ class FakeIo implements DeskIo {
   write(text: string) {
     this.out += text;
   }
+  cols = 120;
+  rows = 30;
   size() {
-    return { cols: 120, rows: 30 };
+    return { cols: this.cols, rows: this.rows };
   }
   onInput(listener: (chunk: string) => void) {
     this.#input = listener;
@@ -371,5 +389,327 @@ describe('desk의 탭: 메모', () => {
     // 탭 줄은 이름을 20칸에서 자르므로 앞부분도 남지 않아야 한다
     expect(JSON.stringify(saved)).not.toContain(secret.slice(0, 12));
     expect(JSON.stringify(saved)).toContain('2 ');
+  });
+});
+
+const ROW = { dir: 'row', ratio: 0.5, a: 'pane', b: 'pane' } as const;
+const saved = (id: string, patch: Partial<SavedTab> = {}): SavedTab => ({ id, space: 'shop', grid: 'pane', slots: [undefined], focus: 0, zoom: false, ...patch });
+
+/** 저장해 둔 탭으로 시작하는 저장소. 저장한 것은 last에 남는다 */
+function preloaded(tabs: SavedTab[], tab = tabs[0]!.id) {
+  const store: DeskTabsStore & { last?: TabsSnapshot } = {
+    load: () => ({ tabs: { tabs, tab, lastTab: [] }, notices: [] }),
+    remember: () => {},
+    save: (snapshot) => {
+      store.last = snapshot;
+    },
+  };
+  return store;
+}
+
+const barX = (ctx: ReturnType<typeof start>) => (ctx.app.state.sidebarHidden ? 0 : placePanes(ctx.io.cols, ctx.io.rows, ctx.app.state).sidebar.w + 1);
+const barOf = (ctx: ReturnType<typeof start>) => tabBarLayout(ctx.app.state, barX(ctx), ctx.io.cols - barX(ctx));
+const click = (ctx: ReturnType<typeof start>, x: number, y: number) => {
+  ctx.io.press(x, y);
+  ctx.io.press(x, y, true);
+};
+const NAMES = ['api', 'front', 'backend work', 'database migration', 'docs'];
+const named = (count: number) => Array.from({ length: count }, (_, at) => saved(`t${at}`, { name: NAMES[at % NAMES.length]! }));
+
+describe('desk의 탭: 넘친 탭 줄의 클릭', () => {
+  it('80×24, 긴 이름 탭 5개: 고르지 않은 탭을 눌렀다 떼면 그 탭으로 가고 차례는 그대로다', async () => {
+    const store = preloaded(named(5));
+    const ctx = start([item('a')], { tabsStore: store });
+    ctx.io.cols = 80;
+    ctx.io.rows = 24;
+    ctx.app.state.view = undefined;
+    const spot = barOf(ctx).spots.find((entry) => entry.id === 't2')!;
+    click(ctx, spot.x + spot.width - 2, 1);
+    await wait();
+    expect(ctx.app.state.tab).toBe('t2');
+    expect(ctx.app.state.tabs.map((tab) => tab.id)).toEqual(['t0', 't1', 't2', 't3', 't4']);
+  });
+
+  it('폭 30~93, 탭 3~12: 좌표가 움직이지 않은 클릭은 차례를 바꾸지 않는다', () => {
+    for (let count = 3; count <= 12; count++) {
+      const ctx = start([item('a')], { tabsStore: preloaded(named(count)) });
+      ctx.app.state.view = undefined;
+      const order = ctx.app.state.tabs.map((tab) => tab.id);
+      for (let cols = 30; cols <= 93; cols++) {
+        ctx.io.cols = cols;
+        if (!tabBarShown(ctx.app.state)) continue;
+        for (const pick of [0, -1]) {
+          for (const where of ['first', 'middle', 'last'] as const) {
+            // 누를 때마다 줄이 다시 놓이므로 자리를 새로 읽는다
+            const spot = barOf(ctx).spots.at(pick);
+            if (!spot) continue;
+            const x = spot.x + { first: 0, middle: Math.floor(spot.width / 2), last: spot.width - 1 }[where];
+            // 닫기 [x] 자리는 누르면 탭이 없어지므로 뺀다
+            if (x >= cols || (spot.close !== undefined && x >= spot.close && x < spot.close + CLOSE_TAB.length)) continue;
+            click(ctx, x, 1);
+            // 이름 입력이 열렸으면 닫는다
+            if (ctx.app.state.tabName) ctx.io.type('\x03');
+            expect([count, cols, x, ctx.app.state.tabs.map((tab) => tab.id).join()]).toEqual([count, cols, x, order.join()]);
+          }
+        }
+      }
+    }
+  }, 60_000);
+});
+
+describe('desk의 탭: 닫기 확인 줄', () => {
+  it('80열에서 질문은 한 번이고 「y 닫기」가 보인다', async () => {
+    const ctx = start([item('a')], { tabsStore: preloaded([saved('t0', { name: '가'.repeat(64) })]) });
+    ctx.io.cols = 80;
+    await ctx.keys('\x02c');
+    ctx.io.out = '';
+    await ctx.keys('\x02X');
+    const screen = stripAnsi(ctx.io.out);
+    const line = screen.slice(screen.lastIndexOf('‹'));
+    expect(line).toContain('y 닫기');
+    expect(line.split('탭을 닫을까요?')).toHaveLength(2);
+  });
+});
+
+describe('desk의 탭: 탭 줄 마우스는 앞글쇠를 남기지 않는다', () => {
+  const inCopy = async () => {
+    const ctx = start([item('a')]);
+    await ctx.keys('\x02c', '\x02T', '\x02c', '\x02[');
+    expect(ctx.app.state.copy).toBeDefined();
+    return ctx;
+  };
+  const oneChunk = (ctx: ReturnType<typeof start>, x: number, y: number) => ctx.io.type(`\x1b[<0;${x + 1};${y + 1}M\x1b[<0;${x + 1};${y + 1}m`);
+
+  it('복사 모드의 「+ 탭」은 새 탭을 만든다', async () => {
+    const ctx = await inCopy();
+    oneChunk(ctx, 117, 0);
+    await wait();
+    expect(ctx.app.state.tabs).toHaveLength(3);
+    expect(ctx.app.state.prefix).toBe(false);
+    expect(ctx.app.state.copy).toBeUndefined();
+  });
+
+  it('복사 모드의 닫기는 묻는다', async () => {
+    const ctx = await inCopy();
+    oneChunk(ctx, barOf(ctx).spots.find((spot) => spot.close !== undefined)!.close!, 1);
+    await wait();
+    expect(ctx.app.state.confirm?.action).toBe('tab');
+    expect(ctx.app.state.prefix).toBe(false);
+    expect(ctx.app.state.copy).toBeUndefined();
+    await ctx.keys('n');
+  });
+
+  it('복사 모드의 고른 탭 다시 누르기는 이름을 붙인다', async () => {
+    const ctx = await inCopy();
+    oneChunk(ctx, barOf(ctx).spots.find((spot) => spot.id === ctx.app.state.tab)!.x + 1, 1);
+    await wait();
+    expect(ctx.app.state.tabName?.id).toBe(ctx.app.state.tab);
+    expect(ctx.app.state.prefix).toBe(false);
+    expect(ctx.app.state.copy).toBeUndefined();
+  });
+});
+
+describe('desk의 탭: 살아 있는 셸은 확인 없이 덮이지 않는다', () => {
+  it('셸 열기와 탭 바꾸기가 한 조각으로 와도 다른 탭의 셸은 남는다', async () => {
+    const ctx = start();
+    await ctx.keys('\x02c', '\x02T');
+    const second = ctx.app.state.tab;
+    await ctx.keys('\x02c\x02\t');
+    expect(ctx.shells.map((shell) => shell.killed)).toEqual([false, false]);
+    expect(ctx.app.state.tab).not.toBe(second);
+    expect(ctx.app.state.slots[0]).toBe('shell:1');
+    expect(allPanes(ctx.app.state).find((entry) => entry.tab.id === second)!.panes.slots[0]).toBe('shell:2');
+    // 가려진 채 연 셸도 출력을 받는다
+    ctx.shells[1]!.emit('born-hidden\r\n');
+    await wait();
+    ctx.io.out = '';
+    await ctx.keys('\x02\t');
+    expect(await ctx.screen()).toContain('born-hidden');
+  });
+
+  it('셸 열기 두 번이 한 조각으로 와도 앞의 셸을 덮지 않는다', async () => {
+    const ctx = start();
+    await ctx.keys('\x02c\x02c');
+    expect(ctx.shells).toHaveLength(1);
+    expect(ctx.shells[0]!.killed).toBe(false);
+  });
+});
+
+describe('desk의 탭: 가려진 것의 상한', () => {
+  it('가려진 세션의 해석기와 통로는 12개까지다', async () => {
+    const ids = Array.from({ length: 16 }, (_, at) => `s${at}`);
+    const tabs = Array.from({ length: 8 }, (_, at) => saved(`t${at}`, { grid: ROW, slots: [ids[at * 2], ids[at * 2 + 1]] }));
+    const ctx = start(ids.map((id) => item(id)), { tabsStore: preloaded(tabs) });
+    for (let at = 1; at < 8; at++) await ctx.keys('\x02\t');
+    // 보이는 2개와 가려진 12개
+    expect(ids.filter((id) => ctx.client.live(id).length > 0)).toHaveLength(14);
+    expect(ctx.client.live('s0')).toHaveLength(0);
+    expect(ctx.client.live('s2')).toHaveLength(1);
+  });
+
+  it('셸은 모든 탭을 합쳐 16개까지다', async () => {
+    const tabs = Array.from({ length: 17 }, (_, at) => saved(`t${at}`, { space: at < 12 ? 'shop' : 'blog' }));
+    const ctx = start([item('a')], { tabsStore: preloaded(tabs) });
+    for (let at = 0; at < 12; at++) await ctx.keys('\x02c', '\x02\t');
+    for (let at = 12; at < 17; at++) {
+      ctx.app.state.message = undefined;
+      const chosen = ctx.app.state.tabs[at]!.id;
+      ctx.app.state.parked.push({ id: ctx.app.state.tab, panes: { grid: 'pane', slots: [...ctx.app.state.slots], focus: 0, zoom: false } });
+      ctx.app.state.tab = chosen;
+      ctx.app.state.slots = [undefined, undefined, undefined, undefined];
+      ctx.app.state.parked = ctx.app.state.parked.filter((entry) => entry.id !== chosen);
+      await ctx.keys('\x02c');
+    }
+    expect(ctx.shells).toHaveLength(16);
+    expect(ctx.app.state.message).toContain('16개까지');
+  });
+
+  it('세션의 밀린 출력이 16MiB를 넘으면 통로를 다시 연다', async () => {
+    const ctx = start();
+    await ctx.keys(OPEN);
+    const before = ctx.client.streams.length;
+    ctx.client.live('a')[0]!.send({ kind: 'data', data: Buffer.alloc(17 * 1024 * 1024, 'a').toString('base64') });
+    await wait();
+    expect(ctx.client.streams.length).toBe(before + 1);
+    expect(ctx.client.live('a')).toHaveLength(1);
+  }, 30_000);
+});
+
+describe('desk의 탭: 여러 칸을 채우는 길과 지우기는 다른 탭의 자리를 뺀다', () => {
+  const elsewhere = (ctx: ReturnType<typeof start>) => ctx.sessions().slice().sort();
+
+  it('작업 나누기의 나란히 열기', async () => {
+    const plan: DeskPlan = { id: 'p1', projectId: 'p1', request: '나누기', status: 'running', createdAt: '2026-10-23T00:00:00Z', lanes: ['a', 'b'].map((id) => ({ id: `lane-${id}`, sessionId: id, paths: [], status: 'running' as const, tasks: [{ id, title: id, dependsOn: [], status: 'running' as const }] })) };
+    const ctx = start();
+    Object.assign(ctx.client, { plans: async () => [plan], plan: async () => plan });
+    await ctx.keys(OPEN, '\x02T', '\x02t');
+    await ctx.keys('\r');
+    await ctx.keys('g');
+    expect(ctx.app.state.slots.slice(0, 2)).toEqual(['a', 'b']);
+    expect(elsewhere(ctx)).toEqual(['a', 'b']);
+  });
+
+  it('여러 AI 비교의 나란히 열기', async () => {
+    const member = (sessionId: string) => ({ sessionId, backend: 'claude-code', label: '기본', provider: 'claude-code', status: 'done' });
+    const fleet = { id: 'f1', projectId: 'p1', projectName: 'shop', request: '검색', createdAt: '2026-10-23T00:00:00Z', members: [member('a'), member('b')] };
+    const ctx = start();
+    Object.assign(ctx.client, { fleets: async () => [fleet], fleet: async () => fleet });
+    await ctx.keys(OPEN, '\x02T', '\x02f');
+    await ctx.keys('\r');
+    await ctx.keys('a');
+    expect(ctx.app.state.slots.slice(0, 2)).toEqual(['a', 'b']);
+    expect(elsewhere(ctx)).toEqual(['a', 'b']);
+  });
+
+  it('세션 삭제', async () => {
+    const ctx = start();
+    const snapshot = { id: 'a', status: 'ready', running: false, checkpoints: [], repository: { remote: 'r', base: 'main', branch: 'b', canCreatePullRequest: false } };
+    Object.assign(ctx.client, { session: async () => snapshot, deleteSession: async () => {} });
+    await ctx.keys(OPEN, '\x02T', '\x02i');
+    ctx.client.items = [item('b')];
+    await ctx.keys('D', 'y', 'y');
+    expect(elsewhere(ctx)).toEqual([]);
+  });
+});
+
+describe('desk의 탭: 가려진 세션', () => {
+  it('통로가 끊기면 가려져 있어도 다시 붙는다', async () => {
+    const ctx = start([item('a')]);
+    await ctx.keys(OPEN, '\x02T');
+    ctx.client.fail.at(-1)!.reject(new Error('끊김'));
+    await wait(2200);
+    expect(ctx.client.live('a')).toHaveLength(2);
+    expect(ctx.client.streams).toHaveLength(2);
+  });
+
+  it('이어서 작업한 세션은 가려져 있어도 켜지면 다시 연다', async () => {
+    const stopped = { ...item('a'), state: 'stopped' as const };
+    const ctx = start([stopped]);
+    await ctx.keys(OPEN, '\x02r', 'y', '\x02T');
+    const before = ctx.client.opened.length;
+    ctx.client.items = [item('a')];
+    await wait(1700);
+    await ctx.keys('\x02\t');
+    expect(ctx.client.opened.length).toBe(before + 1);
+  });
+
+  it('가려진 칸의 출력으로는 다시 그리지 않는다', async () => {
+    const ctx = start();
+    await ctx.keys('\x02c', '\x02T');
+    await wait(100);
+    ctx.io.out = '';
+    ctx.shells[0]!.emit('quiet\r\n');
+    await wait(100);
+    expect(ctx.io.out).toBe('');
+  });
+});
+
+describe('desk의 탭: 화면 전환과 입력', () => {
+  it('탭을 바꾸면 그 칸의 복사 모드가 끝난다', async () => {
+    const ctx = start();
+    await ctx.keys('\x02c', '\x02T', '\x02c', '\x02[');
+    const exit = vi.spyOn(PaneTerminal.prototype, 'exitCopy');
+    const other = barOf(ctx).spots.find((spot) => spot.id !== ctx.app.state.tab)!;
+    click(ctx, other.x + 1, 1);
+    await wait();
+    expect(ctx.app.state.copy).toBeUndefined();
+    expect(exit).toHaveBeenCalled();
+  });
+
+  it('이름을 쓰는 동안의 마우스는 버린다', async () => {
+    const ctx = start();
+    await ctx.keys('\x02c', '\x02T', '\x02N');
+    const effects = handleInput(ctx.app.state, '\x1b[<0;40;2M').effects;
+    expect(effects).toEqual([]);
+    await ctx.keys('\x03');
+  });
+
+  it('이름을 쓰는 동안 고른 칸의 벨은 보고 있지 않은 것으로 쳐 밖 터미널로 잇는다', async () => {
+    const ctx = start([item('a')], { notify: true });
+    await ctx.keys(OPEN);
+    await wait(600);
+    const ring = async () => {
+      ctx.io.out = '';
+      ctx.client.live('a')[0]!.send({ kind: 'data', data: Buffer.from('\x07').toString('base64') });
+      await wait();
+      return ctx.io.out.split('\x07').length - 1;
+    };
+    expect(await ring()).toBe(0);
+    await ctx.keys('\x02N');
+    expect(await ring()).toBe(1);
+  });
+
+  it('카드 화면을 열었다 닫으면, 고른 세션이 다른 스페이스였어도 보던 탭이다', async () => {
+    const ctx = start([item('a'), item('x', 'blog')]);
+    await ctx.keys(OPEN);
+    const here = ctx.app.state.tab;
+    ctx.app.state.selected = 1;
+    await ctx.keys('\x02w');
+    await ctx.keys('\x02w');
+    expect(ctx.app.state.tab).toBe(here);
+    expect(ctx.app.state.tabs).toHaveLength(1);
+  });
+
+  it('탭을 닫으면 그 탭의 활동 기록 상태도 지운다', async () => {
+    const ctx = start();
+    await ctx.keys('\x02T');
+    ctx.app.state.slots[0] = 'pin:a:main';
+    ctx.app.state.pins = { 'pin:a:main': { session: 'a', agent: 'main', offset: 0 } as never };
+    await ctx.keys('\x02X', 'y');
+    expect(ctx.app.state.pins).toBeUndefined();
+  });
+
+  it('옮긴 탭 차례를 저장한다', async () => {
+    const store = preloaded([saved('t0'), saved('t1')]);
+    const ctx = start([item('a')], { tabsStore: store });
+    await ctx.keys('\x02>');
+    expect(store.last!.tabs.map((tab) => tab.id)).toEqual(['t1', 't0']);
+  });
+
+  it('켤 때 고른 탭의 고른 칸이 비어 있어도 다른 스페이스의 세션을 고르지 않는다', async () => {
+    const tabs = [saved('t0', { grid: ROW, slots: [undefined, 'a'] }), saved('t1', { space: 'blog' })];
+    const ctx = start([{ ...item('x', 'blog'), state: 'error' }, item('a'), item('b')], { tabsStore: preloaded(tabs) });
+    await ctx.keys(OPEN);
+    expect(ctx.app.state.tab).toBe('t0');
   });
 });

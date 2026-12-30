@@ -12,7 +12,8 @@ import { statusMark } from './widgets';
 export const PLUS_TAB = '+ 탭';
 /** 고른 탭의 닫기. 상태 기호 「×」(실패, 사이드바와 같다)와 색 없이도 갈라지게 대괄호를 두른다 */
 export const CLOSE_TAB = '[x]';
-const NAME_WIDTH = 20;
+/** 탭 줄과 닫기 확인에서 이름을 자르는 폭 */
+export const TAB_NAME_WIDTH = 20;
 
 /** 칸 화면인가(본문을 덮은 화면이 없다). 「+ 탭」과 탭 마우스는 여기서만 있다 */
 export function paneScreen(state: DeskState): boolean {
@@ -37,7 +38,7 @@ function entries(state: DeskState): Entry[] {
     .map(({ tab, panes }, at) => {
       const status = tabStatus(state.items, unseen, flagged, panes);
       const current = tab.id === state.tab;
-      const label = tab.name ? `${at + 1} ${clipWords(tab.name, NAME_WIDTH)}` : `${at + 1}`;
+      const label = tab.name ? `${at + 1} ${clipWords(tab.name, TAB_NAME_WIDTH)}` : `${at + 1}`;
       // 빈칸 + (점 빈칸) + 이름 + (!) + (고른 탭의 ' [x]') + 빈칸
       const width = 1 + (status.badge ? 2 : 0) + stringWidth(label) + (status.flagged ? 1 : 0) + (current ? CLOSE_TAB.length + 1 : 0) + 1;
       return { id: tab.id, label, status, current, width };

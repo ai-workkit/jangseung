@@ -154,8 +154,8 @@ export function closeTab(state: DeskState, id: string): DeskState {
     const neighbor = siblings[at + 1] ?? siblings[at - 1];
     if (neighbor) next = showTab(state, neighbor.id);
     else {
-      // 자리를 먼저 비워야 상한(12)에 걸리지 않는다
-      const made = createTab({ ...state, tabs: state.tabs.map((entry) => (entry.id === id ? { ...entry, space: '\0closing' } : entry)) }, tab.space);
+      // 옆 탭이 없으면 그 스페이스의 탭은 이것 하나라 상한에 걸리지 않는다
+      const made = createTab(state, tab.space);
       if ('error' in made) return state;
       next = showTab(made.state, made.id);
     }
@@ -209,7 +209,8 @@ export function removeSessions(state: DeskState, ids: ReadonlySet<string>): Desk
 /** 목록에서 사라진 스페이스에 셸이 든 탭이 있으면(고른 탭이 아닐 때) 지금 스페이스의 끝으로 옮긴다. 살아 있는 셸에는 늘 갈 수 있다 */
 export function adoptOrphanTabs(state: DeskState): DeskState {
   const spaces = new Set(deskSessions(state.items).map((item) => item.projectName));
-  const orphans = state.tabs.filter((tab) => tab.id !== state.tab && !spaces.has(tab.space) && tab.space !== currentTab(state).space && state.parked.find((entry) => entry.id === tab.id)?.panes.slots.some(isShellId));
+  // 고른 탭은 스페이스 조건에서 빠진다
+  const orphans = state.tabs.filter((tab) => !spaces.has(tab.space) && tab.space !== currentTab(state).space && state.parked.find((entry) => entry.id === tab.id)?.panes.slots.some(isShellId));
   if (orphans.length === 0) return state;
   const here = currentTab(state).space;
   const moved = orphans.map((tab) => ({ ...tab, space: here }));
@@ -312,8 +313,9 @@ export function placeQuietly(state: DeskState, id: string, space: string, prefer
     const panes = state.parked.find((entry) => entry.id === target.id)!.panes;
     const leaves = leafCount(panes.grid);
     const slots = [...panes.slots];
-    let slot = panes.focus;
-    if (isShellId(slots[slot])) slot = slots.findIndex((value, at) => at < leaves && !isShellId(value));
+    // 보이지 않는 탭이라 빈 칸을 먼저 쓴다. 없으면 고른 칸, 셸이 없는 칸 차례다
+    let slot = slots.findIndex((value, at) => at < leaves && value === undefined);
+    if (slot < 0) slot = isShellId(slots[panes.focus]) ? slots.findIndex((value, at) => at < leaves && !isShellId(value)) : panes.focus;
     if (slot >= 0) {
       slots[slot] = id;
       return { ...state, parked: state.parked.map((entry) => (entry.id === target.id ? { id: target.id, panes: { ...panes, slots, focus: slot } } : entry)) };

@@ -297,7 +297,7 @@ export type Effect =
   /** confirmed: 셸 칸이 남은 채 나가도 된다고 답했다 */
   | { type: 'quit'; confirmed?: boolean }
   /** 고른 칸에 그냥 셸 칸을 연다(#873) */
-  | { type: 'shell'; slot: number }
+  | { type: 'shell'; slot: number; tab: string }
   /** 고른 셸 칸을 스크립트(jangseung exec)에 열고 닫는다. 사람의 키로만 만들어진다 */
   | { type: 'scriptOpen'; slot: number; id: string }
   | { type: 'prompt' }
@@ -657,6 +657,13 @@ export function handleInput(start: DeskState, chunk: string, final = false): { s
   }
   flush();
   return { state: prunePins(state), effects };
+}
+
+/** 마우스가 시키는 탭의 일(새 탭·이름·닫기). 화면 상태와 상관없이 앞글쇠 다음 키의 일을 하고 앞글쇠를 남기지 않는다 */
+export function tabCommand(state: DeskState, key: 'T' | 'N' | 'X'): { state: DeskState; effects: Effect[] } {
+  const effects: Effect[] = [];
+  const next = commandKey({ ...state, copy: undefined, heldPrefix: undefined, prefix: true }, key, effects);
+  return { state: prunePins({ ...next, prefix: false, browsing: false }), effects };
 }
 
 /** 어느 탭의 칸에도 없는 활동 기록 칸의 상태를 지운다 */
@@ -1081,7 +1088,7 @@ function commandKey(start: DeskState, key: string, effects: Effect[]): DeskState
   }
   if (key === 'c') {
     if (isShellId(state.slots[state.focus])) return { ...done, message: SHELL_TAKEN };
-    effects.push({ type: 'shell', slot: state.focus });
+    effects.push({ type: 'shell', slot: state.focus, tab: state.tab });
     return done;
   }
   if (key === 'k') {

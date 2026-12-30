@@ -200,4 +200,76 @@ describe('desk-tabs.json(#2008, ADR-375)', () => {
     expect(() => store().save(snapshot([tab('t1', { slots: ['zz'] })]))).toThrow();
     expect(readFileSync(join(dir, 'desk-state.json'), 'utf8')).toBe(before);
   });
+  it.each([
+    ['지워짐', () => rmSync(join(dir, TABS_FILE))],
+    ['깨짐', () => writeFileSync(join(dir, TABS_FILE), '{ 깨짐')],
+  ])('켜 둔 사이 탭 파일이 %s: 다음 저장에도 바꾸지 않은 탭과 비운 칸이 남는다', (_name, spoil) => {
+    store().save(snapshot(two()));
+    const handle = store();
+    const loaded = handle.load();
+    // 세션이 목록에 없어 t2의 칸을 비운 채 시작했다
+    const held = [loaded.tabs!.tabs[0]!, { ...loaded.tabs!.tabs[1]!, slots: [undefined] }];
+    handle.remember(snapshot(held, 't1'));
+    spoil();
+    handle.save(snapshot(held, 't1'));
+    expect(ids()).toEqual(['t1', 't2']);
+    expect(read().tabs[1].slots).toEqual(['s3']);
+    spoil();
+    handle.save(snapshot([{ ...held[0]!, name: '새 이름' }, held[1]!], 't1'));
+    expect(ids()).toEqual(['t1', 't2']);
+    expect(read().tabs[0].name).toBe('새 이름');
+  });
+
+  it('탭 파일 없이 시작해 저장한 뒤 지워져도 탭이 모두 남는다', () => {
+    const handle = store();
+    handle.load();
+    handle.save(snapshot(two()));
+    rmSync(join(dir, TABS_FILE));
+    handle.save(snapshot(two()));
+    expect(ids()).toEqual(['t1', 't2']);
+  });
+
+  it('두 desk가 같은 세션을 다른 탭에 두면 저장한 파일에는 한 번만 남는다', () => {
+    store().save(snapshot([tab('t1'), tab('t2')]));
+    const one = started();
+    const other = started();
+    one.handle.save(snapshot([tab('t1', { slots: ['s1'] }), tab('t2')]));
+    other.handle.save(snapshot([tab('t1'), tab('t2', { slots: ['s1'] })]));
+    expect(read().tabs.flatMap((entry: any) => entry.slots).filter(Boolean)).toEqual(['s1']);
+  });
+
+  it('옮긴 차례를 저장한다', () => {
+    store().save(snapshot(two()));
+    const { handle } = started();
+    handle.save(snapshot([two()[1]!, two()[0]!], 't1'));
+    expect(ids()).toEqual(['t2', 't1']);
+  });
+
+  const written = (tabs: unknown[], extra: Record<string, unknown> = {}) => JSON.stringify({ version: 1, lastTab: [], mirror: { tab: 'a', now: null, before: null }, tabs, ...extra });
+
+  it('잎이 9개를 넘는 나무는 바로 고르는 배치로 고친다', () => {
+    const balanced = (leaves: number): unknown => (leaves === 1 ? 'pane' : { dir: 'row', ratio: 0.5, a: balanced(Math.ceil(leaves / 2)), b: balanced(Math.floor(leaves / 2)) });
+    writeFileSync(join(dir, TABS_FILE), written([{ id: 'a', space: 'shop', grid: balanced(10), slots: ['s1'], focus: 0, zoom: false }]));
+    expect(store().load().tabs!.tabs[0]!.grid).toBe('pane');
+  });
+
+  it('1MiB를 넘는 파일은 꼴이 맞아도 읽지 않는다', () => {
+    writeFileSync(join(dir, TABS_FILE), written([tab('a')], { pad: 'a'.repeat(1024 * 1024) }));
+    expect(store().load().tabs).toBeUndefined();
+    expect(existsSync(join(dir, `${TABS_FILE}.broken`))).toBe(true);
+  });
+
+  it('읽을 때 탭 이름의 제어 글자를 지운다', () => {
+    writeFileSync(join(dir, TABS_FILE), written([{ ...tab('a'), name: 'x\u001b[31my\u0007' }]));
+    expect(store().load().tabs!.tabs[0]!.name).toBe('x[31my');
+  });
+
+  it('살릴 수 없는 탭이 있으면 원래 파일을 .broken에 복사해 둔다', () => {
+    const text = written([tab('a'), { space: 'shop', slots: ['s7'] }]);
+    writeFileSync(join(dir, TABS_FILE), text);
+    const loaded = store().load();
+    expect(loaded.tabs!.tabs.map((entry) => entry.id)).toEqual(['a']);
+    expect(readFileSync(join(dir, `${TABS_FILE}.broken`), 'utf8')).toBe(text);
+    expect(loaded.notices).toEqual([expect.stringContaining('.broken')]);
+  });
 });
