@@ -63,6 +63,7 @@ pub mod close_run;
 pub mod close_text;
 pub mod check_changes;
 pub mod cleanup;
+mod credential_shapes;
 pub mod create;
 pub mod create_reads;
 pub mod create_run;

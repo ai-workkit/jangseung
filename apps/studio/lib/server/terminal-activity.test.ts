@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ACTIVITY_LIMITS, DONE_SUBAGENT_KEEP_MS, activityLog, activityView, clearActivityLog, newTerminalActivity, noteActivityHook, noteActivityPing, noteCliEnded, noteStatusline, noteToolDenied, noteToolUse, noteTurnEnded, noteTurnStarted, notificationMessage, permissionMessage, toolTarget } from './terminal-activity';
+import { ACTIVITY_LIMITS, DONE_SUBAGENT_KEEP_MS, activityLog, activityView, clearActivityLog, newTerminalActivity, noteActivityHook, noteActivityPing, noteCliEnded, noteStatusline, noteToolDenied, noteToolUse, noteTurnEnded, noteTurnStarted, notificationMessage, permissionMessage, toolTarget, redactTerminalScreen } from './terminal-activity';
 
 // 에이전트가 지금 하는 일·할 일·문맥 창·마지막 답·서브에이전트(#920). 훅 입력에서 만든다
 
@@ -1007,5 +1007,24 @@ describe('카드에 싣는 자유 글의 가림(#1828)', () => {
     expect(state.lastMessage).toBeUndefined();
     noteTurnEnded(state, { last_assistant_message: '가'.repeat(ACTIVITY_LIMITS.rawChars) }, 2);
     expect(state.lastMessage?.startsWith('가')).toBe(true);
+  });
+});
+
+describe('값 모양 가림의 규칙 범위', () => {
+  /** 시험 값은 실행할 때 조각을 이어 만든다 */
+  const body = 'aB3'.repeat(16);
+  const values = [['gh', 'p_', body], ['s', 'k-', body], ['np', 'm_', body], ['glp', 'at-', body]].map((parts) => parts.join(''));
+
+  it('활동 기록과 터미널 화면 저장에 같은 범위를 쓴다', () => {
+    for (const value of values) {
+      for (const before of ['', 'abc', '_', '7']) {
+        const state = newTerminalActivity();
+        noteToolUse(state, { hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_use_id: 't1', tool_input: { command: `echo ${before}${value}` } }, AT);
+        expect(activityView(state)?.now?.target).toBe(`echo ${before}***`);
+        noteTurnEnded(state, { last_assistant_message: `${before}${value}` }, 1);
+        expect(state.lastMessage).toBe(`${before}***`);
+        expect(redactTerminalScreen(`${before}${value}\nnext`, (text) => text)).toBe(`${before}***\nnext`);
+      }
+    }
   });
 });
