@@ -341,3 +341,16 @@ describe('겹치는 여러 줄 값과 잘린 토큰', () => {
     for (const plain of ['npm_config_registry', 'npm_package_version', 'npm_lifecycle_event']) expect(redact(plain)).toBe(plain);
   });
 });
+
+describe('값 모양 가림의 규칙 범위', () => {
+  /** 시험 값은 실행할 때 조각을 이어 만든다 */
+  const body = 'aB3'.repeat(16);
+  const values = [['gh', 'p_', body], ['s', 'k-', body], ['np', 'm_', body], ['glp', 'at-', body], ['gh', 'p_', body.slice(0, 9)]].map((parts) => parts.join(''));
+
+  it('메모 글에도 같은 범위를 쓴다', () => {
+    const redact = createNoteRedactor({});
+    for (const value of values) {
+      for (const before of ['', 'abc', '_', '7']) expect(redact(`${before}${value} end`), before).toBe(`${before}*** end`);
+    }
+  });
+});

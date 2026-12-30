@@ -7,7 +7,7 @@
  */
 import { redactCredentials } from '@jangseung/agent';
 import { MIN_SECRET_LENGTH, parseDotenv, Redactor, stripAnsi } from '@jangseung/sandbox';
-import { redactCredentialShapes, redactPrivateKeys } from '@jangseung/sandbox/credential-shapes';
+import { redactCredentialShapes, redactCutShapes, redactPrivateKeys } from '@jangseung/sandbox/credential-shapes';
 import { pickDataPathIn } from '@jangseung/spec/data-dirs';
 import { readEnv } from '@jangseung/spec/env';
 import { randomBytes } from 'node:crypto';
@@ -77,9 +77,6 @@ export type NoteRedact = (text: string, rows?: number) => string | undefined;
 /** 값이 비밀이라고 이름이 말하는 환경 변수. 경로를 담는 이름은 뺀다 */
 const SECRET_ENV_NAME = /password|passwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|credential|auth|^(?:JANGSEUNG|B_STUDIO)_SECRET_/i;
 const PATH_ENV_NAME = /(?:^|_)(?:PWD|SOCK|PATH|FILE|DIR|HOME)$/i;
-/** 앞부분만 남은 토큰(서버나 CLI가 줄을 잘랐다). 접두가 뚜렷한 것만, 짧아도 가린다 */
-const CUT_SHAPES = /\b(?:gh[pousr]_|github_pat_|sk-ant-|sk_live_|sk_test_|xox[baprs]-|AKIA)[A-Za-z0-9_-]{4,}|\bglpat-[A-Za-z0-9_-]{4,}|\bnpm_[A-Za-z0-9]{8,}(?![A-Za-z0-9_])/g;
-
 const escapeRegExp = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /**
@@ -222,7 +219,7 @@ export function createNoteRedactor(env: NodeJS.ProcessEnv, options: { appRoot?: 
       const unmasked = homes.reduce((value, dir) => value.split(dir).join('~'), values.redact(lined));
       if (hasSplitSecret(original, unmasked, split, reach, visibleFrom)) return undefined;
       let result = redactCredentials(values.redact(lined));
-      result = redactCredentialShapes(result).replace(CUT_SHAPES, '***');
+      result = redactCutShapes(redactCredentialShapes(result));
       result = machine(home(result));
       // 짝 없는 키 표시는 남길 부분에서만 본다
       return /PRIVATE KEY-----/.test(result.split('\n').slice(-(total - visibleFrom)).join('\n')) ? undefined : result;

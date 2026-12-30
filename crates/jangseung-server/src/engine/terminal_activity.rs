@@ -18,6 +18,7 @@ use jangseung_guard::js_json::{object, JsObject, JsValue};
 use regex::Regex;
 
 use super::cleanup::iso_from_millis;
+use super::credential_shapes;
 
 /// 대상 한 줄의 상한
 const TARGET_CHARS: usize = 120;
@@ -276,31 +277,6 @@ fn raw_target(tool: &str, input: Option<&JsValue>, cwd: Option<&str>) -> Option<
 
 // ───────────────────────── 가림 ─────────────────────────
 
-fn credential_patterns() -> &'static Vec<(Regex, &'static str)> {
-    static PATTERNS: OnceLock<Vec<(Regex, &'static str)>> = OnceLock::new();
-    PATTERNS.get_or_init(|| {
-        // JS의 `\b`는 ASCII 낱말 경계다(`(?-u:\b)`). JS의 `\s`는 Rust의 `\s`(유니코드 White_Space)와 다르다(JS는 U+FEFF를 넣고 U+0085를 뺀다): 같은 집합을 직접 쓴다.
-        // 순서도 Node의 `CREDENTIAL_PATTERNS`와 같다
-        const JS_WS: &str = r"[\t\n\x0B\x0C\r \x{A0}\x{1680}\x{2000}-\x{200A}\x{2028}\x{2029}\x{202F}\x{205F}\x{3000}\x{FEFF}]";
-        let bearer = format!(r"(?i)(?-u:\b)Bearer{JS_WS}+[A-Za-z0-9._~+/=-]{{8,}}");
-        let header = format!(r"(?i)(?-u:\b)(authorization|x-api-key|api-key|proxy-authorization)({JS_WS}*[:=]{JS_WS}*)[^\r\n]+");
-        let table: [(&str, &str); 11] = [
-            (r"(?s)-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|\z)", "[개인 키 가림]"),
-            (r"(?-u:\b)AKIA[0-9A-Z]{16}(?-u:\b)", "***"),
-            (r"(?-u:\b)gh[pousr]_[A-Za-z0-9]{20,}", "***"),
-            (r"(?-u:\b)github_pat_[A-Za-z0-9_]{20,}", "***"),
-            (r"(?-u:\b)xox[baprs]-[A-Za-z0-9-]{10,}", "***"),
-            (r"(?-u:\b)sk-[A-Za-z0-9_-]{16,}", "***"),
-            (r"(?-u:\b)sk_(?:live|test)_[A-Za-z0-9]{12,}", "***"),
-            (r"(?-u:\b)AIza[0-9A-Za-z_-]{30,}", "***"),
-            (r"(?-u:\b)eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,}", "***"),
-            (&bearer, "Bearer ***"),
-            (&header, "${1}${2}***"),
-        ];
-        table.iter().map(|(pattern, replacement)| (Regex::new(pattern).expect("자격 증명 정규식"), *replacement)).collect()
-    })
-}
-
 fn secret_name() -> &'static Regex {
     static NAME: OnceLock<Regex> = OnceLock::new();
     NAME.get_or_init(|| Regex::new(r"(?i)password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|credential|auth").expect("비밀 이름 정규식"))
@@ -391,10 +367,8 @@ fn scrub(raw: &str) -> Option<String> {
     // 세션이 아는 비밀 값 가림(`sandbox.redact`)은 비밀 값을 쥔 세션만 필요하다. 이 엔진의 세션은 쥐지 않는다(부른 쪽이 쥔 세션을 거른다).
     // 저장소의 기본 가림(주소 속 계정 정보)
     result = jangseung_guard::checkpoint_git::redact_credentials(&result);
-    for (pattern, replacement) in credential_patterns() {
-        result = pattern.replace_all(&result, *replacement).into_owned();
-    }
-    result = redact_assignments(&result);
+    result = credential_shapes::redact_early(&result);
+    result = credential_shapes::redact_late(&redact_assignments(&result));
     if result.contains("PRIVATE KEY-----") {
         return None;
     }

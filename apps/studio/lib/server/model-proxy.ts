@@ -1,5 +1,6 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { AgentUsage } from '@jangseung/agent';
+import { redactModelKeys } from '@jangseung/sandbox/credential-shapes';
 import {
   MODEL_PROXY_MAX_REQUEST_BYTES,
   MODEL_PROXY_MAX_RESPONSE_BYTES,
@@ -127,7 +128,7 @@ function addTally(map: Map<string, UsageTally>, key: string, usage: AgentUsage):
 export function redactSecrets(text: string, key: string | undefined): string {
   let out = text;
   if (key) out = out.split(key).join(REDACTED);
-  return out.replace(/\bsk-[A-Za-z0-9_-]{12,}/g, REDACTED);
+  return redactModelKeys(out, REDACTED);
 }
 
 function errorResponse(status: number, type: string, message: string, extra: Record<string, string> = {}): Response {
