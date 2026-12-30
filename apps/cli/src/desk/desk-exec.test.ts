@@ -71,6 +71,8 @@ class MarkedShell implements ShellPty {
     if (data.endsWith('\r')) this.behavior(data.slice(0, -1), this);
   }
   resize() {}
+  pause() {}
+  resume() {}
   kill() {
     this.killed = true;
   }

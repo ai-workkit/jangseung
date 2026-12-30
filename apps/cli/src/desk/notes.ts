@@ -329,6 +329,7 @@ export function screenKind(state: DeskState): string {
   if (state.requirements) return '요구사항·문서';
   if (state.prompt) return '새 요청';
   if (state.rename) return '이름 바꾸기';
+  if (state.tabName) return '탭 이름';
   if (state.confirm) return '확인 창';
   if (state.inside) return state.inside.depth === 2 ? '활동 기록' : '에이전트 안';
   if (state.tree) return '에이전트 나무';

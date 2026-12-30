@@ -135,7 +135,7 @@ export function openableMembers(fleet: DeskFleet): DeskFleetMember[] {
  * 참가자 세션을 칸에 나란히 놓는다. 참가자 수에 맞게 칸 수(1·2·4)를 늘리고, 셸 칸은 그 자리에 둔 채 나머지 칸에 놓는다.
  * 다른 세션 칸은 비운다(세션은 계속 돈다). 자리가 모자라면 까닭을 돌려준다
  */
-export function placeMembers(desk: { layout: PaneLayout; focus: number; slots: ReadonlyArray<string | undefined> }, ids: readonly string[]): { layout: PaneLayout; focus: number; slots: Array<string | undefined> } | { error: string } {
+export function placeMembers(desk: { layout: number; focus: number; slots: ReadonlyArray<string | undefined> }, ids: readonly string[]): { layout: PaneLayout; focus: number; slots: Array<string | undefined> } | { error: string } {
   for (const layout of [1, 2, 4] as const) {
     const free = desk.slots.map((id, slot) => (slot < layout && !isShellId(id) ? slot : -1)).filter((slot) => slot >= 0);
     if (free.length < ids.length) continue;

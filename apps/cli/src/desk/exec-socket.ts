@@ -43,6 +43,8 @@ export interface ShellInfo {
   /** 사람이 Ctrl-b k로 스크립트에 열어 둔 칸인가 */
   open: boolean;
   state: 'ready' | 'busy' | 'no-integration' | 'ended';
+  /** 그 셸이 있는 탭(스페이스 안 번호). 고른 탭의 셸도 적는다 */
+  tab?: { number: number; name?: string; space?: string };
 }
 
 /** 서버가 부르는 desk 쪽. 판정은 모두 이 안에서 한다 */

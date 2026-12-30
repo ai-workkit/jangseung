@@ -31,6 +31,7 @@
  * 그 화면이 받고(changes.ts), 앞글쇠 다음 다른 화면 키는 지금 변경을 닫고 그 일을 한다. 앞글쇠 다음 d는 닫는다
  * 메모(#1982, 앞글쇠 다음 b)는 어느 화면에서든 그 화면을 닫지 않고 아래 줄에 한 줄 입력을 연다. 열려 있는 동안 키·붙여넣기·마우스는 칸으로 가지 않는다.
  * 앞글쇠를 화면이 받는 곳(설정·기록·세션 자세히·요구사항·도움말·입력 줄·복사 모드)에서는 앞글쇠를 잠시 들고 있다가, b가 아니면 앞글쇠와 그 키를 그 화면에 그대로 넘긴다
+ * 탭(ADR-375, 앞글쇠 다음): T 새 탭, Tab·Shift-Tab 다음·앞 탭, N 이름, < > 옮기기, X 닫기, O 고른 세션을 지금 탭으로. 탭은 스페이스에 딸린다(tabs.ts)
  */
 import { openAgentTree, treeKey, type AgentTreeState } from './agent-tree';
 import { needsYou, passed, staleFailure } from './cards';
@@ -43,7 +44,7 @@ import type { KittyImages } from './kitty';
 import { openPlans, plansKey, plansPaste, type PlansEffect, type PlansState } from './plans';
 import { openRecords, recordsKey, type RecordsLoad, type RecordsState } from './records';
 import { detailKey, openDetail, type DetailAction, type DetailState } from './session-detail';
-import type { PaneLayout } from './screen';
+import { gridFor, presetOf, PRESET_GRIDS, type PaneGrid, type PaneLayout } from './screen';
 import { openRuntime, runtimeKey, runtimePaste, type RuntimeEffect, type RuntimeState } from './runtime';
 import { requirementsKey, requirementsPaste, type RequirementsEffect, type RequirementsState } from './requirements';
 import { openSettings, settingsKey, settingsPaste, type SettingsEffect, type SettingsState } from './settings';
@@ -51,7 +52,10 @@ import { byUrgency, deskSessions, deskSpaces, endedLongAgo, sideAgents, sideSpac
 import { openSwitcher, switcherKey, switcherPaste, type SwitcherState } from './switcher';
 import type { Sprite } from './sprite';
 import type { Theme } from './theme';
+import { allSlots, allPanes, bringSession, createTab, currentTab, cycleTab, isShellId, moveTab, openSession, renameTab, showSpace, showTab, SLOT_COUNT, type LastTab, type TabMeta, type TabPanes } from './tabs';
 import type { DeskAccountLimits, DeskItem, DeskLimits, DeskSpend } from './types';
+
+export { isShellId, SHELL_ID, SLOT_COUNT } from './tabs';
 
 export const PREFIX = '\x02';
 const ESC = '\x1b';
@@ -72,15 +76,9 @@ const INCOMPLETE_ESCAPE = /^\x1b(\[[0-9;?<=>]*[ -/]*|O)?$/;
 /** SGR 마우스 열: 단추;x;y, 끝 글자 M은 누름(휠·끌기 포함), m은 뗌 */
 const MOUSE = /^\x1b\[<(\d+);(\d+);(\d+)([Mm])/;
 const LAYOUTS: readonly PaneLayout[] = [1, 2, 4];
-/** 칸 자리 수(4칸 배치까지) */
-export const SLOT_COUNT = 4;
-/** 셸 칸의 id 앞부분. 스튜디오 세션 id와 섞이지 않는다(셸 칸은 desk가 직접 든 로컬 셸이다, #873) */
-export const SHELL_ID = 'shell:';
-
-export function isShellId(id: string | undefined): id is string {
-  return id !== undefined && id.startsWith(SHELL_ID);
-}
-
+const SHIFT_TAB = '\x1b[Z';
+/** 앞글쇠 다음 칸·탭을 다루는 키(카드·사용량 화면에서 누르면 칸 화면으로 돌아와서 한다) */
+const PANE_KEY = /^[1-4ozl[xc\r\nTN<>XO\t]$/;
 /** 셸 칸 자리에 다른 것을 열려고 할 때의 안내. 셸 칸은 x와 desk 나가기로만 끝낸다 */
 /** 도움말을 굴리는 키와 그만큼(#945). 쪽은 넉넉히 잡고 그리는 쪽이 끝에 맞춘다 */
 const HELP_PAGE = 10;
@@ -142,8 +140,8 @@ export interface CopyState {
 
 /** 세션 조작을 하기 전에 한 번 묻는다(#864). 멈추면 CLI와 샌드박스가 내려가므로 실수로 누른 키로 하지 않게 한다 */
 export interface ConfirmState {
-  /** quit은 셸 칸이 남은 채 나가기, close는 살아 있는 셸 칸 끝내기(#873) */
-  action: SessionAction | 'quit' | 'close';
+  /** quit은 셸 칸이 남은 채 나가기, close는 살아 있는 셸 칸 끝내기(#873), tab은 무언가 열린 탭 닫기 */
+  action: SessionAction | 'quit' | 'close' | 'tab';
   id: string;
   title: string;
 }
@@ -157,10 +155,25 @@ export interface DeskState {
   items: DeskItem[];
   /** 사이드바에서 고른 항목(deskSessions 순서) */
   selected: number;
-  layout: PaneLayout;
-  /** 칸마다 연 세션 id. 길이는 늘 SLOT_COUNT다 */
+  /** 고른 탭의 칸 수(나무의 잎 수) */
+  layout: number;
+  /** 고른 탭의 칸 나누기. 잎 수가 layout과 다르면 layout의 바로 고르는 배치로 본다(gridFor) */
+  grid: PaneGrid;
+  /** 고른 탭의 칸마다 연 세션 id(칸 순번). 길이는 SLOT_COUNT 이상이고, layout 뒤에는 가려 둔 셸만 남는다 */
   slots: Array<string | undefined>;
   focus: number;
+  /** 고른 탭의 id. 화면의 스페이스는 그 탭의 space다 */
+  tab: string;
+  /** 모든 스페이스의 탭. 배열 차례가 탭 줄의 차례다 */
+  tabs: TabMeta[];
+  /** 고르지 않은 탭의 칸 */
+  parked: Array<{ id: string; panes: TabPanes }>;
+  /** 스페이스마다 마지막에 본 탭 */
+  lastTab: LastTab[];
+  /** 탭 이름을 쓰는 중 */
+  tabName?: { id: string; text: string };
+  /** 스크립트에 열어 둔 셸 칸 id. desk.ts가 채운다(다른 탭의 셸은 칸 머리가 보이지 않아 맨 위 줄에 센다) */
+  openShells?: string[];
   prefix: boolean;
   /** 앞글쇠 뒤 ↑↓로 사이드바를 고르는 중. 이때 다시 누른 Ctrl-b는 칸으로 보내지 않고 새 앞글쇠로 본다(#855) */
   browsing?: boolean;
@@ -274,6 +287,8 @@ export type Effect =
   | { type: 'open'; slot: number; id: string }
   /** 이미 칸에 있는 세션을 다시 골랐다: 터미널이 끝났거나 열지 못했으면 다시 연다 */
   | { type: 'reopen'; id: string }
+  /** 탭 닫기. 무언가 열려 있으면 desk가 한 번 묻는다(confirmed면 닫는다) */
+  | { type: 'tab-close'; id: string; confirmed?: boolean }
   /** 칸 비우기. 셸 칸이면 칸을 비우는 것은 desk가 정한다(살아 있으면 한 번 묻고, confirmed면 끝낸다) */
   | { type: 'close'; slot: number; id: string; confirmed?: boolean }
   /** 칸 배치가 바뀌었다(칸 수, 크게 보기, 사이드바) */
@@ -338,7 +353,7 @@ function experimentalNote(screen: string): string {
 }
 
 export function initialState(): DeskState {
-  return { items: [], selected: 0, layout: 1, slots: Array.from({ length: SLOT_COUNT }, () => undefined), focus: 0, prefix: false };
+  return { items: [], selected: 0, layout: 1, grid: 'pane', slots: Array.from({ length: SLOT_COUNT }, () => undefined), focus: 0, tab: 'first', tabs: [{ id: 'first', space: '' }], parked: [], lastTab: [], prefix: false };
 }
 
 /** 지금 앞글쇠 */
@@ -405,7 +420,7 @@ export function handleInput(start: DeskState, chunk: string, final = false): { s
       at += mouse[0].length;
       if (state.note) continue;
       // 묻거나 쓰는 중(도움말·확인·이름·새 요청·설정·요구사항·기록·세션 자세히·작업 나누기·여러 AI 비교·실행)의 마우스는 버린다. 앞글쇠 뒤의 마우스는 앞글쇠를 푼다
-      if (state.help || state.confirm || state.rename || state.prompt || state.settings || state.requirements || state.records || state.detail || state.plans || state.fleets || state.runtime || state.folder || state.changes || state.switcher || state.tree || state.inside) continue;
+      if (state.help || state.confirm || state.rename || state.tabName || state.prompt || state.settings || state.requirements || state.records || state.detail || state.plans || state.fleets || state.runtime || state.folder || state.changes || state.switcher || state.tree || state.inside) continue;
       if (state.prefix) state = { ...state, prefix: false, browsing: false, sidePastAt: undefined, ...(state.message === BROWSING ? { message: undefined } : {}) };
       effects.push({ type: 'mouse', button: Number(mouse[1]), x: Number(mouse[2]) - 1, y: Number(mouse[3]) - 1, release: mouse[4] === 'm' });
       continue;
@@ -509,6 +524,12 @@ export function handleInput(start: DeskState, chunk: string, final = false): { s
       const key = nextKey(input, at);
       at += key.length;
       state = renameKey(state, key, effects);
+      continue;
+    }
+    if (state.tabName) {
+      const key = nextKey(input, at);
+      at += key.length;
+      state = tabNameKey(state, key, effects);
       continue;
     }
     if (state.prompt) {
@@ -638,11 +659,12 @@ export function handleInput(start: DeskState, chunk: string, final = false): { s
   return { state: prunePins(state), effects };
 }
 
-/** 칸에서 빠진 활동 기록 칸의 상태를 지운다 */
-function prunePins(state: DeskState): DeskState {
+/** 어느 탭의 칸에도 없는 활동 기록 칸의 상태를 지운다 */
+export function prunePins(state: DeskState): DeskState {
   const pins = state.pins;
   if (!pins) return state;
-  const kept = Object.entries(pins).filter(([id]) => state.slots.includes(id));
+  const slots = allSlots(state);
+  const kept = Object.entries(pins).filter(([id]) => slots.includes(id));
   if (kept.length === Object.keys(pins).length) return state;
   return { ...state, pins: kept.length ? Object.fromEntries(kept) : undefined };
 }
@@ -693,7 +715,12 @@ function pasteContent(state: DeskState, content: string, ended: boolean, effects
   // 실행 화면(#895)은 로그에서 찾는 글을 쓰는 중일 때만 받는다
   if (state.runtime) return { ...next, runtime: runtimePaste(state.runtime, content) };
   // 복사 모드나 도움말·기록 화면·세션 자세히를 보는 중, 세션 조작을 묻는 중, 스페이스·사용량 화면에서 붙여 넣은 글은 CLI로 보내지 않는다
-  if (state.copy || state.help || state.confirm || state.requirements || state.records || state.detail || (state.view !== undefined && !state.rename && !state.prompt)) return next;
+  if (state.copy || state.help || state.confirm || state.requirements || state.records || state.detail || (state.view !== undefined && !state.rename && !state.tabName && !state.prompt)) return next;
+  if (state.tabName) {
+    // 탭 이름에는 한 줄로 넣는다
+    const clean = content.replace(/\r\n?|\n/g, ' ').replace(/[\x00-\x1f\x7f]/g, '');
+    return { ...next, tabName: { ...state.tabName, text: noteAppend(state.tabName.text, clean) } };
+  }
   if (state.rename) {
     // 이름에는 한 줄로 넣는다
     const clean = content.replace(/\r\n?|\n/g, ' ').replace(/[\x00-\x1f\x7f]/g, '');
@@ -752,7 +779,7 @@ function noteAppend(text: string, more: string): string {
 
 /** 앞글쇠까지 화면이 받는 곳 */
 function takesAllKeys(state: DeskState): boolean {
-  return Boolean(state.settings || state.requirements || state.records || state.detail || state.help || state.copy || state.confirm || state.rename || state.prompt);
+  return Boolean(state.settings || state.requirements || state.records || state.detail || state.help || state.copy || state.confirm || state.rename || state.tabName || state.prompt);
 }
 
 /** 보던 화면은 그대로 두고 메모 입력을 연다 */
@@ -885,14 +912,43 @@ function commandKey(start: DeskState, key: string, effects: Effect[]): DeskState
     if (id) effects.push({ type: 'input', id, data: key });
     return done;
   }
-  if (key === 'w') return { ...done, view: state.view === 'space' ? undefined : 'space' };
+  if (key === 'w') return state.view === 'space' ? leaveCards(done, effects) : { ...openCards(done, state.browsing === true), view: 'space' };
   if (key === 'u') {
     if (state.view === 'usage') return closeUsage(done);
     effects.push({ type: 'usage', refresh: false });
     return { ...done, view: 'usage', usageBack: state.view === 'space' ? 'space' : undefined };
   }
-  // 칸을 다루는 키는 칸 화면으로 돌아와서 한다
-  if (state.view !== undefined && /^[1-4ozl[xc\r\n]$/.test(key)) return commandKey({ ...state, view: undefined }, key, effects);
+  // 칸을 다루는 키는 칸 화면으로 돌아와서 한다. 카드 화면을 닫으면 고른 세션의 스페이스로 간다(ADR-375).
+  // Enter(여는 길이 스페이스를 고른다)와 O(지금 탭으로 가져온다)는 탭을 옮기지 않고 닫는다
+  if (state.view !== undefined && (PANE_KEY.test(key) || key === SHIFT_TAB)) {
+    const stays = key === '\r' || key === '\n' || key === 'O' || state.view !== 'space';
+    return commandKey(stays ? { ...state, view: undefined } : leaveCards(state, effects), key, effects);
+  }
+  if (key === 'T') {
+    const made = createTab(state, currentTab(state).space);
+    if ('error' in made) return { ...done, message: made.error };
+    effects.push({ type: 'layout' });
+    return showTab({ ...made.state, prefix: false, browsing: false, message: done.message }, made.id);
+  }
+  if (key === '\t' || key === SHIFT_TAB || key === '<' || key === '>') {
+    const next = key === '\t' ? cycleTab(done, 1) : key === SHIFT_TAB ? cycleTab(done, -1) : moveTab(done, key === '<' ? -1 : 1);
+    if (next !== done) effects.push({ type: 'layout' });
+    return next;
+  }
+  if (key === 'N') return { ...done, tabName: { id: state.tab, text: currentTab(state).name ?? '' } };
+  if (key === 'X') {
+    effects.push({ type: 'tab-close', id: state.tab });
+    return done;
+  }
+  if (key === 'O') {
+    const item = sessions[state.selected];
+    if (!item) return { ...done, message: '사이드바에 고를 세션이 없습니다' };
+    const brought = bringSession(done, item.id);
+    if (brought.result === 'full') return { ...done, message: SHELL_TAKEN };
+    if (brought.result === 'already') effects.push({ type: 'reopen', id: item.id });
+    else effects.push({ type: 'open', slot: brought.state.focus, id: item.id });
+    return brought.state;
+  }
   if (/^[1-4]$/.test(key)) {
     const slot = Number(key) - 1;
     if (slot >= state.layout) return done;
@@ -991,27 +1047,20 @@ function commandKey(start: DeskState, key: string, effects: Effect[]): DeskState
     // 사이드바에서 서브에이전트 줄을 골랐으면 그 활동 기록으로 간다. 세션 줄의 Enter는 그대로 칸에 연다
     const agent = sideAgentOf(state);
     if (agent) return openInsideAt(done, item.id, agent, effects);
-    const already = state.slots.findIndex((id, slot) => id === item.id && slot < state.layout);
-    if (already >= 0) {
-      effects.push({ type: 'reopen', id: item.id });
-      return { ...done, focus: already };
-    }
-    if (isShellId(state.slots[state.focus])) return { ...done, message: SHELL_TAKEN };
-    const slots = [...state.slots];
-    slots[state.focus] = item.id;
-    effects.push({ type: 'open', slot: state.focus, id: item.id });
-    return { ...done, slots };
+    return openInTab(done, item.id, 'focus', effects);
   }
   if (key === 'n') {
     effects.push({ type: 'prompt' });
     return done;
   }
   if (key === 'l') {
-    const layout = LAYOUTS[(LAYOUTS.indexOf(state.layout) + 1) % LAYOUTS.length]!;
+    // 직접 나눈 배치에서는 4칸으로 간다
+    const preset = presetOf(gridFor(state.layout, state.grid));
+    const layout = preset === undefined ? 4 : LAYOUTS[(LAYOUTS.indexOf(preset) + 1) % LAYOUTS.length]!;
     // 줄어든 배치 밖의 세션 칸은 비운다(세션은 계속 돈다). 셸 칸은 가려 두고 셸도 계속 돈다: 칸 수를 다시 늘리면 그 자리에 보인다
     const slots = state.slots.map((id, slot) => (slot < layout || isShellId(id) ? id : undefined));
     effects.push({ type: 'layout' });
-    return { ...done, layout, slots, focus: Math.min(state.focus, layout - 1), zoom: false };
+    return { ...done, layout, grid: PRESET_GRIDS[layout], slots, focus: Math.min(state.focus, layout - 1), zoom: false };
   }
   if (key === 'x') {
     const id = state.slots[state.focus];
@@ -1165,11 +1214,14 @@ function pinActivity(start: DeskState, session: string, agent: string, effects: 
   const say = (text: string): Partial<DeskState> => (inside ? { inside: { ...inside, note: text } } : { message: text });
   const existing = start.slots.findIndex((slot, at) => slot === id && at < start.layout);
   if (existing >= 0) return { ...start, ...say(`이미 ${existing + 1}번 칸에 고정되어 있습니다`) };
+  if (allPanes(start).some(({ tab, panes }) => tab.id !== start.tab && panes.slots.includes(id))) return { ...start, ...say('이미 다른 탭의 칸에 고정되어 있습니다') };
   let layout = start.layout;
+  let grid = start.grid;
   const empty = (): number => start.slots.findIndex((slot, at) => slot === undefined && at < layout);
   let target = empty();
   if (target < 0 && layout < 4) {
-    layout = LAYOUTS[LAYOUTS.indexOf(layout) + 1]!;
+    layout = layout < 2 ? 2 : 4;
+    grid = PRESET_GRIDS[layout === 2 ? 2 : 4];
     target = empty();
   }
   if (target < 0) return { ...start, ...say('빈 칸이 없습니다. Ctrl-b x로 칸을 비운 뒤 다시 고정합니다') };
@@ -1178,27 +1230,51 @@ function pinActivity(start: DeskState, session: string, agent: string, effects: 
   effects.push({ type: 'layout' });
   const data = inside?.id === session ? inside.data : undefined;
   // 고정한 칸이 보이게 칸 화면으로 돌아가 둔다(에이전트 안 화면은 Esc로 닫는다)
-  return { ...start, layout, slots, zoom: false, view: undefined, usageBack: undefined, pins: { ...start.pins, [id]: openPin(session, agent, data) }, ...say(`활동 기록을 ${target + 1}번 칸에 고정했습니다. Esc로 닫으면 칸 화면입니다`) };
+  return { ...start, layout, grid, slots, zoom: false, view: undefined, usageBack: undefined, pins: { ...start.pins, [id]: openPin(session, agent, data) }, ...say(`활동 기록을 ${target + 1}번 칸에 고정했습니다. Esc로 닫으면 칸 화면입니다`) };
 }
 
 /** 세션 하나로 간다(#922): 칸 화면으로 돌아와 그 세션을 고르고, 이미 칸에 있으면 그 칸을, 아니면 고른 칸에 연다 */
 function jumpTo(start: DeskState, id: string, effects: Effect[]): DeskState {
   const index = deskSessions(start.items).findIndex((item) => item.id === id);
   const state: DeskState = { ...start, view: undefined, usageBack: undefined, switcher: undefined, tree: undefined, inside: undefined, ...(index >= 0 ? { selected: index } : {}) };
-  const already = state.slots.findIndex((slot, at) => slot === id && at < state.layout);
-  if (already >= 0) {
-    if (state.zoom && already !== state.focus) effects.push({ type: 'layout' });
-    effects.push({ type: 'reopen', id });
-    return { ...state, focus: already };
-  }
   // 고른 칸에 무엇이 있고 보이는 빈 칸이 있으면 빈 칸에 연다(#945: 보던 세션을 바꿔 끼우지 않는다). 크게 보는 중이면 고른 칸을 쓴다
-  const empty = state.zoom || state.slots[state.focus] === undefined ? -1 : state.slots.findIndex((slot, at) => slot === undefined && at < state.layout);
-  const target = empty >= 0 ? empty : state.focus;
-  if (isShellId(state.slots[target])) return { ...state, message: SHELL_TAKEN };
-  const slots = [...state.slots];
-  slots[target] = id;
-  effects.push({ type: 'open', slot: target, id });
-  return { ...state, slots, focus: target };
+  return openInTab(state, id, 'empty', effects);
+}
+
+/** 세션을 여는 길(tabs.openSession)을 지나고 그 결과를 desk의 할 일로 낸다 */
+function openInTab(state: DeskState, id: string, how: 'focus' | 'empty', effects: Effect[]): DeskState {
+  const opened = openSession(state, id, { how });
+  if (opened.result === 'shell-taken') return { ...state, message: SHELL_TAKEN };
+  if (opened.result === 'full') return { ...state, message: '이 스페이스에는 세션을 놓을 칸이 없습니다. 탭을 닫거나 셸을 끝낸 뒤 다시 엽니다' };
+  const next = opened.state;
+  if (opened.result === 'already') {
+    if (next.tab !== state.tab || (how === 'empty' && state.zoom && next.focus !== state.focus)) effects.push({ type: 'layout' });
+    effects.push({ type: 'reopen', id });
+  } else effects.push({ type: 'open', slot: next.focus, id });
+  return next;
+}
+
+/** 카드 화면을 닫는다: 고른 세션의 스페이스로 간다(ADR-375) */
+function leaveCards(state: DeskState, effects: Effect[]): DeskState {
+  const closed: DeskState = { ...state, view: undefined };
+  const item = deskSessions(state.items)[state.selected];
+  if (!item) return closed;
+  const next = showSpace(closed, item.projectName);
+  if (next.tab !== closed.tab) effects.push({ type: 'layout' });
+  return next;
+}
+
+/**
+ * w로 카드 화면을 열 때 고른 세션이 다른 스페이스의 것이고 사이드바를 고르는 중이 아니면, 지금 스페이스의 고른 칸 세션(없으면 첫 세션)으로 맞춘다.
+ * 그래서 열었다 닫기만 하면 보던 탭으로 돌아온다
+ */
+function openCards(state: DeskState, browsing: boolean): DeskState {
+  const space = currentTab(state).space;
+  const sessions = deskSessions(state.items);
+  if (browsing || space === '' || sessions[state.selected]?.projectName === space) return state;
+  const focused = sessions.findIndex((item) => item.id === state.slots[state.focus] && item.projectName === space);
+  const at = focused >= 0 ? focused : sessions.findIndex((item) => item.projectName === space);
+  return at >= 0 ? { ...state, selected: at } : state;
 }
 
 /** 에이전트 안(#1411)을 연다. agent가 있으면 그 서브에이전트의 활동 기록(깊이 2)으로 바로 들어간다. 나무 목록은 닫는다 */
@@ -1228,7 +1304,7 @@ function spaceKey(state: DeskState, key: string, effects: Effect[]): DeskState {
     const next = spaces[(at + (key === '\t' ? 1 : spaces.length - 1)) % spaces.length]!;
     return { ...base, selected: next.sessions[0]! };
   }
-  if (key === ESC || key === 'w') return { ...base, view: undefined };
+  if (key === ESC || key === 'w') return leaveCards(base, effects);
   // 에이전트 안(#1411): 고른 세션의 메인·서브에이전트 카드와 코드 조각. Enter(칸에 열기)는 그대로 두고 s로 들어간다
   if (key === 's') {
     const item = sessions[state.selected];
@@ -1274,6 +1350,7 @@ function confirmKey(state: DeskState, key: string, effects: Effect[]): DeskState
       const slot = state.slots.indexOf(confirm.id);
       if (slot >= 0) effects.push({ type: 'close', slot, id: confirm.id, confirmed: true });
     }
+    else if (confirm.action === 'tab') effects.push({ type: 'tab-close', id: confirm.id, confirmed: true });
     else effects.push({ type: 'session', action: confirm.action, id: confirm.id });
     return { ...state, confirm: undefined, message: undefined };
   }
@@ -1292,6 +1369,21 @@ function renameKey(state: DeskState, key: string, effects: Effect[]): DeskState 
   const char = key === '\n' ? ' ' : key;
   if (char.codePointAt(0)! < 32) return state;
   return { ...state, rename: { ...rename, text: rename.text + char } };
+}
+
+function tabNameKey(state: DeskState, key: string, effects: Effect[]): DeskState {
+  const input = state.tabName!;
+  if (key === ESC || key === '\x03') return { ...state, tabName: undefined, message: '탭 이름 바꾸기를 그만두었습니다' };
+  if (key === '\r') {
+    effects.push({ type: 'layout' });
+    return renameTab({ ...state, tabName: undefined }, input.id, input.text);
+  }
+  if (key === '\x7f' || key === '\b') return { ...state, tabName: { ...input, text: [...input.text].slice(0, -1).join('') } };
+  if (key === '\x15') return { ...state, tabName: { ...input, text: '' } };
+  if (key.startsWith(ESC)) return state;
+  const char = key === '\n' ? ' ' : key;
+  if (char.codePointAt(0)! < 32) return state;
+  return { ...state, tabName: { ...input, text: noteAppend(input.text, char) } };
 }
 
 function copyKey(state: DeskState, key: string, effects: Effect[]): DeskState {

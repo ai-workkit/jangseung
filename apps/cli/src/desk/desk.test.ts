@@ -1147,6 +1147,14 @@ describe('desk 작업대: 그냥 셸 칸(#873)', () => {
     resize(cols: number, rows: number) {
       this.sizes.push([cols, rows]);
     }
+    paused = 0;
+    resumed = 0;
+    pause() {
+      this.paused += 1;
+    }
+    resume() {
+      this.resumed += 1;
+    }
     kill() {
       this.killed = true;
     }
