@@ -4,6 +4,9 @@
 
 ## 아직 릴리스하지 않음
 
+### 바뀜
+- desk의 기본 그림이 AI마다 모양부터 다릅니다. Claude Code는 고양이, Codex는 거북, Gemini는 해파리이고 그 밖의 AI는 지금처럼 로봇입니다. 색이 없어도 카드만 보고 가릴 수 있습니다. 그림 폴더에 넣은 그림은 지금처럼 먼저 씁니다(#2009).
+
 ## [0.7.0] - 2026-12-30
 
 GitHub 조직 이름이 `ai-workkit`으로 바뀐 뒤의 첫 판입니다. 옛 tap으로 설치했으면 새 판 알림이 오지 않고 `jangseung update`도 실패할 수 있으니, 한 번만 `brew trust ai-workkit/jangseung` 뒤 `brew upgrade --cask ai-workkit/jangseung/jangseung`으로 올리세요. desk는 지금 볼 것을 먼저 보이고, 쓰다가 본 문제를 `Ctrl-b b`로 메모하며, 체크포인트가 무엇을 확인하고 통과했는지 펴 보입니다. 새 시험이 바꾸기 전 코드에서도 통과하면 알립니다. 보안 공지가 있는 의존성도 고친 판으로 올렸습니다.
