@@ -481,6 +481,7 @@ interface NativeGuard {
   loadRequestFor(checkJson: string): string;
   describeLoadExpect(expectJson: string): string;
   judgeLoad(checkJson: string, resultJson: string): string;
+  redactRecord(text: string, redact: (text: string) => string): string;
   finishEvidence(lines: string[], redact: (text: string) => string): string[];
   browserPageEvidence(pageJson: string, resultJson: string, contextJson: string, redact: (text: string) => string): string[];
   httpPageEvidence(pageJson: string, responseJson: string, contextJson: string, redact: (text: string) => string): string[];

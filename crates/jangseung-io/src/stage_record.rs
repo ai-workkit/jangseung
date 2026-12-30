@@ -1,15 +1,15 @@
 //! 게이트가 돈 단계·검사의 시작·끝 시각과 돌린 명령(#1997). `gate_done.timings`에 실린다.
 //!
 //! **판정은 이 값을 읽지 않는다.** 사람이 보는 기록일 뿐이라 `WorkflowCheck`에도, 모델에게 돌려주는 글에도 넣지 않는다.
-//! 명령은 비밀 값과 홈 경로를 가린 뒤에 자른다. 가리지 못하면 남기지 않는다.
+//! 명령은 선언한 비밀 값·모양으로 아는 자격 증명·홈 경로를 가린 뒤에 자른다. 가리지 못하면 남기지 않는다.
 
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-use jangseung_guard::check_evidence;
+use jangseung_guard::{check_evidence, credential_shapes};
 use jangseung_guard::js_json::{self, JsValue};
 
-use crate::gate_declared::{enc, lossy_str, redact_soft};
-use crate::verify_io::{Hook, Res};
+use crate::gate_declared::{enc, lossy_str};
+use crate::verify_io::{call, req, Answer, Hook, Res};
 
 /// 잰 구간. 끝 시각은 시작 시각에 단조 시계의 경과를 더해, 벽시계가 뒤로 가도 시작보다 앞서지 않는다
 #[derive(Clone, Copy)]
@@ -78,10 +78,41 @@ fn homes() -> Vec<String> {
     all
 }
 
-/// 기록에 남길 명령: 비밀 값을 가리고, 홈 경로를 가린 뒤에 자른다. `command`는 경계의 꼴(TS가 보낸 글자)이다
+/// 선언한 비밀 값 가림. 가리는 함수가 던지거나 답에 글자가 없으면 `None`이다: 기록만 비우고 게이트는 오류로 끝내지 않는다.
+/// 콜백이 `fatal`이면 삼키지 않는다
+async fn declared_redacted(hook: &Hook, wire: &str) -> Res<Option<String>> {
+    let answer = call(hook, req("declaredRedact", vec![("text", JsValue::str(wire)), ("rethrow", JsValue::Bool(false))])).await?;
+    let Answer::Done(value) = answer else { return Ok(None) };
+    Ok(value.prop("text").and_then(JsValue::as_str).map(lossy_str))
+}
+
+/// 기록에 남길 글 하나를 가린다: 선언한 값 → 자격 증명 모양. `wire`는 경계의 꼴(TS가 보낸 글자)이고 답은 푼 글이다
+pub(crate) async fn record_redacted(hook: &Hook, wire: &str) -> Res<Option<String>> {
+    let Some(result) = declared_redacted(hook, wire).await? else { return Ok(None) };
+    Ok(Some(credential_shapes::mask_record_shapes(&result)))
+}
+
+/// 명령이 든 글을 가린다(`credential_shapes::redact_record`와 같은 차례). 선언한 값을 셸에서 이스케이프한 꼴로 적었으면 따옴표를 푼 글을 가려 남긴다.
+/// 푼 글이 원래 글과 같으면 가림 함수를 더 부르지 않는다
+pub(crate) async fn record_redacted_command(hook: &Hook, wire: &str) -> Res<Option<String>> {
+    let Some(mut result) = declared_redacted(hook, wire).await? else { return Ok(None) };
+    for step in credential_shapes::UNQUOTE_STEPS {
+        let plain = step(&result);
+        if plain == result {
+            continue;
+        }
+        let Some(redacted) = declared_redacted(hook, &enc(&plain)).await? else { return Ok(None) };
+        if redacted != plain {
+            result = redacted;
+        }
+    }
+    Ok(Some(credential_shapes::mask_record_shapes(&result)))
+}
+
+/// 기록에 남길 명령: 비밀 값과 자격 증명 모양을 가리고, 홈 경로를 가린 뒤에 자른다
 pub(crate) async fn recorded_command(hook: &Hook, command: &str) -> Res<Option<String>> {
-    let Ok(redacted) = redact_soft(hook, command).await? else { return Ok(None) };
-    let safe = homes().iter().fold(lossy_str(&redacted), |text, home| mask_home(&text, home));
+    let Some(redacted) = record_redacted_command(hook, command).await? else { return Ok(None) };
+    let safe = homes().iter().fold(redacted, |text, home| mask_home(&text, home));
     Ok(Some(enc(&check_evidence::clamp_evidence_line(safe))))
 }
 

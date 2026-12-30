@@ -30,7 +30,7 @@ use std::sync::{Arc, Mutex};
 use std::task::Poll;
 use std::time::{Duration, Instant};
 
-use jangseung_guard::check_evidence;
+use jangseung_guard::{check_evidence, credential_shapes};
 use jangseung_guard::checkpoint_git as cg;
 use jangseung_guard::gate_helpers;
 use jangseung_guard::js;
@@ -42,7 +42,7 @@ use jangseung_guard::task_graph;
 use jangseung_guard::usage;
 
 use crate::gate_auto::{auto_pages, AutoPlan};
-use crate::stage_record::{recorded_command, Span, Start};
+use crate::stage_record::{record_redacted, record_redacted_command, recorded_command, Span, Start};
 use crate::verify_io::{call, call_done, req, s, string_list, strings, Answer, Fail, Hook, Res};
 
 /// 동시에 돌리는 확인 수(`CHECK_CONCURRENCY`)
@@ -328,15 +328,15 @@ async fn run_page(ctx: &Arc<Ctx>, node: &NodeSpec, auto: bool, index: usize) -> 
 
 // ── 테스트 ───────────────────────────────────────────────────────────────
 
-/// 옛 `evidenceOrNone(() => finishEvidence(lines, redact))`. 줄마다 가리고(콜백), 가린 뒤에 자른다. 만드는 중 실패하면 근거 없이(빈 목록) 돌려준다 —
+/// 옛 `evidenceOrNone(() => finishEvidence(lines, redact))`. 줄마다 가리고(선언한 값은 콜백, 자격 증명 모양은 `record_redacted`), 가린 뒤에 자른다. 만드는 중 실패하면 근거 없이(빈 목록) 돌려준다 —
 /// 판정은 이미 났고 근거는 사람이 보는 표시일 뿐이다. 콜백이 `fatal`이면 그것은 삼키지 않는다
-pub(crate) async fn evidence_or_none(hook: &Hook, lines: Vec<String>) -> Res<Vec<String>> {
+pub(crate) async fn evidence_or_none(hook: &Hook, lines: Vec<String>, with_command: bool) -> Res<Vec<String>> {
     let mut out = Vec::new();
     for line in check_evidence::cap_evidence_lines(&lines) {
-        let answer = call(hook, req("declaredRedact", vec![("text", s(enc(&line))), ("rethrow", JsValue::Bool(false))])).await?;
-        let Answer::Done(value) = answer else { return Ok(Vec::new()) };
-        let Some(JsValue::Str(redacted)) = value.prop("text") else { return Ok(Vec::new()) };
-        out.push(enc(&check_evidence::clamp_evidence_line(lossy_str(redacted))));
+        let wire = enc(&line);
+        let redacted = if with_command { record_redacted_command(hook, &wire).await? } else { record_redacted(hook, &wire).await? };
+        let Some(redacted) = redacted else { return Ok(Vec::new()) };
+        out.push(enc(&check_evidence::clamp_evidence_line(redacted)));
     }
     Ok(out)
 }
@@ -448,7 +448,7 @@ async fn run_test(ctx: &Arc<Ctx>, index: usize) -> Res<Result<Option<Vec<String>
     let elapsed_ms = started_at.elapsed().as_secs_f64() * 1000.0;
     let command: Vec<String> = test.command.iter().map(|part| lossy_str(part)).collect();
     let lines = check_evidence::test_evidence(&lossy_str(&test.service), &command, elapsed_ms);
-    Ok(Ok(Some(evidence_or_none(hook, lines).await?)))
+    Ok(Ok(Some(evidence_or_none(hook, lines, true).await?)))
 }
 
 // ── 동시 요청 ────────────────────────────────────────────────────────────
@@ -660,7 +660,8 @@ async fn run_concurrency(ctx: &Arc<Ctx>, node: &NodeSpec, index: usize) -> Res<R
             Err((message, _)) => Ok(Err(message)),
         };
     }
-    ctx.notes.lock().expect("notes").insert(node.name.clone(), note);
+    // 통과한 확인의 결과 요약은 근거 줄처럼 남는다. 선언한 값은 응답을 받을 때 호스트가 이미 가렸으므로 모양만 가린다. 판정은 위에서 끝났다
+    ctx.notes.lock().expect("notes").insert(node.name.clone(), credential_shapes::mask_record_shapes(&note));
     Ok(Ok(None))
 }
 
@@ -868,7 +869,7 @@ async fn judge_one(hook: &Hook, check: &JsValue, entry: &[(&str, JsValue)]) -> R
         Err(message) => return Ok(Err(Caught { message: enc(&message), platform: false })),
     };
     let ok = judged.problems.is_empty();
-    let evidence = if ok { evidence_or_none(hook, judged.evidence.clone()).await? } else { Vec::new() };
+    let evidence = if ok { evidence_or_none(hook, judged.evidence.clone(), false).await? } else { Vec::new() };
     let detail_text = std::iter::once(judged.note.clone()).chain(judged.problems.iter().cloned()).collect::<Vec<_>>().join("\n");
     let detail = match redact_soft(hook, &enc(&detail_text)).await? {
         Ok(detail) => detail,
@@ -1664,6 +1665,147 @@ mod tests {
         let started = calls(&log).iter().filter(|call| call.starts_with("declaredExec")).count();
         assert_eq!(started, 2);
     }
+    // ── 기록의 명령·근거 줄에도 모양 규칙(#2010) ────────────────────────────
+
+    /// 자격 증명 모양의 값은 실행할 때 조각을 이어 만든다
+    fn fake_body(length: usize) -> String {
+        "aB3".chars().cycle().take(length).collect()
+    }
+
+    fn fake_token() -> String {
+        ["gh", "p_", &fake_body(36)].concat()
+    }
+
+    /// 선언한 값 `secret`을 `[가림]`으로 바꾸고 나머지는 그대로 돌려주는 가림 함수
+    fn echo_redact(request: &JsValue, secret: &str) -> String {
+        let text = request.prop("text").and_then(JsValue::as_str).unwrap_or("");
+        let text = if secret.is_empty() { text.to_owned() } else { text.replace(secret, "[가림]") };
+        js_json::to_native(&obj(vec![("ok", Some(JsValue::Bool(true))), ("text", Some(s(text)))]))
+    }
+
+    /// `sh -c <command>`인 테스트 하나를 돌린다
+    fn run_command_test(command: &str, secret: &str, exec: Option<String>) -> Declared {
+        let test = format!(r#"{{"name":"unit","service":"api","command":["sh","-c",{}]}}"#, js_json::stringify(&JsValue::str(command)));
+        let base = basic(plan(&test, "", "", ""));
+        let secret = secret.to_owned();
+        let reply = with_items(
+            Box::new(move |op, request| match op {
+                "declaredRedact" => Some(echo_redact(request, &secret)),
+                "declaredExec" if exec.is_some() => exec.clone(),
+                "declaredStats" => Some(r#"{"ok":true,"usage":[]}"#.to_owned()),
+                _ => base(op, request),
+            }),
+            1,
+        );
+        run_sync(hook(fresh(), 0, reply)).ok().unwrap()
+    }
+
+    fn command_of_first(declared: &Declared) -> String {
+        declared.timings[0].prop("command").and_then(JsValue::as_str).unwrap().to_owned()
+    }
+
+    fn evidence_of_first(declared: &Declared) -> String {
+        js_json::stringify(declared.checks[0].prop("evidence").expect("근거"))
+    }
+
+    #[test]
+    fn 기록의_명령과_근거_줄은_선언하지_않은_자격_증명도_가린다() {
+        let (token, value) = (fake_token(), fake_body(20));
+        let command = format!("X={token} API_KEY={value} psql postgres://app:{value}@db/orders");
+        let declared = run_command_test(&command, "", None);
+        assert_eq!(command_of_first(&declared), "sh -c X=*** API_KEY=*** psql postgres://***@db/orders");
+        let evidence = evidence_of_first(&declared);
+        assert!(!evidence.contains(&token) && !evidence.contains(&value), "{evidence}");
+        assert!(evidence.contains("X=*** API_KEY=*** psql postgres://***@db/orders"), "{evidence}");
+    }
+
+    #[test]
+    fn 모양_가림은_길이_상한으로_자르기_전에_한다() {
+        // 상한 240에 토큰이 걸치게 놓는다
+        let command = format!("{} {}", "x".repeat(220), fake_token());
+        let declared = run_command_test(&command, "", None);
+        for shown in [command_of_first(&declared), evidence_of_first(&declared)] {
+            assert!(!shown.contains(&["gh", "p_"].concat()), "{shown}");
+        }
+    }
+
+    #[test]
+    fn 선언한_값을_모양보다_먼저_가린다() {
+        // 모양이 먼저면 선언한 값의 앞뒤 조각이 남는다
+        let secret = format!("head-{}.tail", fake_token());
+        let declared = run_command_test(&format!("run {secret}"), &secret, None);
+        assert_eq!(command_of_first(&declared), "sh -c run [가림]");
+        let evidence = evidence_of_first(&declared);
+        assert!(!evidence.contains("head-") && !evidence.contains(".tail"), "{evidence}");
+    }
+
+    #[test]
+    fn 셸에서_이스케이프한_꼴로_적은_선언_값도_가린다() {
+        let secret = ["pa ss'wo", "rd$x9"].concat();
+        let written = [
+            r"pa\ ss\'wo" .to_owned() + r"rd\$x9",
+            r"'pa ss'\''wo".to_owned() + "rd$x9'",
+            r#""pa ss'wo"#.to_owned() + r#"rd\$x9""#,
+            r"$'pa ss\'wo".to_owned() + "rd$x9'",
+            r#"pa' 'ss"'"wo"#.to_owned() + r"rd\$x9",
+            // 겹따옴표 안에서 한 번 더 감싼 꼴
+            r#"sh -c "echo pa\ ss\'wo"#.to_owned() + r#"rd\$x9""#,
+        ];
+        for form in &written {
+            let declared = run_command_test(&format!("echo {form}"), &secret, None);
+            for shown in [command_of_first(&declared), evidence_of_first(&declared)] {
+                assert!(shown.contains("[가림]") && !shown.contains("x9"), "{form} → {shown}");
+            }
+        }
+    }
+
+    #[test]
+    fn 선언한_값이_없는_따옴표_명령은_적힌_꼴_그대로_남긴다() {
+        let command = r#"sh -c 'echo "a b" c\ d'"#;
+        let declared = run_command_test(command, "not-in-command", None);
+        assert_eq!(command_of_first(&declared), format!("sh -c {command}"));
+    }
+
+    #[test]
+    fn 가리는_함수의_답에_글자가_없으면_게이트_오류_없이_그_명령만_남기지_않는다() {
+        assert_eq!(recorded_command("echo x", Some(r#"{"ok":true}"#)), None);
+        assert_eq!(recorded_command("echo x", Some(r#"{"ok":true,"text":5}"#)), None);
+    }
+
+    #[test]
+    fn 모양_가림은_판정과_실패_사유를_바꾸지_않는다() {
+        let token = fake_token();
+        let exec = format!(r#"{{"ok":true,"exitCode":1,"stdout":"","stderr":"got {token} API_KEY={token}"}}"#);
+        let declared = run_command_test(&format!("check {token}"), "", Some(exec));
+        let check = &declared.checks[0];
+        assert_eq!(check.prop("ok"), Some(&JsValue::Bool(false)));
+        assert_eq!(check.prop("attempts"), Some(&JsValue::Num(1.0)));
+        // 실패 사유는 모델에게 가는 글과 실패 서명이 읽는다: 지금까지처럼 선언한 값만 가린다
+        assert!(detail_of_first(&declared).ends_with(&format!("got {token} API_KEY={token}")), "{}", detail_of_first(&declared));
+        let passed = run_command_test(&format!("check {token}"), "", None);
+        assert_eq!(passed.checks[0].prop("ok"), Some(&JsValue::Bool(true)));
+        assert_eq!(passed.checks[0].prop("attempts"), Some(&JsValue::Num(1.0)));
+    }
+
+    #[test]
+    fn 통과한_동시_요청_확인이_남기는_결과_요약도_가린다() {
+        let token = fake_token();
+        let check = format!(r#"{{"name":"order","service":"api","method":"GET","path":"/o","concurrent":1,"expect":{{"then":{{"path":"/t","jsonPath":"$.t","equals":"{token}"}}}}}}"#);
+        let base = with_items(basic(plan("", &check, "", "")), 1);
+        let body = js_json::stringify(&JsValue::Str(format!(r#"{{"t":"{token}"}}"#)));
+        let reply: Reply = Box::new(move |op, request| match op {
+            "declaredEndpoint" => Some(r#"{"ok":true,"url":"http://127.0.0.1:1"}"#.to_owned()),
+            "declaredResolveUrl" => Some(r#"{"ok":true,"href":"http://127.0.0.1:1/t","sameOrigin":true}"#.to_owned()),
+            "declaredRequest" => Some(format!(r#"{{"ok":true,"status":200,"text":{body}}}"#)),
+            "declaredRedact" => Some(echo_redact(request, "")),
+            _ => base(op, request),
+        });
+        let declared = run_sync(hook(fresh(), 0, reply)).ok().unwrap();
+        assert_eq!(declared.checks[0].prop("ok"), Some(&JsValue::Bool(true)));
+        let detail = detail_of_first(&declared);
+        assert!(detail.contains("$.t = ") && !detail.contains(&token), "{detail}");
+    }
+
     // ── 기록에 남기는 명령(#1997) ───────────────────────────────────────────
 
     fn recorded_command(command: &str, redact: Option<&'static str>) -> Option<String> {
