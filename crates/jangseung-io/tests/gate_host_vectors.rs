@@ -439,7 +439,22 @@ fn norm(value: &Value, root: &str) -> Value {
         assert!(value["sinceMs"].is_number(), "sinceMs가 수가 아니다");
         value["sinceMs"] = json!(0);
     }
+    strip_timings(&mut value);
     value
+}
+
+/// `gate_done.timings`(#1997)는 시각이라 실행마다 다르고 벡터를 만든 옛 코드에는 없던 값이다. 판정·콜백 열을 견주기 위해 뺀다(모양은 `gate_check`의 시험이 본다)
+fn strip_timings(value: &mut Value) {
+    if value["type"] == "gate_done" {
+        if let Some(timings) = value.as_object_mut().and_then(|object| object.remove("timings")) {
+            assert!(timings.is_array(), "timings가 배열이 아니다");
+        }
+    }
+    match value {
+        Value::Array(items) => items.iter_mut().for_each(strip_timings),
+        Value::Object(object) => object.values_mut().for_each(strip_timings),
+        _ => {}
+    }
 }
 
 struct Built {

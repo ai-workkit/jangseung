@@ -1,6 +1,6 @@
 import { homedir } from 'node:os';
 import { realpathSync } from 'node:fs';
-import type { AgentEvent, Checkpoint, WorkflowCheck } from '@jangseung/agent';
+import type { AgentEvent, Checkpoint, GateTiming, WorkflowCheck } from '@jangseung/agent';
 import type { StudioEvent } from '@/lib/studio-events';
 
 /**
@@ -8,6 +8,7 @@ import type { StudioEvent } from '@/lib/studio-events';
  *
  * 근거는 그 체크포인트의 `checkpoint` 이벤트가 가리키는 실행의, 마지막 검증에서만 읽는다(앞 시도와 다른 실행의 확인을 섞지 않는다).
  * 기록은 상한이 있어 오래된 것부터 잘린다. 검증 결과나 게이트 끝이 없으면 끝까지 읽지 못한 것이라 남은 확인만 보이고 나머지는 "기록 없음"이다.
+ * 걸린 시간과 명령은 `gate_done.timings`에 있는 것만 낸다(#1997). 남기기 전의 기록에는 만들지 않는다.
  * 글은 화면으로 나가므로 비밀 값·홈 경로·터미널 제어 문자를 지운 뒤에 자른다.
  */
 
@@ -27,6 +28,10 @@ export interface EvidenceCheck {
   detail: string[];
   /** browser 모드 화면 확인이 잰 로드 시간 */
   loadMs?: number;
+  /** 게이트 기록의 시작·끝 시각 차이(재시도 포함) */
+  durationMs?: number;
+  /** 게이트 기록의 돌린 명령 */
+  command?: string[];
 }
 
 export interface StageEvidence {
@@ -37,6 +42,8 @@ export interface StageEvidence {
   checks: EvidenceCheck[];
   /** 검증 결과(재시작·계약)에서 읽은 사실 */
   lines: string[];
+  /** 그 단계의 처음 시작부터 마지막 끝까지. 검사가 겹쳐 돌면 검사 시간의 합보다 짧다 */
+  durationMs?: number;
 }
 
 export interface CheckpointEvidence {
@@ -44,6 +51,8 @@ export interface CheckpointEvidence {
   /** gate: 게이트 기록이 끝까지 있다 · partial: 일부만 남았다 · none: 없다 · no_gate: 게이트 없이 남긴 체크포인트다 */
   record: 'gate' | 'partial' | 'none' | 'no_gate';
   stages: StageEvidence[];
+  /** 걸린 시간을 남긴 기록이다. 없으면 남기기 전의 기록이라 어느 단계의 시간도 없다 */
+  timed?: true;
 }
 
 /** ANSI·OSC 열, 줄바꿈이 아닌 제어 글자, 보이지 않게 글을 꾸미는 문자 */
@@ -95,6 +104,14 @@ function gateEvents(sha: string, history: readonly StudioEvent[]): AgentEvent[] 
   return run.slice(Math.max(0, run.findLastIndex((entry) => entry.type === 'verify_start')));
 }
 
+/** 시작·끝이 수이고 끝이 앞서지 않는 기록만 쓴다 */
+function measured(events: readonly AgentEvent[]): GateTiming[] {
+  const done = events.find((event) => event.type === 'gate_done' && event.ok);
+  const timings: unknown = done?.type === 'gate_done' ? done.timings : undefined;
+  if (!Array.isArray(timings)) return [];
+  return (timings as GateTiming[]).filter((entry) => Number.isFinite(entry?.startedAt) && Number.isFinite(entry.endedAt) && entry.endedAt >= entry.startedAt);
+}
+
 export function buildCheckpointEvidence(checkpoint: Checkpoint, history: readonly StudioEvent[], clean: EvidenceCleaner): CheckpointEvidence {
   const { sha, verify, passedStages } = checkpoint;
   const empty = (result: StageEvidence['result']): StageEvidence[] => STAGES.map((stage) => ({ stage, result, checks: [], lines: [] }));
@@ -106,6 +123,7 @@ export function buildCheckpointEvidence(checkpoint: Checkpoint, history: readonl
   const report = verified?.type === 'verify_result' ? verified.report : undefined;
   const complete = report !== undefined && events.some((event) => event.type === 'gate_done' && event.ok);
   const line = (value: string): string => clean(value).join(' ');
+  const timings = measured(events);
 
   const stages = STAGES.map((stage): StageEvidence => {
     const own = checks.filter((check) => check.stage === stage);
@@ -124,6 +142,16 @@ export function buildCheckpointEvidence(checkpoint: Checkpoint, history: readonl
       for (const contract of report.contracts) lines.push(line(`${contract.service} 계약 ${contract.error ? `확인 실패: ${contract.error}` : `변경 ${contract.changes.length}건`}`));
       if (report.contracts.length === 0) lines.push('비교한 계약 없음');
     }
+    const spans = timings.filter((entry) => entry.stage === stage);
+    // 같은 이름의 검사가 둘이면 기록한 순서대로 짝짓는다
+    const unmatched = [...spans];
+    const timingOf = (name: string): Pick<EvidenceCheck, 'durationMs' | 'command'> => {
+      const at = unmatched.findIndex((entry) => entry.name === name);
+      if (at < 0) return {};
+      const [found] = unmatched.splice(at, 1);
+      const command = clean(found!.command);
+      return { durationMs: found!.endedAt - found!.startedAt, ...(command.length > 0 ? { command } : {}) };
+    };
     const shown = own.map(
       (check): EvidenceCheck => ({
         name: line(check.name),
@@ -132,9 +160,11 @@ export function buildCheckpointEvidence(checkpoint: Checkpoint, history: readonl
         evidence: (check.evidence ?? []).flatMap(clean),
         detail: clean(check.detail),
         ...(check.metrics?.loadMs === undefined ? {} : { loadMs: check.metrics.loadMs }),
+        ...timingOf(check.name),
       }),
     );
-    const base = { stage, checks: shown, lines };
+    const durationMs = spans.length === 0 ? undefined : Math.max(...spans.map((entry) => entry.endedAt)) - Math.min(...spans.map((entry) => entry.startedAt));
+    const base = { stage, checks: shown, lines, ...(durationMs === undefined ? {} : { durationMs }) };
     if (own.some((check) => !check.ok) || reported === false) return { ...base, result: 'failed' };
     if (own.length > 0 || reported === true) return { ...base, result: 'passed' };
     const committed = passedStages?.includes(stage) === true;
@@ -142,5 +172,5 @@ export function buildCheckpointEvidence(checkpoint: Checkpoint, history: readonl
     if (complete || (verify === 'light' && LIGHT_SKIPS.has(stage))) return { ...base, result: 'not_run' };
     return { ...base, result: 'no_record' };
   });
-  return { sha, record: complete ? 'gate' : events.length > 0 ? 'partial' : 'none', stages };
+  return { sha, record: complete ? 'gate' : events.length > 0 ? 'partial' : 'none', stages, ...(timings.length > 0 ? { timed: true as const } : {}) };
 }

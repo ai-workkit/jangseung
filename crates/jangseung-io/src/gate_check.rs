@@ -18,7 +18,7 @@
 //! 사유·사람 확인 기록의 첫 줄·선언 변경 요약은 옛 코드가 JS 글자 그대로 이었으므로 TS가 보낸 글자(`encodeLoneSurrogates`한 꼴)를 그대로 잇는다.
 
 use std::collections::HashSet;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use jangseung_guard::connection_judge;
 use jangseung_guard::gate_helpers;
@@ -27,6 +27,7 @@ use jangseung_guard::js_json::{self, JsValue};
 use jangseung_guard::verify_judge;
 
 use crate::gate_declared;
+use crate::stage_record::{Span, Start};
 use crate::verify_io::{self, call, call_done, input_error, req, s, string_list, strings, Answer, Fail, Res};
 
 pub use crate::checkpoint_remote::Hook;
@@ -47,6 +48,8 @@ struct Gate {
     spec_file: String,
     /// 사람 확인 기록을 위조해 막힌 검사의 이름(`MANUAL_VERIFICATION_CHECK`)
     manual_check: String,
+    /// 이번 확인에서 돈 단계·검사의 시간(`stage_record`). `gate_done`에 싣는다. 판정은 읽지 않는다
+    timings: Mutex<Vec<JsValue>>,
 }
 
 fn read_input(input: &str, hook: Hook) -> Res<Gate> {
@@ -73,6 +76,7 @@ fn read_input(input: &str, hook: Hook) -> Res<Gate> {
         max_attempts: number("maxAttempts")?,
         spec_file: text("specFile")?,
         manual_check: text("manualVerificationCheck")?,
+        timings: Mutex::default(),
     })
 }
 
@@ -164,9 +168,15 @@ impl Gate {
     /// `report.ok`일 때만 `gate_done`을 낸다(#1155). 도중에 던지면 부르지 않으므로 나가지 않는다
     async fn gate_done(&self, report_ok: bool, ok: bool) -> Res<()> {
         if report_ok {
-            self.emit(obj(vec![("type", Some(s("gate_done"))), ("ok", Some(JsValue::Bool(ok)))])).await?;
+            let timings = std::mem::take(&mut *self.timings.lock().expect("timings"));
+            let timings = (!timings.is_empty()).then_some(JsValue::Arr(timings));
+            self.emit(obj(vec![("type", Some(s("gate_done"))), ("ok", Some(JsValue::Bool(ok))), ("timings", timings)])).await?;
         }
         Ok(())
+    }
+
+    fn timed(&self, stage: &str, span: Span) {
+        self.timings.lock().expect("timings").push(span.record(stage, None, None));
     }
 
     /// 선언한 검사(테스트 등)를 돌린 뒤 필수 단계 가운데 돌지 않은 것
@@ -244,7 +254,7 @@ async fn stray_services(g: &Gate) -> Res<Strays> {
 // ── 서비스 확인 ──────────────────────────────────────────────────────────
 
 /// `verifyChanges`를 한 번 돈다. 입력의 바탕(`root`·`managed` 등)은 TS가 이번 실행의 선언으로 만들어 주고, 여기서 `alsoRestart`·`allowBreaking`을 더한다
-async fn run_verify(g: &Gate, files: &[String], also_restart: &[String]) -> Res<JsValue> {
+async fn run_verify(g: &Gate, files: &[String], also_restart: &[String], run_started: Start, contract_started: &Arc<Mutex<Option<(Span, Start)>>>) -> Res<JsValue> {
     let begin = call_done(&g.hook, req("verifyBegin", vec![("files", strings(files))])).await?;
     let Some(JsValue::Obj(base)) = begin.prop("input") else { return Err(Fail::Hook) };
     let mut input = base.clone();
@@ -252,7 +262,16 @@ async fn run_verify(g: &Gate, files: &[String], also_restart: &[String]) -> Res<
         input.set("alsoRestart", strings(also_restart));
     }
     input.set("allowBreaking", JsValue::Bool(g.allow_breaking));
-    verify_io::dispatch("verifyChanges", &js_json::to_native(&JsValue::Obj(input)), Some(g.hook.clone())).await
+    *contract_started.lock().expect("contract") = None;
+    let (inner, seen) = (g.hook.clone(), contract_started.clone());
+    let timed: Hook = Arc::new(move |request: String| {
+        let contract = js_json::parse_native(&request).is_ok_and(|value| value.prop("op").and_then(JsValue::as_str) == Some("contract"));
+        if contract {
+            seen.lock().expect("contract").get_or_insert_with(|| (run_started.end(), Start::now()));
+        }
+        inner(request)
+    });
+    verify_io::dispatch("verifyChanges", &js_json::to_native(&JsValue::Obj(input)), Some(timed)).await
 }
 
 fn report_text(g: &Gate, report: &JsValue) -> String {
@@ -368,6 +387,7 @@ async fn check(g: &Gate) -> Res<JsValue> {
 
     // 다시 확인은 studio.yaml을 바뀐 파일로 넘겨 관리 서비스를 모두 다시 띄우고 선언을 다시 읽게 한다
     let files = if g.recheck { vec![g.spec_file.clone()] } else { string_list(call_done(hook, req("filesToVerify", vec![])).await?.prop("files"))? };
+    let run_started = Start::now();
     g.stage("run").await?;
     g.emit(obj(vec![("type", Some(s("verify_start"))), ("files", Some(strings(&files)))])).await?;
     call_done(hook, req("markVersion", vec![])).await?;
@@ -376,15 +396,29 @@ async fn check(g: &Gate) -> Res<JsValue> {
     if let Some(note) = strays.note {
         record.push(note);
     }
-    let mut report = run_verify(g, &files, &strays.services).await?;
+    // 서비스 확인 안에서 재시작 뒤에 계약을 뽑으므로, 마지막 시도의 첫 계약 콜백을 두 단계의 경계로 삼는다
+    let contract_started: Arc<Mutex<Option<(Span, Start)>>> = Arc::default();
+    let mut report = run_verify(g, &files, &strays.services, run_started, &contract_started).await?;
     // 샌드박스·도커 쪽 실패는 잠깐의 경합일 수 있다. 모델을 거치지 않고 한 번만 그대로 다시 해 본다
     if !report_ok(&report) && platform_failure(&report).is_some() {
         g.throw_if_aborted().await?;
         call_done(hook, req("retrySleep", vec![("ms", JsValue::Num(g.retry_delay_ms))])).await?;
-        report = run_verify(g, &files, &strays.services).await?;
+        report = run_verify(g, &files, &strays.services, run_started, &contract_started).await?;
     }
     // 도중에 취소되면 계약 조회처럼 결과로 바뀐 중단까지 게이트 실패로 알리지 않는다
     g.throw_if_aborted().await?;
+    let boundary = contract_started.lock().expect("contract").take();
+    match boundary {
+        Some((run_span, started)) => {
+            g.timed("run", run_span);
+            g.timed("contract_check", started.end());
+        }
+        // 뽑을 계약이 없었다
+        None => {
+            g.timed("run", run_started.end());
+            g.timed("contract_check", Start::now().end());
+        }
+    }
     g.stage("contract_check").await?;
     let report_ok = report_ok(&report);
     let failed_services = failed_services(&report)?;
@@ -439,6 +473,7 @@ async fn check(g: &Gate) -> Res<JsValue> {
             let declared = gate_declared::run(hook).await?;
             let mut declared_checks = declared.checks;
             let load_failure = declared.load_failure;
+            g.timings.lock().expect("timings").extend(declared.timings);
             g.throw_if_aborted().await?;
             // 선언한 검사(테스트)를 돌리는 동안 평가 자산·도구 밖 파일이 바뀌었을 수 있다. 검사 뒤에 다시 견주고, 다르면 실패로 바꾼다(TOCTOU)
             record = g.checks_from("recheckEvaluationAssets", vec![("recordChecks", JsValue::Arr(record))]).await?;
@@ -452,8 +487,10 @@ async fn check(g: &Gate) -> Res<JsValue> {
                 g.gate_done(report_ok, false).await?;
                 return Ok(outcome_exhausted(format!("jangseung 쪽(샌드박스·도커) 문제로 검증을 끝내지 못했습니다. 바꾼 코드의 문제가 아닙니다 — {failure}")));
             }
+            let review_started = Start::now();
             g.stage("review").await?;
             declared_checks.extend(g.checks_from("reviewChecks", vec![]).await?);
+            g.timed("review", review_started.end());
             declared_checks.extend(record.iter().cloned());
             checks = declared_checks;
             g.set_state(vec![("checks", JsValue::Arr(checks.clone()))]).await?;
@@ -538,8 +575,6 @@ pub async fn run(input: &str, hook: Option<Hook>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Mutex;
-
     #[derive(Default)]
     struct Log {
         ops: Vec<String>,
@@ -1055,5 +1090,56 @@ mod tests {
         let result = run_sync(&input(&[]), hook);
         let feedback = result.prop("value").and_then(|v| v.prop("feedback")).and_then(JsValue::as_str).unwrap().to_owned();
         assert!(feedback.contains("x\u{FFFD}y"), "{feedback}");
+    }
+    // ── 단계 시간 기록(#1997) ──────────────────────────────────────────────
+
+    /// `gate_done.timings`의 항목을 (단계, 이름, 명령)으로. 시각은 시작 ≤ 끝인 양수인지도 본다
+    fn timing_rows(log: &Log) -> Vec<(String, Option<String>, Option<String>)> {
+        let done = log.events.iter().find(|event| event.prop("type").and_then(JsValue::as_str) == Some("gate_done")).expect("gate_done");
+        let Some(JsValue::Arr(items)) = done.prop("timings") else { panic!("timings가 없습니다: {done:?}") };
+        let text = |item: &JsValue, key: &str| item.prop(key).and_then(JsValue::as_str).map(str::to_owned);
+        items
+            .iter()
+            .map(|item| {
+                let (Some(JsValue::Num(start)), Some(JsValue::Num(end))) = (item.prop("startedAt"), item.prop("endedAt")) else { panic!("시각이 없습니다: {item:?}") };
+                assert!(*start > 0.0 && end >= start, "{item:?}");
+                (text(item, "stage").unwrap(), text(item, "name"), text(item, "command"))
+            })
+            .collect()
+    }
+
+    fn row(stage: &str, name: Option<&str>, command: Option<&str>) -> (String, Option<String>, Option<String>) {
+        (stage.to_owned(), name.map(str::to_owned), command.map(str::to_owned))
+    }
+
+    #[test]
+    fn 돈_단계마다_시작과_끝을_남기고_검사와_판정은_그대로다() {
+        let log = fresh();
+        let result = run_sync(&input(&[]), scripted(log.clone(), declared_tests(&[("unit", None)])));
+        assert_eq!(kind(&result), "pass");
+        let log = log.lock().unwrap();
+        assert_eq!(timing_rows(&log), [row("run", None, None), row("contract_check", None, None), row("test", Some("unit"), Some("run unit")), row("review", None, None)]);
+        // 이벤트의 종류와 순서, 검사 객체의 모양은 바꾸지 않는다
+        assert_eq!(event_types(&log), ["stage", "verify_start", "stage", "verify_result", "stage", "stage", "workflow_check", "gate_done"]);
+        let check = log.events[6].prop("check").unwrap();
+        assert!(check.prop("startedAt").is_none() && check.prop("command").is_none(), "{check:?}");
+    }
+
+    #[test]
+    fn 실패한_게이트도_판정은_같고_시간만_더_남는다() {
+        let log = fresh();
+        let result = run_sync(&input(&[]), scripted(log.clone(), declared_tests(&[("unit", Some("출력"))])));
+        assert_eq!(kind(&result), "retry");
+        let log = log.lock().unwrap();
+        assert_eq!(log.events.last().unwrap().prop("ok"), Some(&JsValue::Bool(false)));
+        assert!(timing_rows(&log).contains(&row("test", Some("unit"), Some("run unit"))));
+    }
+
+    #[test]
+    fn 가볍게_확인은_돈_단계만_시간을_남긴다() {
+        let log = fresh();
+        let result = run_sync(&input(&[("light", "true")]), scripted(log.clone(), none()));
+        assert_eq!(kind(&result), "pass");
+        assert_eq!(timing_rows(&log.lock().unwrap()), [row("run", None, None), row("contract_check", None, None)]);
     }
 }

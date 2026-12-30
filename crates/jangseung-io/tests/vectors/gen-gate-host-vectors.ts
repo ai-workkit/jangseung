@@ -1040,7 +1040,9 @@ async function run(scenario: Scenario, tmp: string): Promise<Json> {
   if (scenario.unordered) saveLog.sort((a, b) => (JSON.stringify(a) < JSON.stringify(b) ? -1 : 1));
   if (scenario.unordered) baselineLog.sort((a, b) => (JSON.stringify(a) < JSON.stringify(b) ? -1 : 1));
   const result = { ops, probes: probes ?? null, outcome, fields: fieldsOf(gate), events: JSON.parse(JSON.stringify(events)), execCalls: execLog, httpCalls: httpLog, baselineCalls: baselineLog, browserCalls: browserLog, loadCalls: loadLog, saveCalls: saveLog };
-  return JSON.parse(JSON.stringify(result).split(root).join('<R>')) as Json;
+  // `gate_done.timings`(#1997)는 시각이라 실행마다 다르다. 벡터에서 뺀다(Rust 시험도 같은 바꿈을 한다)
+  const withoutTimings = (key: string, value: unknown) => (key === 'timings' ? undefined : value);
+  return JSON.parse(JSON.stringify(result, withoutTimings).split(root).join('<R>')) as Json;
 }
 
 const world = realpathSync(mkdtempSync(path.join(tmpdir(), 'gatehostvec-')));

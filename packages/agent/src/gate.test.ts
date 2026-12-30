@@ -3829,7 +3829,7 @@ describe('게이트가 끝나기 전에는 통과로 보이지 않는다 (이슈
     const result = seenWhileTesting.find((event) => event.type === 'verify_result');
     expect(result).toMatchObject({ type: 'verify_result', moreChecks: true });
     expect(seenWhileTesting.some((event) => event.type === 'gate_done')).toBe(false);
-    expect(events.at(-1)).toEqual({ type: 'gate_done', ok: true });
+    expect(events.at(-1)).toMatchObject({ type: 'gate_done', ok: true });
   });
 
   it('보호 경로 확인이 실패하면 gate_done은 ok: false이고 workflow_check 뒤에 온다', async () => {
@@ -3839,7 +3839,7 @@ describe('게이트가 끝나기 전에는 통과로 보이지 않는다 (이슈
     expect((await gate.check()).kind).toBe('retry');
 
     const done = events.findIndex((event) => event.type === 'gate_done');
-    expect(events[done]).toEqual({ type: 'gate_done', ok: false });
+    expect(events[done]).toMatchObject({ type: 'gate_done', ok: false });
     expect(events.findLastIndex((event) => event.type === 'workflow_check')).toBeLessThan(done);
     expect(events.filter((event) => event.type === 'gate_done')).toHaveLength(1);
   });
@@ -3849,7 +3849,31 @@ describe('게이트가 끝나기 전에는 통과로 보이지 않는다 (이슈
     await workspace.write('api/src/Payment.java', 'class Payment {}\n');
     expect(await gate.check()).toEqual({ kind: 'pass' });
     expect(events.find((event) => event.type === 'verify_result')).toMatchObject({ moreChecks: true });
-    expect(events.at(-1)).toEqual({ type: 'gate_done', ok: true });
+    expect(events.at(-1)).toMatchObject({ type: 'gate_done', ok: true });
+  });
+
+  it('돈 단계의 시간과 테스트 명령을 gate_done에 남기고, 판정·검사 목록·피드백은 시간을 담지 않는다 (#1997)', async () => {
+    const run = async (exitCode: number) => {
+      const { gate, workspace, events } = await setup(withWorkflow({ tests }), { exec: () => ({ exitCode, stdout: '', stderr: '' }) });
+      await workspace.write('api/src/Payment.java', 'class Payment {}\n');
+      const outcome = await gate.check();
+      const done = events.find((event) => event.type === 'gate_done');
+      return { outcome, done: done?.type === 'gate_done' ? done : undefined, checks: gate.checks };
+    };
+    const passed = await run(0);
+    expect(passed.outcome).toEqual({ kind: 'pass' });
+    expect(passed.done?.timings?.map((entry) => [entry.stage, entry.name, entry.command])).toEqual([
+      ['run', undefined, undefined],
+      ['contract_check', undefined, undefined],
+      ['test', 'unit', './gradlew test'],
+      ['review', undefined, undefined],
+    ]);
+    for (const entry of passed.done!.timings!) expect(entry.endedAt).toBeGreaterThanOrEqual(entry.startedAt);
+
+    const failed = await run(1);
+    expect(failed.outcome.kind).not.toBe('pass');
+    expect(failed.done?.ok).toBe(false);
+    expect(JSON.stringify([passed.checks, failed.checks, failed.outcome])).not.toMatch(/startedAt|endedAt/);
   });
 
   it('서비스가 뜨지 않은 실패는 기다릴 검사가 없어 moreChecks가 없고 gate_done도 없다', async () => {
