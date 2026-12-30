@@ -132,6 +132,90 @@ export function gridFor(layout: number, grid?: PaneGrid): PaneGrid {
   return grid !== undefined && leafCount(grid) === layout ? grid : PRESET_GRIDS[presetFor(layout)];
 }
 
+/** 한 탭의 칸 수 상한. 숫자 키 하나로 모두 고를 수 있는 수다 */
+export const MAX_PANES = 9;
+/** 칸의 최소 크기(머리 한 줄 포함). 스튜디오는 세션 터미널을 20열·5줄 아래로 줄이지 않는다 */
+export const MIN_PANE_COLS = 20;
+export const MIN_PANE_ROWS = 6;
+
+/** 나무에서 마디까지 가는 길. 뿌리는 빈 배열 */
+export type GridPath = ReadonlyArray<'a' | 'b'>;
+
+/** 나누는 마디 하나가 화면에서 차지한 자리. start는 첫 자식이 시작하는 열(row)·줄(col), total은 선을 포함한 길이, first는 첫 자식의 길이다 */
+export interface SplitSpot {
+  path: GridPath;
+  dir: 'row' | 'col';
+  start: number;
+  total: number;
+  first: number;
+  line: Divider;
+}
+
+function updateAt(grid: PaneGrid, path: GridPath, change: (node: PaneGrid) => PaneGrid): PaneGrid {
+  if (path.length === 0) return change(grid);
+  if (grid === 'pane') return grid;
+  const [head, ...rest] = path;
+  return head === 'a' ? { ...grid, a: updateAt(grid.a, rest, change) } : { ...grid, b: updateAt(grid.b, rest, change) };
+}
+
+/** index번째 잎까지의 길 */
+export function leafPath(grid: PaneGrid, index: number): GridPath | undefined {
+  if (grid === 'pane') return index === 0 ? [] : undefined;
+  const left = leafCount(grid.a);
+  const side = index < left ? 'a' : 'b';
+  const rest = leafPath(grid[side], side === 'a' ? index : index - left);
+  return rest ? [side, ...rest] : undefined;
+}
+
+/** index번째 칸을 반으로 나눈다. 앞이 원래 칸, 뒤(순번 index+1)가 새 칸이다 */
+export function splitLeaf(grid: PaneGrid, index: number, dir: 'row' | 'col'): PaneGrid {
+  const path = leafPath(grid, index);
+  return path ? updateAt(grid, path, () => split(dir, 'pane', 'pane')) : grid;
+}
+
+/** index번째 칸을 없앤다. 짝이던 쪽이 그 자리를 채운다. next는 자리를 채운 칸 가운데 없앤 칸에 가까운 것의 새 순번이다 */
+export function removeLeaf(grid: PaneGrid, index: number): { grid: PaneGrid; next: number } | undefined {
+  const path = leafPath(grid, index);
+  if (!path || path.length === 0) return undefined;
+  const side = path[path.length - 1]!;
+  return { grid: updateAt(grid, path.slice(0, -1), (node) => (node === 'pane' ? node : node[side === 'a' ? 'b' : 'a'])), next: side === 'a' ? index : index - 1 };
+}
+
+/** path의 나누는 마디 비율을 바꾼다. first는 첫 자식이 차지할 길이, total은 선을 포함한 길이다 */
+export function setFirst(grid: PaneGrid, path: GridPath, first: number, total: number): PaneGrid {
+  // 반 칸을 더해 두면 place의 내림이 정확히 first가 된다. 범위는 저장 파일이 받는 0.05~0.95다
+  const ratio = Math.min(0.95, Math.max(0.05, (first + 0.5) / Math.max(1, total - 1)));
+  return updateAt(grid, path, (node) => (node === 'pane' ? node : { ...node, ratio }));
+}
+
+/** 같은 방향으로 늘어선 칸들이 같은 몫을 갖게 한다 */
+export function equalize(grid: PaneGrid): PaneGrid {
+  if (grid === 'pane') return grid;
+  const weight = (node: PaneGrid): number => (node !== 'pane' && node.dir === grid.dir ? weight(node.a) + weight(node.b) : 1);
+  return { dir: grid.dir, ratio: weight(grid.a) / (weight(grid.a) + weight(grid.b)), a: equalize(grid.a), b: equalize(grid.b) };
+}
+
+/** from번째 칸에서 그 방향으로 선 하나 너머에 있는 칸. 터미널 크기와 상관없게 큰 가상 화면에서 견준다 */
+export function neighborLeaf(grid: PaneGrid, from: number, toward: 'left' | 'right' | 'up' | 'down'): number | undefined {
+  const panes: Rect[] = [];
+  place({ x: 0, y: 0, w: 10_000, h: 10_000 }, grid, panes, []);
+  const here = panes[from];
+  if (!here) return undefined;
+  const overlap = (a: number, al: number, b: number, bl: number) => Math.min(a + al, b + bl) - Math.max(a, b);
+  let found: number | undefined;
+  let best = 0;
+  panes.forEach((rect, index) => {
+    const touches = toward === 'left' ? rect.x + rect.w + 1 === here.x : toward === 'right' ? here.x + here.w + 1 === rect.x : toward === 'up' ? rect.y + rect.h + 1 === here.y : here.y + here.h + 1 === rect.y;
+    if (!touches) return;
+    const shared = toward === 'left' || toward === 'right' ? overlap(here.y, here.h, rect.y, rect.h) : overlap(here.x, here.w, rect.x, rect.w);
+    if (shared > best) {
+      best = shared;
+      found = index;
+    }
+  });
+  return found;
+}
+
 /** 칸 사이의 선 한 줄. v는 세로(len은 높이), h는 가로(len은 폭) */
 export interface Divider {
   dir: 'v' | 'h';
@@ -140,7 +224,7 @@ export interface Divider {
   len: number;
 }
 
-function place(rect: Rect, grid: PaneGrid, panes: Rect[], lines: Divider[]): void {
+function place(rect: Rect, grid: PaneGrid, panes: Rect[], lines: Divider[], splits?: SplitSpot[], path: GridPath = []): void {
   if (grid === 'pane') {
     panes.push(rect);
     return;
@@ -148,15 +232,11 @@ function place(rect: Rect, grid: PaneGrid, panes: Rect[], lines: Divider[]): voi
   const total = grid.dir === 'row' ? rect.w : rect.h;
   const first = Math.max(1, Math.floor((total - 1) * grid.ratio));
   const second = Math.max(1, total - first - 1);
-  if (grid.dir === 'row') {
-    place({ ...rect, w: first }, grid.a, panes, lines);
-    lines.push({ dir: 'v', x: rect.x + first, y: rect.y, len: rect.h });
-    place({ ...rect, x: rect.x + first + 1, w: second }, grid.b, panes, lines);
-  } else {
-    place({ ...rect, h: first }, grid.a, panes, lines);
-    lines.push({ dir: 'h', x: rect.x, y: rect.y + first, len: rect.w });
-    place({ ...rect, y: rect.y + first + 1, h: second }, grid.b, panes, lines);
-  }
+  const line: Divider = grid.dir === 'row' ? { dir: 'v', x: rect.x + first, y: rect.y, len: rect.h } : { dir: 'h', x: rect.x, y: rect.y + first, len: rect.w };
+  splits?.push({ path, dir: grid.dir, start: grid.dir === 'row' ? rect.x : rect.y, total, first, line });
+  place(grid.dir === 'row' ? { ...rect, w: first } : { ...rect, h: first }, grid.a, panes, lines, splits, [...path, 'a']);
+  lines.push(line);
+  place(grid.dir === 'row' ? { ...rect, x: rect.x + first + 1, w: second } : { ...rect, y: rect.y + first + 1, h: second }, grid.b, panes, lines, splits, [...path, 'b']);
 }
 
 /**
@@ -164,7 +244,7 @@ function place(rect: Rect, grid: PaneGrid, panes: Rect[], lines: Divider[]): voi
  * 칸은 나누기 나무대로 놓는다(수를 주면 바로 고르는 1·2·4칸). 칸 사이에는 선 한 줄을 둔다. 칸마다 첫 줄은 칸 머리이고 나머지가 터미널이다.
  * tabBar면 칸 자리의 맨 윗줄을 탭 줄에 내준다(사이드바는 그대로)
  */
-export function computeLayout(cols: number, rows: number, grid: PaneLayout | PaneGrid, options: { sidebar?: boolean; tabBar?: boolean } = {}): { sidebar: Rect; panes: Rect[]; lines: Divider[] } {
+export function computeLayout(cols: number, rows: number, grid: PaneLayout | PaneGrid, options: { sidebar?: boolean; tabBar?: boolean; splits?: SplitSpot[] } = {}): { sidebar: Rect; panes: Rect[]; lines: Divider[] } {
   const top = 1;
   const height = Math.max(1, rows - 2);
   // 사이드바를 숨기면 구분선도 없이 칸이 왼쪽 끝부터 쓴다(#863)
@@ -177,7 +257,7 @@ export function computeLayout(cols: number, rows: number, grid: PaneLayout | Pan
   const bar = options.tabBar ? 1 : 0;
   const panes: Rect[] = [];
   const lines: Divider[] = [];
-  place({ x: x0, y: top + bar, w: main, h: Math.max(1, height - bar) }, typeof grid === 'number' ? PRESET_GRIDS[grid] : grid, panes, lines);
+  place({ x: x0, y: top + bar, w: main, h: Math.max(1, height - bar) }, typeof grid === 'number' ? PRESET_GRIDS[grid] : grid, panes, lines, options.splits);
   return { sidebar, panes, lines };
 }
 
@@ -198,12 +278,28 @@ export function tabBarShown(view: Pick<PaneViewSpec, 'tab' | 'tabs'>): boolean {
   return space !== undefined && view.tabs!.filter((entry) => entry.space === space).length > 1;
 }
 
-/** 화면에 놓는 칸과 그 자리. 크게 보기(zoom)면 고른 칸 하나만 1칸 배치의 자리에 놓는다. 가려진 칸의 세션은 계속 돈다 */
-export function placePanes(cols: number, rows: number, view: PaneViewSpec): { sidebar: Rect; panes: Array<{ slot: number; rect: Rect }>; lines: Divider[] } {
-  const zoomed = view.zoom === true;
-  const layout = computeLayout(cols, rows, zoomed ? 'pane' : gridFor(view.layout, view.grid), { sidebar: !view.sidebarHidden, tabBar: tabBarShown(view) });
-  if (zoomed) return { sidebar: layout.sidebar, panes: [{ slot: view.focus, rect: layout.panes[0]! }], lines: [] };
-  return { sidebar: layout.sidebar, panes: layout.panes.map((rect, slot) => ({ slot, rect })), lines: layout.lines };
+/** 이 나무의 모든 칸이 이 화면에서 최소 크기 이상인가 */
+export function fitsScreen(cols: number, rows: number, view: PaneViewSpec, grid: PaneGrid): boolean {
+  return computeLayout(cols, rows, grid, { sidebar: !view.sidebarHidden, tabBar: tabBarShown(view) }).panes.every((rect) => rect.w >= MIN_PANE_COLS && rect.h >= MIN_PANE_ROWS);
+}
+
+/** 직접 나눈 배치인데 한 칸이라도 최소 크기보다 작다. 고른 칸만 보이고 나무는 그대로 둔다. 바로 고르는 1·2·4칸은 줄어든다 */
+export function tooNarrow(cols: number, rows: number, view: PaneViewSpec): boolean {
+  const grid = gridFor(view.layout, view.grid);
+  return presetOf(grid) === undefined && !fitsScreen(cols, rows, view, grid);
+}
+
+/**
+ * 화면에 놓는 칸과 그 자리. 크게 보기(zoom)이거나 좁으면(narrow) 고른 칸 하나만 1칸 배치의 자리에 놓는다. 가려진 칸의 세션은 계속 돈다.
+ * splits는 끌 수 있는 선이다(하나만 보이면 없다)
+ */
+export function placePanes(cols: number, rows: number, view: PaneViewSpec): { sidebar: Rect; panes: Array<{ slot: number; rect: Rect }>; lines: Divider[]; splits: SplitSpot[]; narrow: boolean } {
+  const narrow = view.zoom !== true && tooNarrow(cols, rows, view);
+  const single = view.zoom === true || narrow;
+  const splits: SplitSpot[] = [];
+  const layout = computeLayout(cols, rows, single ? 'pane' : gridFor(view.layout, view.grid), { sidebar: !view.sidebarHidden, tabBar: tabBarShown(view), splits });
+  if (single) return { sidebar: layout.sidebar, panes: [{ slot: view.focus, rect: layout.panes[0]! }], lines: [], splits: [], narrow };
+  return { sidebar: layout.sidebar, panes: layout.panes.map((rect, slot) => ({ slot, rect })), lines: layout.lines, splits, narrow };
 }
 
 /**

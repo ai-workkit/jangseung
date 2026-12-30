@@ -272,4 +272,29 @@ describe('desk-tabs.json(#2008, ADR-375)', () => {
     expect(readFileSync(join(dir, `${TABS_FILE}.broken`), 'utf8')).toBe(text);
     expect(loaded.notices).toEqual([expect.stringContaining('.broken')]);
   });
+
+  it('.broken에 복사하지 못해도 읽기는 던지지 않고, 원래 파일은 덮지 않는다', () => {
+    store().save(snapshot(two()));
+    const value = read();
+    value.tabs.push({ space: 'shop' });
+    writeFileSync(join(dir, TABS_FILE), JSON.stringify(value));
+    mkdirSync(join(dir, `${TABS_FILE}.broken`));
+    const original = readFileSync(join(dir, TABS_FILE), 'utf8');
+    const handle = store();
+    const loaded = handle.load();
+    expect(loaded.tabs!.tabs.map((entry) => entry.id)).toEqual(['t1', 't2']);
+    expect(loaded.notices.join(' ')).toContain('복사하지 못했습니다');
+    expect(() => handle.save(snapshot(two()))).toThrow();
+    expect(readFileSync(join(dir, TABS_FILE), 'utf8')).toBe(original);
+  });
+
+  it('켜 둔 사이 살릴 수 없는 탭이 생기면 저장이 덮기 전에 .broken에 복사한다', () => {
+    const { handle } = started();
+    handle.save(snapshot(two()));
+    const value = read();
+    value.tabs.push({ space: 'shop', note: 'written-by-another-desk' });
+    writeFileSync(join(dir, TABS_FILE), JSON.stringify(value));
+    handle.save(snapshot(two()));
+    expect(readFileSync(join(dir, `${TABS_FILE}.broken`), 'utf8')).toContain('written-by-another-desk');
+  });
 });

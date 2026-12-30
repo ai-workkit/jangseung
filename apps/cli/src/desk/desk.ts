@@ -29,7 +29,8 @@ import type { DeskPlan, LaneChoice, PlansEffect, PlansState } from './plans';
 import { clipWords, spaceItems, spaceScreen, spriteFor } from './cards';
 import { helpMaxOffset, plusTabRect, previewLine, renderScreen, sidebarView, spaceRect, type PaneView } from './render';
 import { recordsScrollLimit, statsLoad, type RecordsLoad } from './records';
-import { gridFor, leafCount, placePanes, PRESET_GRIDS, tabBarShown, terminalSize, type PaneLayout } from './screen';
+import { gridFor, leafCount, placePanes, PRESET_GRIDS, tabBarShown, terminalSize, type GridPath, type PaneLayout } from './screen';
+import { AT_LIMIT, gatherShells, moveDivider, splitSpots, TOO_MANY_SHELLS } from './splits';
 import { CLOSE_TAB, paneScreen, TAB_NAME_WIDTH, tabBarLayout } from './tab-bar';
 import { adoptOrphanTabs, allPanes, allSlots, closeTab, currentPanes, currentTab, dropTab, emptyPanes, newTabId, openSession, placeQuietly, removeSessions, showTab, SLOT_COUNT, spaceTabs, type SavedTab, type TabsSnapshot } from './tabs';
 import { createTabsStore, mirrorOf, type DeskTabsStore } from './tabs-store';
@@ -654,7 +655,9 @@ export class DeskApp {
   #tabClock = 0;
   #shownTab = '';
   /** 탭 줄에서 누른 탭(놓을 때 옮기기나 이름 붙이기를 가린다) */
-  #tabPress: { id: string; x: number; y: number; wasCurrent: boolean } | undefined;
+  #tabPress: { id: string; y: number; from: number; to: number; wasCurrent: boolean } | undefined;
+  /** 끌고 있는 칸 사이의 선. 누른 때의 탭과 칸 수가 그대로일 때만 옮긴다 */
+  #lineDrag: { tab: string; path: GridPath; layout: number; moved: boolean } | undefined;
   /** 쓰던 요청 글(#1380): 이름 → 글. 나중에 고친 것이 뒤에 온다 */
   readonly #drafts = new Map<string, string>();
   readonly #draftStore: DeskDraftStore | undefined;
@@ -784,6 +787,7 @@ export class DeskApp {
     }
     this.#state = { ...initialState(), items: ordered, selected, ...(options.experimental === false ? { experimental: false } : {}), theme, sprites: options.sprites ?? {}, ...kitty, ...prefix, ...warnings, ...restored.state, ...(open ? {} : { view: 'space' as const }) };
     if (restored.notices.length) this.#state = { ...this.#state, message: [this.#state.message, ...restored.notices].filter(Boolean).join(' / ') };
+    this.#state = { ...this.#state, size: this.#size() };
     this.#shownTab = this.#state.tab;
     this.#tabSeen.set(this.#shownTab, ++this.#tabClock);
     // 지금 손에 든 탭이 기준이다. 없는 세션이라 비운 것은 이 desk가 바꾼 것으로 치지 않는다
@@ -932,6 +936,7 @@ export class DeskApp {
     this.#io.onResize(() => {
       // 칸 해석기와 화면은 바로 맞추고, 스튜디오에는 크기가 멈춘 뒤 한 번만 알린다
       this.#prevFrame = [];
+      this.#state = { ...this.#state, size: this.#size() };
       this.#ensurePanes();
       this.#render();
       clearTimeout(this.#resizeTimer);
@@ -1019,7 +1024,9 @@ export class DeskApp {
     }
     clearTimeout(this.#pendingTimer);
     this.#lastKeyAt = Date.now();
-    this.#take(handleInput(this.#state, chunk));
+    // 놓음을 받지 못한 선 끌기는 키가 오면 끝낸다(크기 알림이 미뤄진 채 남지 않게)
+    if (this.#lineDrag && !chunk.startsWith('\x1b[<')) this.#endLineDrag();
+    this.#take(handleInput({ ...this.#state, size: this.#size() }, chunk));
     // 조각 끝에서 끊긴 이스케이프 열은 잠깐 기다린다. 이어지는 조각이 없으면 그대로 처리한다(혼자 누른 Esc)
     if (this.#state.pending) this.#pendingTimer = setTimeout(() => this.#take(flushPending(this.#state)), ESC_WAIT_MS);
   }
@@ -1201,7 +1208,7 @@ export class DeskApp {
         return;
       case 'close':
         if (isShellId(effect.id)) {
-          this.#closeShell(effect.slot, effect.id, effect.confirmed === true);
+          this.#closeShell(effect.id, effect.confirmed === true);
           return;
         }
         this.#slotsChanged();
@@ -1211,6 +1218,18 @@ export class DeskApp {
       case 'layout':
         this.#slotsChanged();
         this.#saveLayout();
+        return;
+      case 'resize':
+        // 해석기는 바로 맞추고, 스튜디오에는 크기가 멈춘 뒤 알린다
+        this.#prevFrame = [];
+        clearTimeout(this.#resizeTimer);
+        if (effect.done) {
+          this.#syncPanes();
+          this.#saveLayout();
+        } else {
+          this.#ensurePanes();
+          this.#resizeTimer = setTimeout(() => this.#syncPanes(), RESIZE_SETTLE_MS);
+        }
         return;
       case 'tab-close':
         this.#closeTab(effect.id, effect.confirmed === true);
@@ -1245,7 +1264,8 @@ export class DeskApp {
         return;
       case 'scriptOpen': {
         const shell = this.#shells.get(effect.id);
-        if (!shell || shell.ended || this.#state.slots[effect.slot] !== effect.id) return;
+        // 순번이 아니라 id로 본다: 같은 입력 조각의 뒤 키가 칸을 나누면 순번이 밀린다
+        if (!shell || shell.ended || !this.#state.slots.includes(effect.id)) return;
         shell.scriptOpen = !shell.scriptOpen;
         if (!shell.scriptOpen) this.#say('이 셸 칸을 스크립트에서 닫았습니다');
         else if (!this.#scriptNoticed) {
@@ -2205,7 +2225,14 @@ export class DeskApp {
       return;
     }
     const layout: PaneLayout = ids.length <= 2 ? 2 : 4;
-    const slots = state.slots.map((id, slot) => (slot < layout && isShellId(id) ? id : undefined));
+    // 직접 나눈 배치의 다섯째 뒤 셸은 앞 네 자리로 옮긴다
+    const gathered = gatherShells(state.slots);
+    if (!gathered) {
+      this.#state = { ...state, message: TOO_MANY_SHELLS };
+      this.#scheduleRender();
+      return;
+    }
+    const slots = gathered.map((id, slot) => (slot < layout && isShellId(id) ? id : undefined));
     let at = 0;
     for (const id of ids) {
       while (at < layout && slots[at] !== undefined) at++;
@@ -2213,7 +2240,7 @@ export class DeskApp {
       slots[at] = id;
     }
     // 가려 둔 셸 칸(배치 밖)은 그대로 둔다
-    for (let slot = layout; slot < state.slots.length; slot++) if (isShellId(state.slots[slot])) slots[slot] = state.slots[slot];
+    for (let slot = layout; slot < gathered.length; slot++) if (isShellId(gathered[slot])) slots[slot] = gathered[slot];
     // 나란히 여는 길: 다른 탭에 있던 참가 세션은 그 탭에서 뺀다(ADR-375)
     this.#state = { ...removeSessions(state, new Set(ids)), layout, grid: PRESET_GRIDS[layout], slots, focus: 0, zoom: false };
     this.#apply({ type: 'layout' });
@@ -2898,6 +2925,16 @@ export class DeskApp {
     const wheel = (button & 64) !== 0 ? ((button & 1) === 0 ? -1 : 1) : 0;
     const press = !release && (button & 32) === 0;
     const motion = !wheel && !release && (button & 32) !== 0;
+    if (this.#lineDrag) {
+      if (!wheel && (motion || release)) {
+        this.#dragLine(x, y);
+        if (release) this.#endLineDrag();
+        this.#scheduleRender();
+        return;
+      }
+      // 놓음 없이 다음 누름이나 휠이 왔다
+      this.#endLineDrag();
+    }
     // 끌고 있는 선택의 움직임·놓음은 어디서 와도(사이드바 위여도) 그 칸 안으로 맞춰 이어 간다
     if (this.#drag && (motion || (release && !wheel))) {
       this.#dragTo(x, y, release);
@@ -2986,7 +3023,13 @@ export class DeskApp {
       return;
     }
     const placed = placePanes(size.cols, size.rows, this.#state).panes.find(({ rect }) => x >= rect.x && x < rect.x + rect.w && y >= rect.y && y < rect.y + rect.h);
-    if (!placed) return;
+    if (!placed) {
+      // 칸 사이의 선을 왼쪽 단추로 누르면 끌기를 시작한다. 본문을 덮은 화면에서는 선이 보이지 않는다
+      if (!press || wheel || (button & 3) !== 0 || !paneScreen(this.#state)) return;
+      const spot = splitSpots(this.#state).find(({ line }) => (line.dir === 'v' ? x === line.x && y >= line.y && y < line.y + line.len : y === line.y && x >= line.x && x < line.x + line.len));
+      if (spot) this.#lineDrag = { tab: this.#state.tab, path: spot.path, layout: this.#state.layout, moved: false };
+      return;
+    }
     const { slot, rect } = placed;
     const id = this.#state.slots[slot];
     const pane = id ? this.#panes.get(id) : undefined;
@@ -3028,7 +3071,7 @@ export class DeskApp {
     const state = this.#state;
     if (!paneScreen(state)) return false;
     const { cols, rows } = this.#size();
-    const plus = y === 0 ? plusTabRect(state, cols) : undefined;
+    const plus = y === 0 ? plusTabRect(state, { cols, rows }) : undefined;
     if (plus && x >= plus.x) {
       if (press) this.#tabCommand('T');
       return true;
@@ -3038,8 +3081,8 @@ export class DeskApp {
     const bar = onBar ? tabBarLayout(state, x0, cols - x0) : undefined;
     const spot = bar?.spots.find((entry) => x >= entry.x && x < entry.x + entry.width);
     if (release && pressed) {
-      // 좌표가 그대로면 누르기다. 누른 순간 고른 탭이 바뀌어 줄이 다시 놓이면 같은 자리에 다른 탭이 올 수 있다
-      const moved = x !== pressed.x || y !== pressed.y;
+      // 누를 때의 그 탭 범위 안에서 뗐으면 누르기다. 누른 순간 고른 탭이 바뀌어 줄이 다시 놓이면 그 자리에 다른 탭이 올 수 있다
+      const moved = y !== pressed.y || x < pressed.from || x >= pressed.to;
       if (moved && spot && spot.id !== pressed.id) {
         this.#state = dropTab(this.#state, pressed.id, spot.id);
         this.#saveLayout();
@@ -3057,7 +3100,7 @@ export class DeskApp {
     }
     const target = arrow ?? spot?.id;
     if (!target) return true;
-    if (spot) this.#tabPress = { id: target, x, y, wasCurrent: target === state.tab };
+    if (spot) this.#tabPress = { id: target, y, from: spot.x, to: spot.x + spot.width, wasCurrent: target === state.tab };
     if (target !== state.tab) this.#take({ state: showTab(state, target), effects: [{ type: 'layout' }] });
     return true;
   }
@@ -3088,6 +3131,31 @@ export class DeskApp {
     this.#tabSeen.delete(id);
     this.#slotsChanged();
     this.#saveLayout();
+  }
+
+  /** 끄는 선을 마우스 자리로 옮긴다. 누른 뒤 탭이나 칸 수가 바뀌었으면 옮기지 않는다 */
+  #dragLine(x: number, y: number): void {
+    const drag = this.#lineDrag!;
+    if (drag.tab !== this.#state.tab || drag.layout !== this.#state.layout) return;
+    const spot = splitSpots(this.#state).find((entry) => entry.path.join() === drag.path.join());
+    if (!spot) return;
+    const { state, blocked } = moveDivider(this.#state, drag.path, (spot.dir === 'row' ? x : y) - spot.start);
+    if (blocked) this.#state = { ...this.#state, message: AT_LIMIT };
+    if (state.grid === this.#state.grid) return;
+    drag.moved = true;
+    this.#state = { ...this.#state, grid: state.grid };
+    this.#prevFrame = [];
+    this.#ensurePanes();
+  }
+
+  /** 선 끌기를 끝낸다. 옮겼으면 크기를 한 번 알리고 저장한다 */
+  #endLineDrag(): void {
+    const drag = this.#lineDrag;
+    this.#lineDrag = undefined;
+    if (!drag) return;
+    // 옮기지 않았어도 맞춘다: 끄는 동안 터미널 크기가 바뀌었으면 그 알림이 미뤄져 있다
+    this.#syncPanes();
+    if (drag.moved) this.#saveLayout();
   }
 
   /** 칸 몸에서 왼쪽 단추를 눌렀다: 같은 칸을 400ms 안에 다시 누르면 단어를 골라 복사하고, 아니면 끌기를 시작한다 */
@@ -3296,13 +3364,15 @@ export class DeskApp {
   }
 
   /** 셸 칸 비우기: 끝난 셸은 바로 비우고, 살아 있는 셸은 한 번 묻는다(셸에서 돌던 빌드·서버도 끝난다) */
-  #closeShell(slot: number, id: string, confirmed: boolean): void {
+  #closeShell(id: string, confirmed: boolean): void {
     const shell = this.#shells.get(id);
     if (shell && !shell.ended && !confirmed) {
       this.#state = { ...this.#state, confirm: { action: 'close', id, title: '셸' } };
       return;
     }
-    if (this.#state.slots[slot] !== id) return;
+    // 순번이 아니라 id로 찾는다: 같은 입력 조각의 뒤 키가 칸을 나누면 순번이 밀린다
+    const slot = this.#state.slots.indexOf(id);
+    if (slot < 0) return;
     const slots = [...this.#state.slots];
     slots[slot] = undefined;
     this.#state = { ...this.#state, slots, message: '셸을 끝내고 칸을 비웠습니다' };
@@ -3433,6 +3503,7 @@ export class DeskApp {
   #ensurePanes(): Array<{ id: string; size: { cols: number; rows: number } }> {
     const { cols, rows } = this.#size();
     const shown = placePanes(cols, rows, this.#state).panes;
+    // 하나만 보이는 동안(크게 보기·좁음) 새로 여는 가려진 칸은 제자리 크기, 그것도 없으면 보이는 칸 크기로 시작한다
     const base = placePanes(cols, rows, { ...this.#state, zoom: false }).panes;
     const placed: Array<{ id: string; size: { cols: number; rows: number } }> = [];
     this.#state.slots.forEach((id, slot) => {
@@ -3440,7 +3511,7 @@ export class DeskApp {
       const rect = shown.find((entry) => entry.slot === slot)?.rect;
       let pane = this.#panes.get(id);
       if (!pane) {
-        const first = terminalSize(rect ?? base.find((entry) => entry.slot === slot)!.rect);
+        const first = terminalSize(rect ?? base.find((entry) => entry.slot === slot)?.rect ?? shown[0]!.rect);
         pane = new PaneTerminal(first.cols, first.rows, { truecolor: this.#truecolor });
         const sessionId = id;
         pane.onResponse((data) => {
@@ -3471,6 +3542,8 @@ export class DeskApp {
   #syncPanes(): void {
     clearTimeout(this.#resizeTimer);
     for (const { id, size } of this.#ensurePanes()) {
+      // 선을 끄는 동안에는 크기를 알리지 않는다(놓을 때 한 번). 새 칸의 열기는 한다
+      if (this.#lineDrag && this.#sizes.has(id)) continue;
       if (isShellId(id)) {
         const key = `${size.cols}x${size.rows}`;
         const shell = this.#shells.get(id);

@@ -10,13 +10,12 @@ import { pickDataPathIn } from '@jangseung/spec/data-dirs';
 import { chmodSync, copyFileSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { DeskLayout } from './config';
-import { gridFor, leafCount, presetFor, presetOf, PRESET_GRIDS, type PaneGrid, type PaneLayout } from './screen';
+import { gridFor, leafCount, MAX_PANES, presetFor, presetOf, PRESET_GRIDS, type PaneGrid, type PaneLayout } from './screen';
 import { MAX_TAB_NAME, newTabId, SLOT_COUNT, type LastTab, type SavedTab, type TabsSnapshot } from './tabs';
 
 export const TABS_FILE = 'desk-tabs.json';
 const VERSION = 1;
 const MAX_BYTES = 1024 * 1024;
-const MAX_LEAVES = 9;
 const MAX_DEPTH = 8;
 
 interface Four {
@@ -77,7 +76,7 @@ function parseTab(value: unknown): SavedTab | undefined {
   const saved = Array.isArray(value.slots) ? value.slots : [];
   let grid = parseGrid(value.grid);
   // 나무가 틀리면 칸 수에 맞는 바로 고르는 배치로 고친다
-  if (!grid || leafCount(grid) > MAX_LEAVES) grid = PRESET_GRIDS[presetFor(saved.length)];
+  if (!grid || leafCount(grid) > MAX_PANES) grid = PRESET_GRIDS[presetFor(saved.length)];
   const slots = Array.from({ length: leafCount(grid) }, (_, at) => {
     const id = saved[at];
     return typeof id === 'string' && id && !id.startsWith('shell:') && !id.startsWith('pin:') ? id : undefined;
@@ -254,8 +253,13 @@ export function createTabsStore(dir: string, layoutFile: LayoutFile): DeskTabsSt
       if (read.kind === 'ok') {
         seen = read.data;
         if (read.lossy) {
-          keepCopy();
-          notices.push(`${TABS_FILE}의 탭 일부를 읽지 못해 원래 파일을 ${TABS_FILE}.broken에 복사해 두었습니다`);
+          // 복사하지 못해도 desk는 켠다. 저장은 덮기 전에 다시 복사하고, 그때도 못 하면 던져 원래 파일을 남긴다
+          try {
+            keepCopy();
+            notices.push(`${TABS_FILE}의 탭 일부를 읽지 못해 원래 파일을 ${TABS_FILE}.broken에 복사해 두었습니다`);
+          } catch {
+            notices.push(`${TABS_FILE}의 탭 일부를 읽지 못했고 ${TABS_FILE}.broken에 복사하지 못했습니다. 원래 파일을 덮지 않으려 탭을 저장하지 않습니다`);
+          }
         }
       }
       const out = { ...(layout ? { layout } : {}), notices };

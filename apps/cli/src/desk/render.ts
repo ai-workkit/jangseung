@@ -9,7 +9,8 @@ import { tightestLine, usageScreen } from './usage';
 import { isShellId, sideAgentOf, sideFoldOf, sidePastOf, type DeskState } from './keys';
 import { isPinId, PIN_HINT } from './pinned';
 import { fitHint } from './hints';
-import { computeLayout, dividerRuns, fit, fitAnsi, placePanes, stringWidth, tabBarShown, tailFit, type Rect } from './screen';
+import { computeLayout, dividerRuns, fit, fitAnsi, placePanes, stringWidth, tabBarShown, tailFit, tooNarrow, type Rect } from './screen';
+import { NARROW } from './splits';
 import { paneScreen, PLUS_TAB, renderTabBar } from './tab-bar';
 import { allPanes } from './tabs';
 import { renderRuntime, runtimeHint } from './runtime';
@@ -80,10 +81,15 @@ const SPACE_EMPTY_HINT = ' 카드 화면 · a 폴더 열기 · n 새 요청 · g
 const USAGE_HINT = ' 사용량 · ↑↓ 계정 고르기 · r 다시 읽기 · g 계정 설정 · Esc 닫기 · ? 모든 키';
 export const COPY_HINT = ' 복사 모드 · ↑↓ 옮기기 · v 고르기 · y 복사하고 나가기 · / 위로 찾기 · n 다음 · b f 쪽 · g G 처음과 끝 · q 나가기';
 
+const RESIZE_HINT = ' 크기 바꾸기 · ←→ ↑↓ h j k l 선 옮기기 · = 고르게 · Enter Esc 끝';
+
 /** 도움말 화면(Ctrl-b ?)의 키 표 */
 export const HELP: ReadonlyArray<readonly [string, string]> = [
-  ['1 2 3 4', '그 칸 고르기'],
+  ['1 … 9', '그 칸 고르기'],
   ['o', '다음 칸'],
+  ['H J K L', '왼쪽·아래·위·오른쪽 칸 고르기'],
+  ['| -', '고른 칸을 좌우·위아래로 나누고 새 칸 고르기. 칸은 9개까지이고, 20×6보다 작아지면 나누지 않습니다'],
+  ['R', '칸 크기 바꾸기 모드: 방향키나 h j k l로 선을 옮기고(좌우 두 열, 위아래 한 줄), = 는 고르게, Enter Esc는 끝. 모드에서는 키와 붙여넣기가 칸으로 가지 않고, 앞글쇠를 누르면 모드를 끝냅니다'],
   ['↑ ↓', '사이드바에서 세션 고르기(이어서 ↑↓, Enter). 펴진 서브에이전트 줄도 지나고, 그 줄에서 Enter는 서브에이전트의 활동 기록. 끝난 지 7일이 지난 세션은 「지난 세션 N개」 한 줄로 접히고, 그 줄에서 → ← Enter로 펴고 접기'],
   ['→ ←', '사이드바에서 고른 세션의 서브에이전트 펴고 접기. 작업 중인 서브에이전트가 있는 세션은 자동으로 펴지고(끝난 것은 "끝남 N"), →로 끝난 것까지 모두 펴고, 서브에이전트 줄에서 ←는 세션 줄로. 세션당 넷까지 보이고 나머지는 "외 N개"'],
   ['Enter', '고른 세션을 고른 칸에 열기(끝난 터미널은 다시 열기)'],
@@ -111,11 +117,11 @@ export const HELP: ReadonlyArray<readonly [string, string]> = [
   ['O', '사이드바에서 고른 세션을 지금 탭으로 가져오기. 세션은 칸 하나에만 열려서, 그냥 열면 그 세션이 있는 탭으로 갑니다'],
   ['c', '고른 칸에 그냥 셸 열기(검증 밖입니다. x로 비우거나 desk를 나가면 끝나고, 칸 수를 줄이면 가려 둡니다)'],
   ['k', '고른 셸 칸을 스크립트(jangseung exec)에 열고 닫기. 칸은 기본으로 닫혀 있고, 연 칸은 같은 사용자의 어느 프로세스든 명령을 넣을 수 있음'],
-  ['l', '칸 수 1 · 2 · 4'],
+  ['l', '바로 고르는 칸 수 1 · 2 · 4(직접 나눈 배치에서는 4칸으로)'],
   ['z', '고른 칸 크게 보기 켜고 끄기'],
   ['s', '사이드바 숨기고 보이기'],
   ['[', '복사 모드: 지난 출력 올려 보기와 복사'],
-  ['x', '칸 비우기(세션과 CLI는 계속 돕니다. 셸 칸은 한 번 묻고 셸을 끝냅니다)'],
+  ['x', '칸 비우기(세션과 CLI는 계속 돕니다. 셸 칸은 한 번 묻고 셸을 끝냅니다). 빈 칸에서 한 번 더 누르면 칸을 없애고 옆 칸이 자리를 채웁니다'],
   ['p', '사이드바에서 고른 세션 멈추기(한 번 묻습니다. 기록과 작업 복사본은 남습니다)'],
   ['r', '멈춘 세션 이어서 작업, 켜지 못한(오류) 세션은 샌드박스 다시 켜기(한 번 묻습니다)'],
   [',', '고른 세션 이름 바꾸기(비우면 이름을 지웁니다)'],
@@ -127,6 +133,7 @@ export const HELP: ReadonlyArray<readonly [string, string]> = [
 /** 마우스로 하는 것(#874) */
 const MOUSE_HELP: ReadonlyArray<readonly [string, string]> = [
   ['칸 누르기', '그 칸 고르기(CLI가 마우스를 켰으면 고른 칸 안의 마우스는 CLI로 갑니다)'],
+  ['선 끌기', '칸 사이의 선을 끌어 크기 바꾸기. 놓으면 칸의 CLI에 새 크기를 알립니다'],
   ['탭 누르기', '그 탭으로 가기. 고른 탭을 한 번 더 누르면 이름 붙이기, [x]는 닫기, 다른 탭 위로 끌면 옮기기. 맨 위 오른쪽 「+ 탭」은 새 탭'],
   ['사이드바 누르기', '스페이스를 누르면 그 스페이스 화면, 세션을 누르면 고르기(Enter나 한 번 더 누르면 고른 칸에 엽니다)'],
   ['카드 누르기', '그 세션 고르기(한 번 더 누르면 고른 칸에 엽니다)'],
@@ -267,7 +274,7 @@ export function renderScreen(state: DeskState, size: { cols: number; rows: numbe
 }
 
 /** 맨 위 줄의 글. 탭이 하나면 탭이 없던 때와 같다 */
-function headerText(state: DeskState): string {
+function headerText(state: DeskState, size: { cols: number; rows: number }): string {
   const theme = state.theme ?? DEFAULT_THEME;
   const sessions = deskSessions(state.items);
   const shells = state.slots.filter((id) => isShellId(id)).length;
@@ -279,16 +286,17 @@ function headerText(state: DeskState): string {
   const elsewhereOpen = elsewhere.filter((id) => state.openShells?.includes(id)).length;
   const elsewhereNote = elsewhere.length ? ` · ${shells ? '다른 탭' : '다른 탭의 셸'} ${elsewhere.length}개${elsewhereOpen ? `(스크립트에 열림 ${elsewhereOpen})` : ''}` : '';
   const shellNote = `${shells ? ` · 셸 ${shells}(검증 밖${hiddenShells ? `, ${hiddenShells}개 가려짐 · Ctrl-b l로 칸 수를 늘리면 보입니다` : ''})` : ''}${elsewhereNote}`;
-  const view = state.inside ? (state.inside.depth === 2 ? '활동 기록' : '에이전트 안') : state.tree ? '에이전트 나무' : state.switcher ? '빠른 전환' : state.changes ? '지금 변경' : state.folder ? '폴더 열기' : state.plans ? '작업 나누기' : state.fleets ? '여러 AI 비교' : state.view === 'space' ? '스페이스 화면' : state.view === 'usage' ? '사용량' : `칸 ${state.layout}${state.zoom ? '(크게 보기)' : ''}`;
+  const view = state.inside ? (state.inside.depth === 2 ? '활동 기록' : '에이전트 안') : state.tree ? '에이전트 나무' : state.switcher ? '빠른 전환' : state.changes ? '지금 변경' : state.folder ? '폴더 열기' : state.plans ? '작업 나누기' : state.fleets ? '여러 AI 비교' : state.view === 'space' ? '스페이스 화면' : state.view === 'usage' ? '사용량' : `칸 ${state.layout}${state.zoom ? '(크게 보기)' : tooNarrow(size.cols, size.rows, state) ? `(${NARROW})` : ''}`;
   const where = sessions[state.selected]?.projectName;
   return ` ${BOLD}${fg(theme, 'accent')}jangseung desk${RESET} ${fg(theme, 'muted')}·${RESET} ${fg(theme, 'text')}${where ? `${where} · ` : ''}${view} · 세션 ${sessions.length}${shellNote}${RESET}`;
 }
 
 /** 맨 위 줄 오른쪽의 「+ 탭」 자리. 칸 화면이고 머리 글을 가리지 않을 때만 있다 */
-export function plusTabRect(state: DeskState, cols: number): { x: number; w: number } | undefined {
+export function plusTabRect(state: DeskState, size: { cols: number; rows: number }): { x: number; w: number } | undefined {
+  const { cols } = size;
   if (!paneScreen(state)) return undefined;
   const w = stringWidth(PLUS_TAB) + 1;
-  const used = stringWidth(headerText(state).replace(/\x1b\[[0-9;]*m/g, ''));
+  const used = stringWidth(headerText(state, size).replace(/\x1b\[[0-9;]*m/g, ''));
   return used + 1 + w <= cols ? { x: cols - w, w } : undefined;
 }
 
@@ -302,8 +310,8 @@ function renderBody(state: DeskState, size: { cols: number; rows: number }, pane
   const chrome = bg(theme, 'chrome');
   const border = fg(theme, 'border');
   const lines: string[] = [];
-  const header = headerText(state);
-  const plus = plusTabRect(state, cols);
+  const header = headerText(state, size);
+  const plus = plusTabRect(state, size);
   lines.push(plus ? `${onBackground(header, chrome, plus.x)}${chrome}${fg(theme, 'muted')}${PLUS_TAB} ${RESET}` : onBackground(header, chrome, cols));
 
   // 기록 화면과 세션 자세히(#891)는 머리 줄 아래 전체를 쓴다
@@ -496,6 +504,8 @@ function renderBody(state: DeskState, size: { cols: number; rows: number }, pane
         cols,
       ),
     );
+  } else if (state.resizing) {
+    lines.push(fitHint(state.message ? ` 크기 바꾸기 · ${state.message} · Enter Esc 끝` : RESIZE_HINT, cols));
   } else {
     const hint = state.inside && !state.prefix
       ? insideHint(state.inside)
