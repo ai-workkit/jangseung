@@ -10,6 +10,8 @@ import { bg, BOLD, DEFAULT_THEME, fg, RESET } from './theme';
 import { statusMark } from './widgets';
 
 export const PLUS_TAB = '+ 탭';
+/** 고른 탭의 닫기. 상태 기호 「×」(실패, 사이드바와 같다)와 색 없이도 갈라지게 대괄호를 두른다 */
+export const CLOSE_TAB = '[x]';
 const NAME_WIDTH = 20;
 
 /** 칸 화면인가(본문을 덮은 화면이 없다). 「+ 탭」과 탭 마우스는 여기서만 있다 */
@@ -36,8 +38,8 @@ function entries(state: DeskState): Entry[] {
       const status = tabStatus(state.items, unseen, flagged, panes);
       const current = tab.id === state.tab;
       const label = tab.name ? `${at + 1} ${clipWords(tab.name, NAME_WIDTH)}` : `${at + 1}`;
-      // 빈칸 + (점 빈칸) + 이름 + (!) + (고른 탭의 ' ×') + 빈칸
-      const width = 1 + (status.badge ? 2 : 0) + stringWidth(label) + (status.flagged ? 1 : 0) + (current ? 2 : 0) + 1;
+      // 빈칸 + (점 빈칸) + 이름 + (!) + (고른 탭의 ' [x]') + 빈칸
+      const width = 1 + (status.badge ? 2 : 0) + stringWidth(label) + (status.flagged ? 1 : 0) + (current ? CLOSE_TAB.length + 1 : 0) + 1;
       return { id: tab.id, label, status, current, width };
     });
 }
@@ -46,7 +48,7 @@ export interface TabSpot {
   id: string;
   x: number;
   width: number;
-  /** 고른 탭의 × 자리(화면 열) */
+  /** 고른 탭의 닫기가 시작하는 화면 열. 폭은 CLOSE_TAB만큼이다 */
   close?: number;
 }
 
@@ -79,7 +81,7 @@ export function tabBarLayout(state: DeskState, x0: number, width: number): TabBa
   const bar: TabBar = { spots: [] };
   if (from > 0) bar.before = { x: x++, urgent: urgent(all.slice(0, from)), id: all[from - 1]!.id };
   for (const entry of all.slice(from, to)) {
-    bar.spots.push({ id: entry.id, x, width: entry.width, ...(entry.current ? { close: x + entry.width - 2 } : {}) });
+    bar.spots.push({ id: entry.id, x, width: entry.width, ...(entry.current ? { close: x + entry.width - 1 - CLOSE_TAB.length } : {}) });
     x += entry.width;
   }
   if (to < all.length) bar.after = { x, urgent: urgent(all.slice(to)), id: all[to]!.id };
@@ -101,7 +103,7 @@ export function renderTabBar(state: DeskState, width: number): string {
     const mark = entry.status.badge ? `${statusMark(entry.status.badge, theme)}${back} ` : '';
     const name = `${fg(theme, entry.current ? 'text' : 'muted')}${entry.current ? BOLD : ''}${entry.label}${RESET}${back}`;
     const flag = entry.status.flagged ? `${fg(theme, 'yellow')}!${RESET}${back}` : '';
-    const close = entry.current ? `${fg(theme, 'muted')} ×${RESET}${back}` : '';
+    const close = entry.current ? `${fg(theme, 'muted')} ${CLOSE_TAB}${RESET}${back}` : '';
     line += `${back} ${mark}${name}${flag}${close} ${RESET}`;
     used += entry.width;
   }

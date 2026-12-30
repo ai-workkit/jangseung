@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { initialState, type DeskState } from './keys';
+import { renderTabBar } from './tab-bar';
 import { adoptOrphanTabs, allPanes, bringSession, closeTab, createTab, currentTab, cycleTab, dropTab, moveTab, openSession, placeQuietly, renameTab, showTab, spaceTabs, tabStatus, MAX_TABS_PER_SPACE } from './tabs';
 import type { DeskItem } from './types';
 
@@ -64,6 +65,13 @@ describe('탭(#2008)', () => {
     state = open(state, 'y');
     expect(spaceTabs(state, 'blog')).toHaveLength(2);
     expect(state.slots[0]).toBe('y');
+  });
+
+  it('탭 줄: 실패 표시 ×와 닫기 [x]는 색 없이도 갈린다', () => {
+    const state = open(base([item('a', 'shop', { state: 'error' })]), 'a');
+    const line = renderTabBar(newTab(showTab(state, state.tab)), 60).replace(/\x1b\[[0-9;]*m/g, '');
+    // 고르지 않은 첫 탭은 실패, 고른 둘째 탭만 닫기를 갖는다
+    expect(line.trimEnd()).toBe(' × 1  2 [x]');
   });
 
   it('셸이 도는 고른 칸은 덮지 않는다(지금 규칙)', () => {

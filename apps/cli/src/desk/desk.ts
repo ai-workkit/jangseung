@@ -30,7 +30,7 @@ import { spaceItems, spaceScreen, spriteFor } from './cards';
 import { helpMaxOffset, plusTabRect, previewLine, renderScreen, sidebarView, spaceRect, type PaneView } from './render';
 import { recordsScrollLimit, statsLoad, type RecordsLoad } from './records';
 import { gridFor, leafCount, placePanes, PRESET_GRIDS, tabBarShown, terminalSize, type PaneLayout } from './screen';
-import { paneScreen, tabBarLayout } from './tab-bar';
+import { CLOSE_TAB, paneScreen, tabBarLayout } from './tab-bar';
 import { adoptOrphanTabs, allPanes, allSlots, closeTab, currentPanes, currentTab, dropTab, emptyPanes, newTabId, openSession, placeQuietly, removeSessions, showTab, SLOT_COUNT, spaceTabs, type SavedTab, type TabsSnapshot } from './tabs';
 import { createTabsStore, mirrorOf, type DeskTabsStore } from './tabs-store';
 import { parsePatch, type DetailAction, type DetailState, type EvidenceLoad } from './session-detail';
@@ -3016,7 +3016,7 @@ export class DeskApp {
   }
 
   /**
-   * 「+ 탭」과 탭 줄의 마우스(ADR-375). 고르지 않은 탭은 누르면 가고, 다른 탭 위에서 놓으면 옮긴다. 고른 탭을 한 번 더 누르면 이름 붙이기, ×는 닫기다.
+   * 「+ 탭」과 탭 줄의 마우스(ADR-375). 고르지 않은 탭은 누르면 가고, 다른 탭 위에서 놓으면 옮긴다. 고른 탭을 한 번 더 누르면 이름 붙이기, [x]는 닫기다.
    * 여기서 받았으면 true
    */
   #tabMouse(x: number, y: number, press: boolean, release: boolean): boolean {
@@ -3046,7 +3046,7 @@ export class DeskApp {
     if (!press) return true;
     this.#clearSelection();
     const arrow = bar.before?.x === x ? bar.before.id : bar.after?.x === x ? bar.after.id : undefined;
-    if (spot?.close === x) {
+    if (spot?.close !== undefined && x >= spot.close && x < spot.close + CLOSE_TAB.length) {
       this.#take(handleInput({ ...state, prefix: true }, 'X'));
       return true;
     }

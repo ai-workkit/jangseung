@@ -203,6 +203,18 @@ describe('desk의 탭: 가려진 탭', () => {
     expect(ctx.shells[0]!.killed).toBe(false);
   });
 
+  it('사이드바에서 다른 스페이스의 세션에 Enter를 누르면 그 스페이스의 탭으로 옮겨 간다(기본값)', async () => {
+    const ctx = start([item('a'), item('x', 'blog')]);
+    await ctx.keys(OPEN);
+    const shop = ctx.app.state.tab;
+    ctx.app.state.selected = 1;
+    await ctx.keys(OPEN);
+    expect(ctx.app.state.tab).not.toBe(shop);
+    expect(spaceTabs(ctx.app.state, 'blog').map((tab) => tab.id)).toEqual([ctx.app.state.tab]);
+    expect(ctx.app.state.slots[ctx.app.state.focus]).toBe('x');
+    expect(allPanes(ctx.app.state).find((entry) => entry.tab.id === shop)!.panes.slots.filter(Boolean)).toEqual(['a']);
+  });
+
   it('셸 칸 id는 다시 쓰지 않는다', async () => {
     const ctx = start();
     await ctx.keys('\x02c', '\x02x', 'y', '\x02c');
@@ -263,7 +275,7 @@ describe('desk의 탭: 이름과 닫기', () => {
     await wait();
     expect(ctx.app.state.tabs).toHaveLength(2);
     const [one, two] = ctx.app.state.tabs.map((tab) => tab.id);
-    // 탭 줄은 사이드바(32칸)와 구분선 다음, 머리 줄 아래 줄이다. 첫 탭은 점이 있어 「 ● 1 」, 둘째는 「 2 × 」다
+    // 탭 줄은 사이드바(32칸)와 구분선 다음, 머리 줄 아래 줄이다. 첫 탭은 점이 있어 「 ● 1 」, 둘째는 「 2 [x] 」다
     const x0 = 33;
     ctx.io.press(x0 + 1, 1);
     await wait();
@@ -277,16 +289,24 @@ describe('desk의 탭: 이름과 닫기', () => {
     await wait();
     expect(ctx.app.state.tabName?.id).toBe(one);
     await ctx.keys('\x1b');
-    // 첫 탭을 끌어 둘째 위에 놓는다(첫 탭의 폭은 고른 탭이라 7칸)
+    // 첫 탭을 끌어 둘째 위에 놓는다(첫 탭의 폭은 고른 탭이라 9칸)
     ctx.io.press(x0 + 1, 1);
     await wait();
-    ctx.io.press(x0 + 8, 1, true);
+    ctx.io.press(x0 + 10, 1, true);
     await wait();
     expect(ctx.app.state.tabs.map((tab) => tab.id)).toEqual([two, one]);
-    // 고른 탭(이제 둘째 자리)의 ×
-    ctx.io.press(x0 + 3 + 5, 1);
+    // 고른 탭(이제 둘째 자리, 「 ● 2 [x] 」)의 [x]. 세 칸 어디를 눌러도 닫고, 바로 앞 빈칸은 닫지 않는다
+    ctx.io.press(x0 + 3 + 4, 1);
+    ctx.io.press(x0 + 3 + 4, 1, true);
     await wait();
-    expect(ctx.app.state.confirm?.action).toBe('tab');
+    expect(ctx.app.state.confirm).toBeUndefined();
+    if (ctx.app.state.tabName) await ctx.keys('\x1b');
+    for (const column of [5, 6, 7]) {
+      ctx.io.press(x0 + 3 + column, 1);
+      await wait();
+      expect(ctx.app.state.confirm?.action).toBe('tab');
+      await ctx.keys('n');
+    }
   });
 });
 

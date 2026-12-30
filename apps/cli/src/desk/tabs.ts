@@ -246,6 +246,14 @@ function put(state: DeskState, slot: number, id: string): DeskState {
 }
 
 /**
+ * 다른 스페이스의 세션을 열 때(Enter, j, 빠른 전환, 새 요청 …) 그 스페이스의 탭으로 옮겨 가는가. 이 결정은 여기서만 한다.
+ * false를 내면 지금 탭에 연다. 다른 탭에 이미 열린 세션은 이 값과 상관없이 그 탭으로 간다(openSession의 첫 단계)
+ */
+export function followsToSpace(space: string | undefined, here: string): boolean {
+  return space !== undefined && here !== '' && space !== here;
+}
+
+/**
  * 세션을 여는 길 하나(ADR-375).
  * 1. 어느 탭이든 이미 열려 있으면 그 탭으로 가서 그 칸을 고른다.
  * 2. 지금 스페이스의 세션이면 지금 탭에서 how대로 연다.
@@ -258,7 +266,7 @@ export function openSession(state: DeskState, id: string, options: { how: OpenHo
   }
   const space = options.space ?? deskSessions(state.items).find((item) => item.id === id)?.projectName;
   const here = currentTab(state).space;
-  if (space === undefined || here === space || here === '') {
+  if (space === undefined || !followsToSpace(space, here)) {
     const base = space !== undefined && here === '' ? adoptSpace(state, space) : state;
     let slot = base.focus;
     if (options.how === 'empty') {
