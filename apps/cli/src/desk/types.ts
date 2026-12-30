@@ -742,12 +742,15 @@ export interface StageEvidenceView {
   stage: string;
   result: 'passed' | 'failed' | 'not_run' | 'no_record';
   fromCommit?: boolean;
-  checks: Array<{ name: string; ok: boolean; attempts: number; evidence: string[]; detail: string[]; loadMs?: number }>;
+  checks: Array<{ name: string; ok: boolean; attempts: number; evidence: string[]; detail: string[]; loadMs?: number; durationMs?: number; command?: string[] }>;
   lines: string[];
+  durationMs?: number;
 }
 
 export interface CheckpointEvidenceView {
   sha: string;
   record: 'gate' | 'partial' | 'none' | 'no_gate';
   stages: StageEvidenceView[];
+  /** 걸린 시간을 남긴 기록이다(#1997) */
+  timed?: boolean;
 }

@@ -54,6 +54,40 @@ describe('고른 체크포인트의 근거 (#1983)', () => {
     expect(text.match(/걸린 시간·돌린 명령: 기록 없음/g)).toHaveLength(3);
   });
 
+  it('시간을 남긴 기록은 돈 단계마다 걸린 시간을, 검사에는 돌린 명령을 보인다 (#1997)', () => {
+    const timed: CheckpointEvidenceView = {
+      sha: 'bbbbbbb1',
+      record: 'gate',
+      timed: true,
+      stages: [
+        stage('run', 'passed', { durationMs: 2_500 }),
+        stage('contract_check', 'passed', { durationMs: 0 }),
+        stage('browser_check', 'not_run'),
+        stage('test', 'passed', {
+          durationMs: 75_400,
+          checks: [
+            { name: 'unit', ok: true, attempts: 1, evidence: ['api에서 `pnpm test` 종료 코드 0'], detail: [], durationMs: 1_200, command: ['pnpm test'] },
+            { name: 'lint', ok: true, attempts: 1, evidence: [], detail: [], durationMs: 900, command: ['pnpm lint'] },
+          ],
+        }),
+        stage('concurrency_check', 'not_run'),
+        stage('load_check', 'not_run'),
+        stage('review', 'passed'),
+      ],
+    };
+    const text = draw(state({ evidence: { bbbbbbb1: { view: timed } } }));
+    expect(row(text, '(run)')).toContain('통과 · 2.5초');
+    expect(row(text, '(contract_check)')).toContain('통과 · 0.0초');
+    expect(row(text, '(test)')).toContain('통과 · 75초');
+    expect(row(text, '✓ unit')).toContain('1.2초');
+    expect(text).toContain('명령: pnpm lint');
+    // 근거에 이미 있는 명령은 두 번 적지 않는다
+    expect(text).not.toContain('명령: pnpm test');
+    // 시간이 없는 단계(여기서는 자동 점검)만 그렇게 적고, 돌지 않은 단계에는 적지 않는다
+    expect(text.match(/걸린 시간: 기록 없음/g)).toHaveLength(1);
+    expect(text).not.toContain('돌린 명령: 기록 없음');
+  });
+
   it('고른 것과 다른 체크포인트의 근거는 보이지 않는다', () => {
     const text = draw(state({ selected: 1, evidence: { bbbbbbb1: { view }, aaaaaaa1: { view } } }));
     expect(text).not.toContain('pnpm test');

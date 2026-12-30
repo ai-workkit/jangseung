@@ -25,6 +25,7 @@ pub mod gate_check;
 pub mod gate_declared;
 pub mod gate_host;
 pub mod gate_page;
+mod stage_record;
 pub mod gate_state;
 pub mod git_mask_fs;
 pub mod host_port;

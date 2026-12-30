@@ -121,6 +121,18 @@ export interface AgentResult {
   mismatches?: RequestMismatch[];
 }
 
+/**
+ * 게이트가 돈 단계·검사의 시작·끝 시각(epoch ms)과 돌린 명령(#1997). `name`이 없으면 단계 전체(run·contract_check·review)다.
+ * 명령은 테스트의 argv와 동시 요청 확인의 요청뿐이고, 비밀 값과 홈 경로를 가린 뒤에 자른 글이다. 판정은 이 값을 읽지 않는다
+ */
+export interface GateTiming {
+  stage: WorkflowCheck['stage'] | 'run';
+  name?: string;
+  startedAt: number;
+  endedAt: number;
+  command?: string;
+}
+
 export type AgentEvent =
   /** 실제로 요청을 처리하는 실행 환경. 로컬 Claude Code처럼 모델과 인증을 밖에서 정할 때 알린다 */
   | { type: 'session'; backend: string; model: string; auth?: string; effort?: Effort }
@@ -176,6 +188,6 @@ export type AgentEvent =
    */
   | { type: 'verify_result'; report: VerificationReport; text: string; moreChecks?: boolean }
   /** moreChecks인 verify_result 뒤의 선언 검사·리뷰까지 끝났다. ok는 게이트 전체의 통과 여부(#1155) */
-  | { type: 'gate_done'; ok: boolean }
+  | { type: 'gate_done'; ok: boolean; timings?: GateTiming[] }
   | { type: 'done'; result: AgentResult }
   | { type: 'failed'; result: AgentResult };

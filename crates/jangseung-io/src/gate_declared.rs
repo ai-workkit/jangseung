@@ -42,6 +42,7 @@ use jangseung_guard::task_graph;
 use jangseung_guard::usage;
 
 use crate::gate_auto::{auto_pages, AutoPlan};
+use crate::stage_record::{recorded_command, Span, Start};
 use crate::verify_io::{call, call_done, req, s, string_list, strings, Answer, Fail, Hook, Res};
 
 /// 동시에 돌리는 확인 수(`CHECK_CONCURRENCY`)
@@ -53,6 +54,8 @@ const OUTPUT_TAIL_LINES: usize = 30;
 pub(crate) struct Declared {
     pub checks: Vec<JsValue>,
     pub load_failure: Option<String>,
+    /// 돈 검사의 시작·끝 시각과 명령(`stage_record`). 판정은 읽지 않는다
+    pub timings: Vec<JsValue>,
 }
 
 fn obj(pairs: Vec<(&str, Option<JsValue>)>) -> JsValue {
@@ -205,6 +208,8 @@ struct NodeResult {
     attempts: f64,
     value: Option<Vec<String>>,
     error: Option<String>,
+    /// 시도 전체(재시도 포함)의 구간. 돌지 않은 작업은 없다
+    span: Option<Span>,
 }
 
 struct Ctx {
@@ -227,15 +232,16 @@ async fn run_once(ctx: &Arc<Ctx>, node: &NodeSpec) -> Res<Result<Option<Vec<Stri
 
 /// 옛 `executeNode`. `maxAttempts`까지 시도한다. 맨 앞 `throwIfAborted`는 `try` 밖이라 취소는 던진다
 async fn execute_node(ctx: Arc<Ctx>, node: NodeSpec) -> Res<NodeResult> {
+    let started = Start::now();
     let mut attempt = 1.0_f64;
     while attempt <= node.max_attempts {
         throw_if_aborted(&ctx.hook).await?;
         match run_once(&ctx, &node).await? {
-            Ok(value) => return Ok(NodeResult { status: "succeeded", attempts: attempt, value, error: None }),
+            Ok(value) => return Ok(NodeResult { status: "succeeded", attempts: attempt, value, error: None, span: Some(started.end()) }),
             Err(message) => {
                 let retrying = attempt < node.max_attempts;
                 if !retrying {
-                    return Ok(NodeResult { status: "failed", attempts: attempt, value: None, error: Some(message) });
+                    return Ok(NodeResult { status: "failed", attempts: attempt, value: None, error: Some(message), span: Some(started.end()) });
                 }
             }
         }
@@ -279,7 +285,7 @@ async fn run_graph(ctx: &Arc<Ctx>, nodes: &[NodeSpec], depends_on: &[Vec<String>
             }
             let blocked = depends_on[index].iter().any(|id| matches!(position.get(id.as_str()).and_then(|at| results[*at].as_ref()).map(|result| result.status), Some("failed") | Some("skipped")));
             if blocked {
-                results[index] = Some(NodeResult { status: "skipped", attempts: 0.0, value: None, error: Some("의존 작업이 실패해 건너뛰었습니다".to_owned()) });
+                results[index] = Some(NodeResult { status: "skipped", attempts: 0.0, value: None, error: Some("의존 작업이 실패해 건너뛰었습니다".to_owned()), span: None });
                 done += 1;
             }
         }
@@ -878,7 +884,7 @@ async fn judge_one(hook: &Hook, check: &JsValue, entry: &[(&str, JsValue)]) -> R
 }
 
 /// `#runLoadChecks`. 하나씩 차례로 잰다. 재지 못한 것은 통과로 세지 않는다
-async fn run_load_checks(hook: &Hook, loads: &[JsValue]) -> Res<(Vec<JsValue>, Option<String>)> {
+async fn run_load_checks(hook: &Hook, loads: &[JsValue], timings: &mut Vec<JsValue>) -> Res<(Vec<JsValue>, Option<String>)> {
     if loads.is_empty() {
         return Ok((Vec::new(), None));
     }
@@ -895,7 +901,10 @@ async fn run_load_checks(hook: &Hook, loads: &[JsValue]) -> Res<(Vec<JsValue>, O
             checks.push(obj(vec![("stage", Some(s("load_check"))), ("name", Some(s(name))), ("attempts", Some(JsValue::Num(1.0))), ("ok", Some(JsValue::Bool(false))), ("detail", Some(s(LOAD_UNSUPPORTED)))]));
             continue;
         }
-        match judge_one(hook, check, &entry).await? {
+        let started = Start::now();
+        let judged = judge_one(hook, check, &entry).await?;
+        timings.push(started.end().record("load_check", Some(&name), None));
+        match judged {
             Ok(done) => checks.push(done),
             Err(caught) => {
                 throw_if_aborted(hook).await?;
@@ -936,7 +945,7 @@ pub(crate) async fn run(hook: &Hook) -> Res<Declared> {
     }
     let plan = read_plan(&begin, auto)?;
     if plan.pages.is_empty() && plan.tests.is_empty() && plan.concurrency.is_empty() && plan.loads.is_empty() && plan.property.is_empty() && plan.auto_names.is_empty() && plan.auto_skipped.is_empty() {
-        return Ok(Declared { checks: Vec::new(), load_failure: None });
+        return Ok(Declared { checks: Vec::new(), load_failure: None, timings: Vec::new() });
     }
 
     let mut nodes: Vec<NodeSpec> = Vec::new();
@@ -997,7 +1006,23 @@ pub(crate) async fn run(hook: &Hook) -> Res<Declared> {
     }
     let notes = ctx.notes.lock().expect("notes").clone();
     let mut checks = Vec::new();
+    let mut timings = Vec::new();
     for ((node, result), data) in nodes.iter().zip(&results).zip(items) {
+        if let Some(span) = result.span {
+            let command = match &node.kind {
+                Kind::Test(index) => Some(ctx.plan.tests[*index].command.join(" ")),
+                Kind::Concurrency(index) => {
+                    let check = &ctx.plan.concurrency[*index];
+                    Some(format!("{} {} × {}", template(check.prop("method")), template(check.prop("path")), template(check.prop("concurrent"))))
+                }
+                Kind::Page { .. } => None,
+            };
+            let command = match command {
+                Some(command) => recorded_command(hook, &command).await?,
+                None => None,
+            };
+            timings.push(span.record(node.stage, Some(&node.name), command));
+        }
         let blocked = list_of(data, "blocked")?.len();
         let warnings = list_of(data, "warnings")?;
         // 동시 요청 확인은 통과해도 결과 요약을 남긴다. 실패 사유에 막은 요청 수를 한 줄 덧붙인다. 게이트를 막지 않는 참고 문구도 통과해도 남긴다
@@ -1027,7 +1052,7 @@ pub(crate) async fn run(hook: &Hook) -> Res<Declared> {
         ]));
     }
     // 부하 확인은 다른 확인이 모두 끝난 뒤에 하나씩 돌린다. 화면 확인·테스트와 함께 돌리면 서로의 부하가 응답 시간에 섞인다
-    let (load_checks, load_failure) = run_load_checks(hook, &ctx.plan.loads).await?;
+    let (load_checks, load_failure) = run_load_checks(hook, &ctx.plan.loads, &mut timings).await?;
     // 건너뛴 라우트도 check로 남긴다(ok). 조용히 사라지면 "확인했다"처럼 보인다
     checks.extend(load_checks);
     checks.extend(ctx.plan.auto_skipped.iter().cloned());
@@ -1035,7 +1060,7 @@ pub(crate) async fn run(hook: &Hook) -> Res<Declared> {
     for config in &ctx.plan.property {
         checks.push(run_property_check(hook, config).await?);
     }
-    Ok(Declared { checks, load_failure })
+    Ok(Declared { checks, load_failure, timings })
 }
 
 #[cfg(test)]
@@ -1638,5 +1663,41 @@ mod tests {
         assert_eq!(run_sync(hook(log.clone(), 5, reply)).err(), Some(Fail::Hook));
         let started = calls(&log).iter().filter(|call| call.starts_with("declaredExec")).count();
         assert_eq!(started, 2);
+    }
+    // ── 기록에 남기는 명령(#1997) ───────────────────────────────────────────
+
+    fn recorded_command(command: &str, redact: Option<&'static str>) -> Option<String> {
+        let test = format!(r#"{{"name":"unit","service":"api","command":["sh","-c",{}]}}"#, js_json::stringify(&JsValue::str(command)));
+        let base = basic(plan(&test, "", "", ""));
+        let reply = with_items(
+            Box::new(move |op, request| match (op, redact) {
+                ("declaredRedact", None) => {
+                    let text = request.prop("text").and_then(JsValue::as_str).unwrap().replace("hidden-value", "[가림]");
+                    Some(js_json::to_native(&obj(vec![("ok", Some(JsValue::Bool(true))), ("text", Some(s(text)))])))
+                }
+                ("declaredRedact", Some(answer)) => Some(answer.to_owned()),
+                _ => base(op, request),
+            }),
+            1,
+        );
+        let declared = run_sync(hook(fresh(), 0, reply)).ok().unwrap();
+        assert_eq!(declared.checks[0].prop("ok"), Some(&JsValue::Bool(true)));
+        declared.timings[0].prop("command").and_then(JsValue::as_str).map(str::to_owned)
+    }
+
+    #[test]
+    fn 기록하는_명령은_비밀_값과_홈_경로를_자르기_전에_가린다() {
+        let home = std::env::var("HOME").expect("HOME");
+        assert_eq!(recorded_command(&format!("cat {home}/.npmrc {home}-other/x hidden-value"), None), Some(format!("sh -c cat ~/.npmrc {home}-other/x [가림]")));
+        // 상한에 걸치는 값이 잘린 조각으로 남지 않는다
+        let long = format!("{}hidden-value", "a".repeat(232));
+        let recorded = recorded_command(&long, None).unwrap();
+        assert!(!recorded.contains("hidd"), "{recorded}");
+        assert!(recorded.ends_with('…'), "{recorded}");
+    }
+
+    #[test]
+    fn 가리는_함수가_실패하면_명령을_남기지_않는다() {
+        assert_eq!(recorded_command("echo x", Some(r#"{"ok":false,"error":{"message":"가리기 실패"}}"#)), None);
     }
 }
