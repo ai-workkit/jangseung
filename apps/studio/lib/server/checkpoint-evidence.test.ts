@@ -227,7 +227,8 @@ describe('체크포인트의 근거 (#1983)', () => {
     // 값 뒤에 글자가 이어 붙어 끝이 분명하지 않으면 글 끝까지 가린다
     expect(check!.command).toEqual(['PASSWORD=***']);
     expect(check!.evidence).toEqual(['PASSWORD=***']);
-    expect(clean('PASSWORD=abc run', true)).toEqual(['PASSWORD=*** run']);
+    expect(clean('PASSWORD=abc run', true)).toEqual(['PASSWORD=***']);
+    expect(clean('PASSWORD=$DB_PASSWORD run', true)).toEqual(['PASSWORD=$DB_PASSWORD run']);
     expect(clean("'API_KEY=abc' 화면에 있음")).toEqual(["'API_KEY=***' 화면에 있음"]);
   });
 });

@@ -1713,10 +1713,10 @@ mod tests {
         let (token, value) = (fake_token(), fake_body(20));
         let command = format!("X={token} API_KEY={value} psql postgres://app:{value}@db/orders");
         let declared = run_command_test(&command, "", None);
-        assert_eq!(command_of_first(&declared), "sh -c X=*** API_KEY=*** psql postgres://***@db/orders");
+        assert_eq!(command_of_first(&declared), "sh -c X=*** API_KEY=***");
         let evidence = evidence_of_first(&declared);
         assert!(!evidence.contains(&token) && !evidence.contains(&value), "{evidence}");
-        assert!(evidence.contains("X=*** API_KEY=*** psql postgres://***@db/orders"), "{evidence}");
+        assert!(evidence.contains("X=*** API_KEY=***"), "{evidence}");
     }
 
     #[test]
@@ -1816,14 +1816,12 @@ mod tests {
     }
 
     #[test]
-    fn 명령의_값_뒤에_이어지는_것은_남긴다() {
+    fn 명령의_비밀_대입_뒤는_남기는_낱말이_아니면_버린다() {
         for (command, shown) in [
-            (r#"curl -d "password=abc" http://h/p"#, r#"curl -d "password=***" http://h/p"#),
-            (r"-e 'API_KEY=abc' image run", r"-e 'API_KEY=***' image run"),
-            (r#"curl -d '{"password":"abc","user":"kim"}' u"#, r#"curl -d '{"password":***,"user":"kim"}' u"#),
-            (r#"curl -d "user=kim&password=abc&x=1" u"#, r#"curl -d "user=kim&password=***&x=1" u"#),
-            ("TOKEN=abc; pytest -q", "TOKEN=***; pytest -q"),
-            ("TOKEN=abc pytest -q | tee log", "TOKEN=*** pytest -q | tee log"),
+            (r#"curl -d "password=abc" http://h/p"#, r#"curl -d "password=***"#),
+            (r"-e 'API_KEY=abc' image run", r"-e 'API_KEY=***"),
+            ("TOKEN=abc pytest -q | tee log", "TOKEN=***"),
+            ("TOKEN=$CI_TOKEN pytest -q", "TOKEN=$CI_TOKEN pytest -q"),
         ] {
             assert_eq!(command_of_first(&run_command_test(command, "", None)), format!("sh -c {shown}"), "{command}");
         }

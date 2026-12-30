@@ -304,7 +304,7 @@ enum Ends {
     Plain,
     /// 근거 줄: `Plain`에 더해, 닫지 않은 따옴표는 끝까지
     Line,
-    /// 명령: 셸 낱말 끝까지(이어 붙은 따옴표·비따옴표 조각, 역슬래시)
+    /// 명령: 남기는 낱말이 아니면 값부터 글 끝까지
     Word,
 }
 
@@ -315,13 +315,12 @@ fn assignments(value: &str, ends: Ends, keep: impl Fn(&[char], (usize, usize), u
     let n = chars.len();
     // 가릴 자리. 첫 자리는 늘어나기만 하고, 겹치면 하나로 합친다
     let mut spans: Vec<(usize, usize)> = Vec::new();
-    // 셸 낱말·옛 규칙으로 읽은 값의 끝. 건너뛸지는 이것으로 정한다(「분명하지 않아 늘린 자리」는 그 안의 이름을 건너뛰게 하지 않는다)
+    // 읽은 값의 끝
     let mut read = 0usize;
     // 따옴표 없는 `value_end`의 마지막 끝(그 안에서 시작하는 값은 끝이 같다)
     let mut plain = 0usize;
     let mut i = 0usize;
-    let mut quoting = Quoting::default();
-    let clarity = (ends == Ends::Word).then(|| Clarity::new(&chars));
+    let command = (ends == Ends::Word).then(|| CommandWords::new(&chars));
     // 닫는 짝이 없던 `\"`: (역슬래시 수, 따옴표). 같은 짝을 다시 끝까지 찾지 않는다
     let mut unclosed: Vec<(usize, char)> = Vec::new();
     while i < n {
@@ -332,6 +331,14 @@ fn assignments(value: &str, ends: Ends, keep: impl Fn(&[char], (usize, usize), u
         let mut run_end = i;
         while run_end < n && is_name_char(chars[run_end]) {
             run_end += 1;
+        }
+        // `${이름-값}`, `${이름?값}`: 이름 글자에 `-`가 들어 구분 없이 값이 이어 붙는다
+        if ends == Ends::Word && braced(&chars, i) {
+            let dash = chars[i..run_end].iter().position(|c| *c == '-').map(|found| i + found);
+            if let Some(dash) = dash.filter(|dash| secret_name().is_match(&chars[i..*dash].iter().collect::<String>())) {
+                add_span(&mut spans, dash + 1, n);
+                break;
+            }
         }
         let mut k = run_end;
         // 기록에서는 `\"password\":`처럼 이스케이프한 따옴표도 건너뛴다
@@ -352,17 +359,24 @@ fn assignments(value: &str, ends: Ends, keep: impl Fn(&[char], (usize, usize), u
         }
         let head_end = k;
         let name: String = chars[i..run_end].iter().collect();
-        if !secret_name().is_match(&name) || keep(&chars, (i, run_end), head_end, None) {
+        if !secret_name().is_match(&name) {
             i = head_end;
             continue;
         }
-        // 명령에서는 값 앞에 열린 따옴표를 알아야 값과 가린 표시가 어디서 끝나는지 정한다
-        let outer = if ends == Ends::Word { quoting.at(&chars, head_end) } else { None };
-        // 명령에서 값의 끝이 분명하지 않으면 글 끝까지 가린다. 아래의 어느 판정도 이것을 줄이지 못한다
-        let clear = clarity.as_ref().map(|clarity| clarity.value(&chars, i, head_end, outer, &quoting));
-        let bounded = |end: usize| clarity.as_ref().is_none_or(|clarity| clarity.bounded(&chars, i, head_end, end, outer, &quoting));
-        let masked = ends != Ends::Plain && kept_mask(&chars, head_end, ends, outer);
-        if masked && bounded(mask_close(&chars, head_end).map_or(head_end, |close| close + 1 + usize::from(matches!(chars.get(head_end), Some('"' | '\''))))) {
+        // 명령에서는 값의 끝을 알아맞히지 않는다: 남기는 낱말이 아니면 값부터 글 끝까지 가린다
+        if let Some(command) = command.as_ref() {
+            if head_end >= n || command.keeps(&chars, head_end, |end| keep(&chars, (i, run_end), head_end, Some(end))) {
+                i = head_end;
+                continue;
+            }
+            add_span(&mut spans, head_end, n);
+            break;
+        }
+        if keep(&chars, (i, run_end), head_end, None) {
+            i = head_end;
+            continue;
+        }
+        if ends == Ends::Line && kept_mask(&chars, head_end) {
             i = head_end;
             continue;
         }
@@ -373,48 +387,27 @@ fn assignments(value: &str, ends: Ends, keep: impl Fn(&[char], (usize, usize), u
         } else {
             value_end(&chars, head_end).inspect(|end| plain = *end)
         };
-        // 이미 읽은 자리 안의 이름은 뒤로 더 나갈 때만 본다(글 길이에 비례). 길게 읽은 값이 다음 이름을 먹어도 그 값이 남지 않는다
+        // 이미 가릴 자리 안의 이름은 뒤로 더 나갈 때만 본다(글 길이에 비례)
         if head_end < read && simple.is_none_or(|end| end <= read) {
-            if spans.last().is_none_or(|span| span.1 < n) && clear == Some(None) && !simple.is_some_and(|end| keep(&chars, (i, run_end), head_end, Some(end)) && bounded(end)) {
-                add_span(&mut spans, head_end, n);
-            }
             i = head_end;
             continue;
         }
         let found = match ends {
             Ends::Plain => simple,
-            Ends::Line => masked_end(&chars, head_end, ends, outer)
+            _ => masked_end(&chars, head_end)
                 .or_else(|| escaped_quote_end(&chars, head_end, &mut unclosed))
                 .or(simple)
                 .or_else(|| matches!(chars.get(head_end), Some('"' | '\'')).then(|| unterminated(&chars, head_end)).flatten()),
-            // 셸 낱말로 읽은 끝이 `value_end`보다 짧으면(값 안의 `|` `<` `>` `(`, 따옴표 상태를 잘못 센 것) 긴 쪽을 쓴다. 명령 배열은 셸을 거치지 않는다
-            Ends::Word => masked_end(&chars, head_end, ends, outer).or_else(|| {
-                let word = match escaped_quote_end(&chars, head_end, &mut unclosed) {
-                    // 닫는 `\"` 뒤에 이어 붙은 조각까지 낱말이다
-                    Some(quoted) => Some(word_end(&chars, quoted, outer, true).unwrap_or(quoted)),
-                    None => command_value_end(&chars, head_end, outer),
-                };
-                word.max(simple)
-            }),
         };
-        let kept = found.filter(|end| keep(&chars, (i, run_end), head_end, Some(*end)));
-        if kept.is_some_and(bounded) {
-            i = head_end;
-            continue;
-        }
-        if kept.is_none() && !masked {
-            read = read.max(found.unwrap_or(0));
-        }
-        // 분명한 낱말은 빈칸까지가 값이다. 분명하지 않으면 글 끝까지다
-        let value_end = match clear {
-            Some(None) if head_end < n => Some(n),
-            Some(Some(end)) if end > head_end => found.max(Some(end)),
-            _ => found,
-        };
-        let Some(value_end) = value_end else {
+        let Some(value_end) = found else {
             i = head_end;
             continue;
         };
+        if keep(&chars, (i, run_end), head_end, Some(value_end)) {
+            i = head_end;
+            continue;
+        }
+        read = read.max(value_end);
         add_span(&mut spans, head_end, value_end);
         // 터미널 활동 기록은 옛 그대로 값 뒤에서 이어 본다
         i = if ends == Ends::Plain { value_end } else { head_end };
@@ -438,136 +431,65 @@ fn add_span(spans: &mut Vec<(usize, usize)>, start: usize, end: usize) {
     }
 }
 
-/// 명령의 값이 「분명한 꼴」인지 보는 색인. 셸을 해석하지 않는다: 따옴표·역슬래시·치환이 없는 낱말이거나 한 쌍의 따옴표로 닫히고,
-/// 바로 빈칸이나 글 끝(그 앞의 `; & | ) , } ]` 포함)이 올 때만 분명하다. 자리마다 상수 시간에 답한다
-struct Clarity {
+/// 이름 앞이 `${`(또는 `${!`)인가
+fn braced(chars: &[char], name: usize) -> bool {
+    let before = &chars[..name];
+    before.ends_with(&['$', '{']) || before.ends_with(&['$', '{', '!'])
+}
+
+/// 명령이 든 글에서 비밀 이름의 값을 남길지 본다. 셸을 읽지 않는다: 값이 빈칸이나 글 끝에서 끝나는 낱말 하나이고
+/// 그 낱말이 정확히 남기는 꼴(자리 표시, 변수 참조 등)일 때만 남긴다. 값 앞에 따옴표·역슬래시·`#`·`<<`가 있으면
+/// 그 낱말이 따옴표 안의 일부일 수 있으므로 남기지 않는다
+struct CommandWords {
     /// 그 자리부터 처음 나오는 빈칸
     space: Vec<usize>,
-    /// 그 자리부터 처음 나오는 `"`, `'`
-    double: Vec<usize>,
-    single: Vec<usize>,
-    /// 그 자리부터 처음 나오는 `\` `$` 백틱
-    active: Vec<usize>,
-    /// 그 자리부터 처음 나오는 `"` `'` `\` `$` 백틱
-    special: Vec<usize>,
-    /// 그 자리 앞까지의 `"`, `'`, 백틱 수
-    counts: Vec<[u32; 3]>,
-    /// 그 자리가 든 빈칸 없는 덩어리의 첫 자리
-    token: Vec<usize>,
-    /// 그 자리 앞에서 구분 글자를 뺀 마지막 글자의 다음 자리
-    solid: Vec<usize>,
-    /// 그 자리부터 구분 글자만 지나 빈칸·글 끝인가. 뒤의 것은 백틱도 구분으로 친다(백틱 안에서 시작한 낱말)
-    ended: [Vec<bool>; 2],
+    /// 처음 나오는 `"` `'` `\` `#` `<<`의 자리. 그 뒤의 낱말은 남기지 않는다
+    doubtful: usize,
+    /// 그 자리가 든 낱말에서 마지막으로 따옴표·역슬래시가 나온 다음 자리를 찾는 데 쓴다
+    marked: Vec<usize>,
 }
 
-fn is_separator(c: char) -> bool {
-    matches!(c, ';' | '&' | '|' | ')' | ',' | '}' | ']')
-}
-
-impl Clarity {
+impl CommandWords {
     fn new(chars: &[char]) -> Self {
         let n = chars.len();
-        let next = |wanted: fn(char) -> bool| {
-            let mut found = vec![n; n + 1];
-            for i in (0..n).rev() {
-                found[i] = if wanted(chars[i]) { i } else { found[i + 1] };
-            }
-            found
-        };
-        let mut counts = vec![[0u32; 3]; n + 1];
-        let mut token = vec![0; n + 1];
-        let mut solid = vec![0; n + 1];
-        for (i, c) in chars.iter().enumerate() {
-            let mut count = counts[i];
-            if let Some(kind) = ['"', '\'', '`'].iter().position(|quote| quote == c) {
-                count[kind] += 1;
-            }
-            counts[i + 1] = count;
-            token[i + 1] = if is_js_whitespace(*c) { i + 1 } else { token[i] };
-            solid[i + 1] = if is_separator(*c) || *c == '`' { solid[i] } else { i + 1 };
+        let mut space = vec![n; n + 1];
+        for i in (0..n).rev() {
+            space[i] = if is_js_whitespace(chars[i]) { i } else { space[i + 1] };
         }
-        let ended = [false, true].map(|tick| {
-            let mut found = vec![true; n + 1];
-            for i in (0..n).rev() {
-                found[i] = is_js_whitespace(chars[i]) || ((is_separator(chars[i]) || (tick && chars[i] == '`')) && found[i + 1]);
-            }
-            found
-        });
-        Clarity {
-            space: next(is_js_whitespace),
-            double: next(|c| c == '"'),
-            single: next(|c| c == '\''),
-            active: next(|c| matches!(c, '\\' | '$' | '`')),
-            special: next(|c| matches!(c, '"' | '\'' | '\\' | '$' | '`')),
-            counts,
-            token,
-            solid,
-            ended,
+        let mut marked = vec![n; n + 1];
+        for i in (0..n).rev() {
+            marked[i] = if matches!(chars[i], '"' | '\'' | '\\' | '`') { i } else { marked[i + 1] };
         }
+        let doubtful = (0..n).find(|&i| matches!(chars[i], '"' | '\'' | '\\' | '#') || chars[i..].starts_with(&['<', '<'])).unwrap_or(n);
+        CommandWords { space, doubtful, marked }
     }
 
-    fn quote(&self, quote: char, from: usize) -> usize {
-        if quote == '"' { self.double[from] } else { self.single[from] }
-    }
-
-    /// 이름 앞에서 백틱이 열려 있으면 뒤따르는 백틱은 닫는 것이다
-    fn ended_at(&self, name: usize, at: usize) -> bool {
-        self.ended[(self.counts[name][2] % 2) as usize][at]
-    }
-
-    /// 바깥 따옴표 `outer`가 이름과 같은 덩어리에서 열렸고, 안에 해석이 갈릴 글자 없이 닫힌 뒤 낱말이 끝나는가
-    fn outer_closed(&self, name: usize, head: usize, outer: char, quoting: &Quoting) -> bool {
-        let opened = quoting.opened;
-        let close = self.quote(outer, head);
-        opened >= self.token[name] && close < self.space.len() - 1 && (outer == '\'' || self.active[opened + 1] >= close) && self.ended_at(name, close + 1)
-    }
-
-    /// 분명한 꼴이면 `Some`(따옴표 없는 낱말은 그 끝, 아니면 값 첫 자리), 아니면 `None`
-    fn value(&self, chars: &[char], name: usize, head: usize, outer: Option<char>, quoting: &Quoting) -> Option<usize> {
-        let n = chars.len();
-        if quoting.doubt || head >= n {
-            return None;
+    fn keeps(&self, chars: &[char], head: usize, exempt: impl Fn(usize) -> bool) -> bool {
+        // 값 자신의 따옴표(`"[A 가림]"`)는 아래 판정이 짝을 본다
+        if self.doubtful < head {
+            return false;
         }
-        if let Some(outer) = outer {
-            return self.outer_closed(name, head, outer, quoting).then_some(head);
+        let ended = |at: usize| chars.get(at).is_none_or(|c| is_js_whitespace(*c));
+        // 자리 표시: 이미 가린 `[… 가림]`(짝 맞는 따옴표 허용)과 `***`
+        if let Some(close) = mask_close(chars, head) {
+            return match chars[head] {
+                quote @ ('"' | '\'') => chars.get(close + 1) == Some(&quote) && ended(close + 2),
+                _ => ended(close + 1),
+            };
         }
-        // 이름 둘레의 따옴표가 짝이 맞지 않으면 따옴표 안인지 알 수 없다
-        let start = self.token[name];
-        if (0..2).any(|kind| (self.counts[head][kind] - self.counts[start][kind]) % 2 != 0) {
-            return None;
+        if chars[head..].starts_with(&['*', '*', '*']) {
+            return ended(head + 3);
         }
-        // 가린 표시는 그 뒤의 낱말을 본다
-        let from = mask_close(chars, head).filter(|_| chars[head] == '[').map_or(head, |close| close + 1);
-        if let quote @ ('"' | '\'') = chars[head] {
-            let close = self.quote(quote, head + 1);
-            let plain = quote == '\'' || self.active[head + 1] >= close;
-            return (close < n && plain && self.ended_at(name, close + 1)).then_some(head);
-        }
-        if matches!(chars[head], '(' | '{' | '<') {
-            return None;
-        }
-        let end = self.space[from];
-        let solid = self.solid[end].max(head);
-        // 끝에 붙은 백틱은 이름 앞에서 열린 것을 닫을 때만 구분이다
-        (self.special[from] >= solid && self.ended_at(name, solid)).then_some(solid)
-    }
-
-    /// 남기려는 값이 `end`에서 끝나는 것이 분명한가
-    fn bounded(&self, chars: &[char], name: usize, head: usize, end: usize, outer: Option<char>, quoting: &Quoting) -> bool {
-        !quoting.doubt
-            && match outer {
-                Some(outer) => head < chars.len() && self.outer_closed(name, head, outer, quoting),
-                None => self.ended_at(name, end.min(chars.len())),
-            }
+        let end = self.space[head];
+        self.marked[head] >= end && exempt(end)
     }
 }
 
 /// 값 앞 역슬래시를 세는 상한
 const MAX_ESCAPES: usize = 16;
 
-/// 가린 표시 바로 뒤(`at`)에서 낱말이 끝나는가.
-/// `,` `}` `]` 뒤에 글자가 이어지면 같은 낱말이다(바깥 따옴표 안의 JSON만 따옴표·닫는 기호가 이어질 수 있다)
-fn mask_boundary(chars: &[char], at: usize, ends: Ends, outer: Option<char>) -> bool {
+/// 근거 줄에서 가린 표시 바로 뒤(`at`)에서 낱말이 끝나는가. `,` `}` `]` 뒤에 글자가 이어지면 같은 낱말이다
+fn mask_boundary(chars: &[char], at: usize) -> bool {
     let blank = |j: usize| chars.get(j).is_none_or(|c| is_js_whitespace(*c) || matches!(c, ';' | '&' | ')'));
     let escaped_quote = |j: usize| chars.get(j) == Some(&'\\') && matches!(chars.get(j + 1), Some('"' | '\''));
     if blank(at) {
@@ -578,16 +500,16 @@ fn mask_boundary(chars: &[char], at: usize, ends: Ends, outer: Option<char>) -> 
             // 이어지는 기호를 모두 지난 자리에 글자가 있으면 같은 낱말이다
             let run = chars[at..].iter().take(MAX_KEPT_VALUE).take_while(|c| matches!(c, ',' | '}' | ']' | '|' | '<' | '>')).count();
             let next = at + run;
-            blank(next) || ((ends != Ends::Word || outer.is_some()) && (matches!(chars.get(next), Some('"' | '\'')) || escaped_quote(next)))
+            blank(next) || matches!(chars.get(next), Some('"' | '\'')) || escaped_quote(next)
         }
-        c @ ('"' | '\'') => ends != Ends::Word || outer == Some(c),
-        _ => escaped_quote(at) && (ends != Ends::Word || outer.is_some()),
+        '"' | '\'' => true,
+        _ => escaped_quote(at),
     }
 }
 
 /// 이미 `***`인 값은 거기서 끝난다. 다시 걸어도 뒤의 괄호·따옴표를 먹지 않는다
-fn masked_end(chars: &[char], at: usize, ends: Ends, outer: Option<char>) -> Option<usize> {
-    (chars.get(at..)?.starts_with(&['*', '*', '*']) && mask_boundary(chars, at + 3, ends, outer)).then_some(at + 3)
+fn masked_end(chars: &[char], at: usize) -> Option<usize> {
+    (chars.get(at..)?.starts_with(&['*', '*', '*']) && mask_boundary(chars, at + 3)).then_some(at + 3)
 }
 
 /// `at`(따옴표 하나는 건너뛴다)에서 시작하는 `[… 가림]`의 닫는 괄호 자리
@@ -601,47 +523,10 @@ fn mask_close(chars: &[char], at: usize) -> Option<usize> {
     (chars[..close].ends_with(&[' ', '가', '림']) && !chars[at + 1..close].contains(&'[')).then_some(close)
 }
 
-/// 값이 이미 가린 표시 하나뿐인가. 명령에서는 낱말 전체가 표시(양쪽 따옴표 허용)일 때만 남긴다
-fn kept_mask(chars: &[char], at: usize, ends: Ends, outer: Option<char>) -> bool {
+/// 근거 줄의 값이 이미 가린 표시 하나뿐인가
+fn kept_mask(chars: &[char], at: usize) -> bool {
     let Some(close) = mask_close(chars, at) else { return false };
-    let mut after = close + 1;
-    if ends != Ends::Word {
-        return chars.get(after).is_none_or(|c| is_js_whitespace(*c) || matches!(c, ',' | ';' | '&' | ')' | '"' | '\''));
-    }
-    if let Some(quote @ ('"' | '\'')) = chars.get(at) {
-        if chars.get(after) != Some(quote) {
-            return false;
-        }
-        after += 1;
-    }
-    mask_boundary(chars, after, ends, outer)
-}
-
-/// 명령의 값을 셸 낱말로 읽은 끝. 따옴표로 시작하는 값은 따옴표 상태를 잘못 셌을 수 있어 바깥 따옴표가 없다고도 읽어 본다.
-/// 부르는 쪽이 `value_end`와 견줘 긴 쪽을 쓴다
-fn command_value_end(chars: &[char], at: usize, outer: Option<char>) -> Option<usize> {
-    // `[A 가림]뒤`처럼 표시 뒤에 이어 붙은 글까지 낱말이다
-    if let Some(close) = mask_close(chars, at).filter(|_| chars.get(at) == Some(&'[')) {
-        return Some(word_end(chars, close + 1, outer, false).unwrap_or(close + 1));
-    }
-    let found = word_end(chars, at, outer, false);
-    // `"password="`처럼 바깥 따옴표를 닫는 자리(`found` 없음)는 여기서 더 읽지 않는다
-    if found.is_some() && outer.is_some() && chars.get(at).copied() == outer {
-        return found.max(word_end(chars, at, None, false));
-    }
-    found
-}
-
-/// 큰따옴표 안의 치환(`$(…)`, `${…}`, 백틱)이 `at`에서 시작하고, 안에 따옴표·중첩이 있거나 닫히지 않아 값의 끝을 확신할 수 없는가
-fn uncertain_substitution(chars: &[char], at: usize) -> bool {
-    let (from, close) = match (chars[at], chars.get(at + 1)) {
-        ('`', _) => (at + 1, '`'),
-        ('$', Some('(')) => (at + 2, ')'),
-        ('$', Some('{')) => (at + 2, '}'),
-        _ => return false,
-    };
-    let inner = chars.get(from..).unwrap_or_default().iter().find(|c| **c == close || matches!(c, '"' | '\'' | '(' | '{' | '`' | '\\'));
-    inner != Some(&close)
+    chars.get(close + 1).is_none_or(|c| is_js_whitespace(*c) || matches!(c, ',' | ';' | '&' | ')' | '"' | '\''))
 }
 
 /// 값이 `\"…\"`(안쪽 셸·JSON의 따옴표)이면 같은 수의 역슬래시가 붙은 따옴표 뒤까지다. 닫는 짝이 없으면 글 끝까지다
@@ -665,140 +550,6 @@ fn escaped_quote_end(chars: &[char], at: usize, unclosed: &mut Vec<(usize, char)
 /// 그 줄에서 닫히지 않는 따옴표의 값은 글 끝까지다
 fn unterminated(chars: &[char], at: usize) -> Option<usize> {
     (chars.len() > at + 1).then_some(chars.len())
-}
-
-/// 앞에서부터 읽어 온 셸의 따옴표 상태. 자리는 뒤로만 간다(글 길이에 비례)
-#[derive(Default)]
-struct Quoting {
-    at: usize,
-    open: Option<char>,
-    /// 열려 있는 따옴표의 자리
-    opened: usize,
-    /// 따옴표를 간단히 세는 것으로는 틀릴 수 있는 글(`#` 주석, `$'…'`, `<<`, 큰따옴표 안의 치환)을 지났다
-    doubt: bool,
-}
-
-impl Quoting {
-    /// `to` 자리에서 열려 있는 따옴표
-    fn at(&mut self, chars: &[char], to: usize) -> Option<char> {
-        while self.at < to {
-            let c = chars[self.at];
-            let next = chars.get(self.at + 1).copied();
-            self.doubt |= match self.open {
-                None => {
-                    (c == '$' && next == Some('\''))
-                        || (c == '<' && next == Some('<'))
-                        || (c == '#' && self.at.checked_sub(1).is_none_or(|before| is_js_whitespace(chars[before]) || matches!(chars[before], ';' | '&' | '|' | '(')))
-                }
-                Some('"') => c == '`' || (c == '$' && next == Some('(')),
-                Some(_) => false,
-            };
-            match (self.open, c) {
-                (None, c @ ('"' | '\'')) => {
-                    self.open = Some(c);
-                    self.opened = self.at;
-                }
-                (Some(open), c) if c == open => self.open = None,
-                (None | Some('"'), '\\') => self.at += 1,
-                _ => {}
-            }
-            self.at += 1;
-        }
-        self.open
-    }
-}
-
-/// `at`에서 시작하는 값이 셸 낱말로 끝나는 자리. `outer`는 값 앞에서 열려 있는 따옴표다(`-d "password=값 값"`).
-/// 따옴표 조각과 비따옴표 조각을 이어 읽고, 닫지 않은 따옴표는 끝까지다
-fn word_end(chars: &[char], at: usize, mut outer: Option<char>, quoted: bool) -> Option<usize> {
-    let n = chars.len();
-    let ends = |j: usize| chars.get(j).is_none_or(|c| is_js_whitespace(*c) || matches!(c, ';' | '&' | '|' | ')' | ',' | '}' | ']'));
-    // `,`는 JSON·목록의 구분일 때만 끝이다(`a,b`는 한 값)
-    let comma_ends = |j: usize| chars.get(j + 1).is_none_or(|c| is_js_whitespace(*c) || matches!(c, '"' | '\'' | '}'));
-    // 따옴표 안에서는 다음 `이름=`이 이어질 때만 `&`·`;`에서 끝난다(폼 본문, 접속 문자열)
-    let next_assignment = |j: usize| {
-        let name = chars[j + 1..].iter().take(MAX_KEPT_VALUE).take_while(|c| is_name_char(**c) || **c == ' ').count();
-        name > 0 && chars.get(j + 1 + name) == Some(&'=')
-    };
-    // 바깥 따옴표 안에서 값이 따옴표로 시작하면 그 조각 뒤는 구분자에서 끝난다(`'{"password":"x","user":…}'`)
-    let nested = outer.is_some() && quoted || outer.is_some() && matches!(chars.get(at), Some('"' | '\'') if chars.get(at).copied() != outer);
-    let mut piece: Option<(char, bool)> = None;
-    // `$(…)`, `${…}`, `이름=(…)` 안은 빈칸이 있어도 한 낱말이다
-    let mut groups: Vec<char> = Vec::new();
-    let mut j = at;
-    while j < n {
-        let c = chars[j];
-        if let Some((open, escapes)) = piece {
-            if open == '"' && uncertain_substitution(chars, j) {
-                return Some(n);
-            }
-            if c == '\\' && escapes {
-                j += 2;
-                continue;
-            }
-            if c == open {
-                piece = None;
-            }
-            j += 1;
-            continue;
-        }
-        if outer.is_none() {
-            let opens = match c {
-                '(' if j == at || chars[j - 1] == '$' || !groups.is_empty() => Some(')'),
-                '{' if (j > at && chars[j - 1] == '$') || !groups.is_empty() => Some('}'),
-                _ => None,
-            };
-            if let Some(close) = opens {
-                groups.push(close);
-                j += 1;
-                continue;
-            }
-            if !groups.is_empty() {
-                match c {
-                    '\\' => j += 1,
-                    '"' | '\'' | '`' => piece = Some((c, c != '\'')),
-                    _ if groups.last() == Some(&c) => {
-                        groups.pop();
-                    }
-                    _ => {}
-                }
-                j += 1;
-                continue;
-            }
-        }
-        if outer == Some('"') && uncertain_substitution(chars, j) {
-            return Some(n);
-        }
-        if outer == Some(c) {
-            if ends(j + 1) {
-                break;
-            }
-            outer = None;
-        } else if c == '\\' && outer != Some('\'') {
-            j += 2;
-            continue;
-        } else if matches!(c, '"' | '\'') && (outer.is_none() || j == at) {
-            piece = Some((c, c == '"' || (j > at && chars[j - 1] == '$')));
-        } else if c == '`' && outer.is_none() && !(j > at && ends(j + 1)) {
-            piece = Some((c, true));
-        } else if c == '`' && ends(j + 1) {
-            break;
-        } else if outer.is_none() {
-            // `,`는 낱말의 일부다. 뒤가 빈칸이거나 글 끝일 때만 끝으로 본다
-            if is_js_whitespace(c) || matches!(c, ';' | '&' | '|' | '(' | ')' | '<' | '>') || (c == ',' && chars.get(j + 1).is_none_or(|next| is_js_whitespace(*next))) {
-                break;
-            }
-        } else if nested {
-            if is_js_whitespace(c) || matches!(c, ',' | '}' | ']') {
-                break;
-            }
-        } else if (matches!(c, '&' | ';') && next_assignment(j)) || (c == ',' && comma_ends(j)) {
-            break;
-        }
-        j += 1;
-    }
-    let end = j.min(n);
-    (end > at).then_some(end)
 }
 
 /// `"[^"\n]*"|'[^'\n]*'|[^\s,;&)"']+`가 `at`에서 이어 붙는 끝 위치
@@ -1158,7 +909,7 @@ mod tests {
 
     #[test]
     fn 명령_모드의_규칙도_경로와_시험_이름을_남기고_다시_걸어도_같다() {
-        for text in ["sh -c vitest run src/auth.ts:12:5", "pytest tests/test_token.py::test_login secrets.ts:12", "cargo test auth::tests::x", "test local_token::tests::토큰 ... ok", "PGPASSWORD=$DB_PASSWORD psql", "http://auth:3000/health", "-e 'API_KEY=***' run", "curl -d \"password=***\" u"] {
+        for text in ["sh -c vitest run src/auth.ts:12:5", "pytest tests/test_token.py::test_login secrets.ts:12", "cargo test auth::tests::x", "test local_token::tests::토큰 ... ok", "PGPASSWORD=$DB_PASSWORD psql", "http://auth:3000/health", "-e API_KEY=*** run", "run password=***"] {
             assert_eq!(mask_record_shapes(text, true), text);
         }
     }
@@ -1249,7 +1000,7 @@ mod tests {
             ],
             true,
         );
-        for text in ["PASSWORD=[A 가림] run", "-e 'API_KEY=[A 가림]' run", r#"PASSWORD="[A 가림]"; run"#, "PASSWORD=*** run", r#"curl -d '{"password":***,"user":1}' u"#] {
+        for text in ["PASSWORD=[A 가림] run", "-e API_KEY=[A 가림] run", r#"PASSWORD="[A 가림]" run"#, "PASSWORD=*** run"] {
             assert_eq!(mask_record_shapes(text, true), text);
         }
     }
@@ -1335,6 +1086,30 @@ mod tests {
                 assert_eq!(mask_record_shapes(&text, command), KEY_LEFTOVER_MASK, "{command} {text}");
             }
         }
+    }
+
+    #[test]
+    fn 명령에서는_남기는_값이_아니면_글_끝까지_가린다() {
+        가려진다(
+            &[
+                "run ${DB_PASSWORD:-ab tail9}",
+                "run ${DB_PASSWORD-tail9}",
+                "run ${DB_PASSWORD:=ab tail9}",
+                "echo \"${X:-\"PASSWORD=ab tail9\"}\"",
+                "PASSWORD=ab tail9",
+                "-d \"user=kim&password=ab,tail9\" u",
+                "-d \"password=ab;tail9\" u",
+                "\"x PASSWORD=$X tail9\"",
+                "cat <<E\nPASSWORD=$X tail9\nE",
+                "# 메모 PASSWORD=$X tail9",
+                "run auth::\"tail9\"",
+            ],
+            true,
+        );
+        // 따옴표를 벗긴 글에도 같은 규칙이 걸린다
+        let secret = "kim";
+        let out = redact_record("PASSWORD=\"ab tail9\" u=k\\im", true, &|line| Ok(line.replace(secret, "[U 가림]"))).expect("가림");
+        assert!(!out.contains("tail9"), "{out}");
     }
 
     #[test]
