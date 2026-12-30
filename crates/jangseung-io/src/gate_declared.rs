@@ -1828,6 +1828,24 @@ mod tests {
     }
 
     #[test]
+    fn 테스트_근거_줄은_파일_줄_번호와_시험_이름과_종료_코드를_남기고_비밀은_남기지_않는다() {
+        for command in ["vitest run src/auth.ts:12", "pytest tests/test_token.py::test_login", "cargo test auth::tests::x"] {
+            let evidence = evidence_of_first(&run_command_test(command, "", None));
+            assert!(evidence.contains(&format!("에서 `sh -c {command}` 종료 코드 0")), "{command} → {evidence}");
+        }
+        let evidence = evidence_of_first(&run_command_test("TOKEN=ab tail9", "", None));
+        assert!(evidence.contains("에서 `sh -c TOKEN=***` 종료 코드 0") && !evidence.contains("tail9"), "{evidence}");
+    }
+
+    #[test]
+    fn 따옴표를_벗긴_명령에서는_남기는_값을_인정하지_않는다() {
+        let declared = run_command_test(r"PASSWORD=$X tail9 u=k\im", "kim", None);
+        for shown in [command_of_first(&declared), evidence_of_first(&declared)] {
+            assert!(shown.contains("***") && !shown.contains("tail9"), "{shown}");
+        }
+    }
+
+    #[test]
     fn 선언한_값이_없는_따옴표_명령은_적힌_꼴_그대로_남긴다() {
         let command = r#"sh -c 'echo "a b" c\ d'"#;
         let declared = run_command_test(command, "not-in-command", None);

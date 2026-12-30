@@ -231,4 +231,13 @@ describe('체크포인트의 근거 (#1983)', () => {
     expect(clean('PASSWORD=$DB_PASSWORD run', true)).toEqual(['PASSWORD=$DB_PASSWORD run']);
     expect(clean("'API_KEY=abc' 화면에 있음")).toEqual(["'API_KEY=***' 화면에 있음"]);
   });
+
+  it('테스트 명령 근거 줄은 다시 가려도 파일 줄 번호와 시험 이름과 종료 코드를 남기고, 비밀은 남기지 않는다', () => {
+    for (const command of ['vitest run src/auth.ts:12', 'pytest tests/test_token.py::test_login', 'cargo test auth::tests::x']) {
+      const line = `api에서 \`${command}\` 종료 코드 0`;
+      expect(clean(line, true)).toEqual([line]);
+    }
+    const view = buildCheckpointEvidence(a, [...timed('r1', [{ stage: 'test', name: 'unit', ok: true, attempts: 1, evidence: ['api에서 `TOKEN=ab tail9` 종료 코드 0'] }], []), landed('r1', a)], clean);
+    expect(stageOf(view.stages, 'test').checks[0]!.evidence).toEqual(['api에서 `TOKEN=***` 종료 코드 0']);
+  });
 });

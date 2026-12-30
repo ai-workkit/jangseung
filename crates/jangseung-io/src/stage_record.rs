@@ -102,7 +102,9 @@ pub(crate) async fn record_redacted_command(hook: &Hook, wire: &str) -> Res<Opti
         let Some(redacted) = declared_redacted(hook, &plain).await? else { return Ok(None) };
         unquoting.answer(redacted);
     }
-    Ok(unquoting.finish().map(|result| credential_shapes::mask_record_shapes(&result, true)))
+    Ok(unquoting.finish().map(|(result, unquoted)| {
+        if unquoted { credential_shapes::mask_unquoted_command(&result) } else { credential_shapes::mask_record_shapes(&result, true) }
+    }))
 }
 
 /// 기록에 남길 명령: 비밀 값과 자격 증명 모양을 가리고, 홈 경로를 가린 뒤에 자른다

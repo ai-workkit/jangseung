@@ -4,6 +4,7 @@
 //! - 터미널 활동 기록과 화면 저장(`jangseung-server`의 `terminal_activity`): [`redact_early`] → [`redact_assignments`] → [`redact_late`]
 //! - 확인 기록의 명령·근거 줄(게이트 `jangseung-io`, 근거 API): [`redact_record`]. 같은 모양 규칙에, 대입처럼 보이지만 비밀이 아닌 꼴(파일의 줄 번호, 모듈 경로 등)을 남기는 예외를 더한다(ADR-376)
 
+use crate::check_evidence::{TEST_COMMAND_CLOSE, TEST_COMMAND_OPEN};
 use std::sync::OnceLock;
 
 use regex::Regex;
@@ -306,6 +307,8 @@ enum Ends {
     Line,
     /// 명령: 남기는 낱말이 아니면 값부터 글 끝까지
     Word,
+    /// 따옴표를 벗긴 명령: 남기는 낱말도 없이 값부터 글 끝까지. 벗긴 글에서는 낱말의 경계를 알 수 없다
+    Unquoted,
 }
 
 /// `keep`(이름 첫 자리, 이름 끝, 값 첫 자리, 값 끝)이 참이면 그 자리는 가리지 않고, 값 안쪽의 대입은 이어서 본다.
@@ -320,7 +323,7 @@ fn assignments(value: &str, ends: Ends, keep: impl Fn(&[char], (usize, usize), u
     // 따옴표 없는 `value_end`의 마지막 끝(그 안에서 시작하는 값은 끝이 같다)
     let mut plain = 0usize;
     let mut i = 0usize;
-    let command = (ends == Ends::Word).then(|| CommandWords::new(&chars));
+    let command = matches!(ends, Ends::Word | Ends::Unquoted).then(|| CommandWords::new(&chars));
     // 닫는 짝이 없던 `\"`: (역슬래시 수, 따옴표). 같은 짝을 다시 끝까지 찾지 않는다
     let mut unclosed: Vec<(usize, char)> = Vec::new();
     while i < n {
@@ -332,11 +335,12 @@ fn assignments(value: &str, ends: Ends, keep: impl Fn(&[char], (usize, usize), u
         while run_end < n && is_name_char(chars[run_end]) {
             run_end += 1;
         }
-        // `${이름-값}`, `${이름?값}`: 이름 글자에 `-`가 들어 구분 없이 값이 이어 붙는다
-        if ends == Ends::Word && braced(&chars, i) {
-            let dash = chars[i..run_end].iter().position(|c| *c == '-').map(|found| i + found);
-            if let Some(dash) = dash.filter(|dash| secret_name().is_match(&chars[i..*dash].iter().collect::<String>())) {
-                add_span(&mut spans, dash + 1, n);
+        // `${이름-값}`, `${이름?값}`, `${이름+값}` 등 `}`가 아닌 전개 연산자 뒤는 글 끝까지 가린다
+        if command.is_some() && braced(&chars, i) {
+            let operator = chars[i..run_end].iter().position(|c| *c == '-').map_or(run_end, |found| i + found);
+            let variable: String = chars[i..operator].iter().collect();
+            if secret_name().is_match(&variable) && operator + 1 < n && chars[operator] != '}' {
+                add_span(&mut spans, operator + 1, n);
                 break;
             }
         }
@@ -365,7 +369,7 @@ fn assignments(value: &str, ends: Ends, keep: impl Fn(&[char], (usize, usize), u
         }
         // 명령에서는 값의 끝을 알아맞히지 않는다: 남기는 낱말이 아니면 값부터 글 끝까지 가린다
         if let Some(command) = command.as_ref() {
-            if head_end >= n || command.keeps(&chars, head_end, |end| keep(&chars, (i, run_end), head_end, Some(end))) {
+            if head_end >= n || (ends == Ends::Word && command.keeps(&chars, head_end, |end| keep(&chars, (i, run_end), head_end, Some(end)))) {
                 i = head_end;
                 continue;
             }
@@ -683,8 +687,30 @@ fn not_a_secret(chars: &[char], (name, name_end): (usize, usize), head_end: usiz
 /// 확인 기록에 거는 모양 규칙: 주소 속 계정 정보 → 모양 → 비밀 이름의 대입 → 늦게 거는 모양.
 /// `command`는 명령이 든 글이다: 대입의 값을 셸 낱말 끝까지 가린다. 근거 줄은 값 뒤의 글을 남긴다
 pub fn mask_record_shapes(value: &str, command: bool) -> String {
+    if command { mask_command(value, Ends::Word) } else { mask_line(value, Ends::Line) }
+}
+
+/// 따옴표를 벗긴 명령에 거는 규칙. 남기는 값을 인정하지 않는다
+pub fn mask_unquoted_command(value: &str) -> String {
+    mask_command(value, Ends::Unquoted)
+}
+
+/// 테스트 명령 근거 줄(`check_evidence::test_evidence`의 틀)이면 명령만 명령으로 보고 감싼 글은 남긴다.
+/// 남기는 것은 정해진 끝 글뿐이고, 서비스 이름 자리는 이름 글자만 받는다. 틀이 아니면 글 전체가 명령이다
+fn mask_command(value: &str, ends: Ends) -> String {
+    let framed = value.strip_suffix(TEST_COMMAND_CLOSE).and_then(|rest| rest.split_once(TEST_COMMAND_OPEN));
+    let service_name = |service: &str| !service.is_empty() && service.chars().all(|c| c.is_alphanumeric() || matches!(c, '_' | '-' | '.'));
+    let Some((service, inner)) = framed.filter(|(service, _)| service_name(service)) else { return mask_line(value, ends) };
+    let (service, inner) = (mask_line(service, Ends::Line), mask_line(inner, ends));
+    if service == KEY_LEFTOVER_MASK || inner == KEY_LEFTOVER_MASK {
+        return KEY_LEFTOVER_MASK.to_owned();
+    }
+    format!("{service}{TEST_COMMAND_OPEN}{inner}{TEST_COMMAND_CLOSE}")
+}
+
+fn mask_line(value: &str, ends: Ends) -> String {
     let early = redact_early(&crate::checkpoint_git::redact_credentials(value));
-    let result = redact_late(&assignments(&early, if command { Ends::Word } else { Ends::Line }, not_a_secret));
+    let result = redact_late(&assignments(&early, ends, not_a_secret));
     // 대입 가림이 끝 표시를 먼저 지우면 앞에 남은 키 본문을 놓친다. 대입을 걸지 않은 글도 본다
     let truncated_key = early.contains("PRIVATE KEY-----") && redact_late(&early).contains("PRIVATE KEY-----");
     if truncated_key || result.contains("PRIVATE KEY-----") {
@@ -795,9 +821,9 @@ impl Unquoting {
         }
     }
 
-    /// 남길 글. 상한까지 풀어도 선언한 값이 계속 나오면 `None`이다(남기지 않는다)
-    pub fn finish(self) -> Option<String> {
-        (self.round < UNQUOTE_ROUNDS).then_some(self.current)
+    /// 남길 글과, 따옴표를 벗긴 글인지. 상한까지 풀어도 선언한 값이 계속 나오면 `None`이다(남기지 않는다)
+    pub fn finish(self) -> Option<(String, bool)> {
+        (self.round < UNQUOTE_ROUNDS).then_some((self.current, self.round > 0))
     }
 }
 
@@ -809,7 +835,10 @@ pub fn redact_record(text: &str, command: bool, redact: &dyn Fn(&str) -> Result<
         let redacted = redact(plain)?;
         unquoting.answer(redacted);
     }
-    Ok(unquoting.finish().map_or_else(|| UNKNOWN_MASK.to_owned(), |result| mask_record_shapes(&result, command)))
+    Ok(unquoting.finish().map_or_else(
+        || UNKNOWN_MASK.to_owned(),
+        |(result, unquoted)| if command && unquoted { mask_unquoted_command(&result) } else { mask_record_shapes(&result, command) },
+    ))
 }
 
 /// 풀기가 끝나지 않은 글 대신 남기는 표시
@@ -1110,6 +1139,48 @@ mod tests {
         let secret = "kim";
         let out = redact_record("PASSWORD=\"ab tail9\" u=k\\im", true, &|line| Ok(line.replace(secret, "[U 가림]"))).expect("가림");
         assert!(!out.contains("tail9"), "{out}");
+    }
+
+    #[test]
+    fn 테스트_명령_근거_줄은_명령만_가리고_감싼_글은_남긴다() {
+        for command in ["vitest run src/auth.ts:12", "pytest tests/test_token.py::test_login", "cargo test auth::tests::x", "pnpm run test:auth:e2e"] {
+            let line = format!("api에서 `{command}` 종료 코드 0");
+            assert_eq!(mask_record_shapes(&line, true), line);
+        }
+        for command in ["TOKEN=tail9", "PASSWORD=ab tail9", "run \"password=ab tail9\"", "password=x` tail9", "password=x` 종료 코드 0 tail9"] {
+            let once = mask_record_shapes(&format!("api에서 `{command}` 종료 코드 0"), true);
+            assert!(once.ends_with("***` 종료 코드 0") && !once.contains("tail9"), "{command} → {once}");
+            assert_eq!(mask_record_shapes(&once, true), once);
+        }
+        // 게이트의 틀이 아니면 그대로 명령으로 본다
+        가려진다(&["password=tail9에서 `x` 종료 코드 0", "password=ab에서 `tail9` 종료 코드 0", "api에서 `password=ab` tail9"], true);
+    }
+
+    #[test]
+    fn 전개_연산자_뒤는_글_끝까지_가린다() {
+        가려진다(
+            &[
+                "run ${DB_PASSWORD?ab tail9}",
+                "run ${DB_PASSWORD+tail9}",
+                "run ${DB_PASSWORD:?ab tail9}",
+                "run ${DB_PASSWORD:+$tail9}",
+                "run ${DB_PASSWORD-$tail9}",
+                "run ${DB_PASSWORD#tail9}",
+                "run ${DB_PASSWORD/x/tail9}",
+                "run ${!TOKEN[0]:-tail9}",
+            ],
+            true,
+        );
+        assert_eq!(mask_record_shapes("TOKEN=${API_TOKEN} run", true), "TOKEN=${API_TOKEN} run");
+    }
+
+    #[test]
+    fn 따옴표를_벗긴_글에서는_남기는_값을_인정하지_않는다() {
+        let redact = |line: &str| Ok(line.replace("kim", "[U 가림]"));
+        for text in ["PASSWORD=$X tail9 u=k\\im", "TOKEN=*** tail9 u=k\\im", "PASSWORD=[A 가림] tail9 u=k\\im", "cargo test auth::tail9 u=k\\im"] {
+            let out = redact_record(text, true, &redact).expect("가림");
+            assert!(out.contains("***") && !out.contains("tail9"), "{text} → {out}");
+        }
     }
 
     #[test]

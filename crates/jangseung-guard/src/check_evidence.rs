@@ -316,9 +316,13 @@ pub fn http_page_evidence(page: &JsValue, response: &JsValue, context: Option<&J
     Ok(lines)
 }
 
+/// [`test_evidence`]의 명령 줄에서 명령을 감싸는 글. 가림(`credential_shapes`)이 명령만 따로 보려고 같이 쓴다
+pub const TEST_COMMAND_OPEN: &str = "에서 `";
+pub const TEST_COMMAND_CLOSE: &str = "` 종료 코드 0";
+
 /// 테스트 명령이 통과했을 때의 근거. 무엇을 어디서 돌렸고 얼마나 걸렸는지
 pub fn test_evidence(service: &str, command: &[String], elapsed_ms: f64) -> Vec<String> {
     let seconds = elapsed_ms / 1000.0;
     let took = if seconds < 10.0 { to_fixed(seconds, 1) } else { to_locale_ko(math_round(seconds)) };
-    vec![format!("{service}에서 `{}` 종료 코드 0", command.join(" ")), format!("걸린 시간 {took}초")]
+    vec![format!("{service}{TEST_COMMAND_OPEN}{}{TEST_COMMAND_CLOSE}", command.join(" ")), format!("걸린 시간 {took}초")]
 }
