@@ -67,6 +67,7 @@ import { cachedRepositoryToken, localFolderAllowed } from './repo-token';
 import { allowedBackends, applyServerChanges, seedServerChanges, commitPendingWorkingCopyDocs, createSession, getSnapshot, resolveSessionBackend, sessionTerminalAllowed, setTerminalBoard, stopAndDeleteSession, stopSession, subscribe } from './sessions';
 import { isTerminalRunnableBackend, sessionTerminalMode } from './session-terminal';
 import { terminalClosedMessage } from './terminal-allowed';
+import { createStartGate, FIRST_CANCELLED_NOTE, WAIT_FIRST_RESPONSE_NOTE, type StartGate } from './staggered-start';
 import { runTerminalTask, terminalLaneDriver } from './terminal-lane';
 import { cardsToPlan, type TaskCardDone } from './task-cards';
 import { findAiAccount } from './ai-accounts';
@@ -997,8 +998,17 @@ async function runApprovedPlan(plan: TaskPlanView): Promise<void> {
   // S7: 레인이 도는 동안 조정자가 레인 메모를 모델로 요약해 중계한다(레인끼리는 star라 직접 보지 못한다)
   const relay = plan.coordination?.strategy === 'S7' ? startOrchestratorRelay(plan) : undefined;
   // 레인끼리는 의존 관계가 없으므로 작업 그래프로 동시에 돌린다. 한 레인이 실패해도 다른 레인은 끝까지 돌려 결과를 남긴다
+  // 캐시를 나눠 쓰는 레인(같은 세션 옵션)끼리는 하나를 먼저 띄우고 그 첫 응답 뒤에 나머지를 띄운다(#1317)
+  const gates = new Map<string, StartGate>();
+  const starts = plan.lanes.map((lane) => {
+    const key = JSON.stringify(laneSessionOption(plan, lane));
+    const shared = gates.get(key);
+    const gate = shared ?? createStartGate();
+    gates.set(key, gate);
+    return { lane, gate, first: shared === undefined };
+  });
   const results = await runTaskGraph(
-    plan.lanes.map((lane) => ({ id: lane.id, run: () => runLane(plan, lane) })),
+    starts.map(({ lane, gate, first }) => ({ id: lane.id, run: () => (first ? runLane(plan, lane, { observe: gate.observe }).finally(gate.release) : runLane(plan, lane, { wait: gate.wait })) })),
     { concurrency: PLAN_LIMITS.maxLanes },
   ).finally(() => relay?.stop());
   await relay?.finished;
@@ -1008,7 +1018,8 @@ async function runApprovedPlan(plan: TaskPlanView): Promise<void> {
   await integrate(plan);
 }
 
-async function runLane(plan: TaskPlanView, lane: TaskPlanLaneView): Promise<void> {
+/** start: 먼저 띄우는 레인은 observe로 자기 이벤트를 알리고, 나머지는 wait로 차례를 기다린다 */
+async function runLane(plan: TaskPlanView, lane: TaskPlanLaneView, start: { observe?: StartGate['observe']; wait?: StartGate['wait'] }): Promise<void> {
   lane.status = 'booting';
   lane.startedAt = new Date().toISOString();
   persist(plan);
@@ -1016,13 +1027,16 @@ async function runLane(plan: TaskPlanView, lane: TaskPlanLaneView): Promise<void
   // 터미널 레인의 게시판 접근(#1346). 작업이 도는 동안에만 값이 있다 — 관문이 도구를 받을 때마다 이 값을 읽는다
   let currentAccess: BoardAccess | undefined;
   let boardAttachedTo: string | undefined;
+  let stopObserving: (() => void) | undefined;
   try {
     const snapshot = await createSession(plan.projectId, plan.owner, 'copy', { ...laneSessionOption(plan, lane), ...seedFromSessionOption(plan) });
     lane.sessionId = snapshot.id;
     persist(plan);
+    if (start.observe) stopObserving = subscribe(snapshot.id, start.observe);
     await waitForReady(snapshot.id);
     lane.bootMs = Math.round(performance.now() - bootStarted);
     lane.bootRxBytes = bootRxBytes(snapshot.id);
+    if (start.wait) await waitForTurn(plan, lane, snapshot.id, start.wait);
     const terminalBoard = terminalLaneBoard(plan);
     if (terminalBoard) {
       // CLI는 터미널을 열 때 도구 목록을 읽는다 — 열기 전에 붙인다. 이름이 겹치면 던져 레인을 실패시킨다(게시판 없이 조용히 돌리지 않는다)
@@ -1101,6 +1115,7 @@ async function runLane(plan: TaskPlanView, lane: TaskPlanLaneView): Promise<void
     throw error;
   } finally {
     currentAccess = undefined;
+    stopObserving?.();
     if (boardAttachedTo) setTerminalBoard(boardAttachedTo, undefined);
     lane.finishedAt = new Date().toISOString();
     persist(plan);
@@ -1601,6 +1616,17 @@ function readSessionEvents(sessionId: string): StudioEvent[] {
 function bootRxBytes(sessionId: string): number | undefined {
   const network = getSnapshot(sessionId)?.bootNetwork;
   return network ? network.reduce((sum, entry) => sum + entry.rxBytes, 0) : undefined;
+}
+
+/** 먼저 띄운 레인의 첫 응답을 기다린다(#1317). 그 레인을 사람이 취소했거나 기다리는 동안 이 세션이 멈췄으면 던져 띄우지 않는다 */
+async function waitForTurn(plan: TaskPlanView, lane: TaskPlanLaneView, sessionId: string, wait: StartGate['wait']): Promise<void> {
+  lane.waiting = WAIT_FIRST_RESPONSE_NOTE;
+  persist(plan);
+  const outcome = await wait();
+  delete lane.waiting;
+  if (outcome === 'cancelled') throw new Error(FIRST_CANCELLED_NOTE);
+  const status = getSnapshot(sessionId)?.status;
+  if (status === 'stopped' || status === 'failed') throw new Error(`먼저 띄운 세션을 기다리는 동안 세션 ${sessionId}이 멈춰 시작하지 않았습니다 (${status})`);
 }
 
 function waitForReady(sessionId: string): Promise<void> {

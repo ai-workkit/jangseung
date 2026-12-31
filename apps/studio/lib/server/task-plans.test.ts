@@ -138,6 +138,8 @@ const fake = vi.hoisted(() => ({
   boardAttachFails: false,
   /** runTerminalTask가 결과를 돌려주지 않고 던지게 한다(터미널이 끊긴 상황) */
   terminalThrows: false,
+  /** 터미널 작업이 끝나기 전에 기다릴 것(시작 순서 시험이 레인을 붙들어 둔다). 없으면 바로 끝난다 */
+  hold: undefined as ((sessionId: string) => Promise<void>) | undefined,
   /** runTerminalTask가 결과에 실어 줄 비용(달러). undefined면 싣지 않는다(수정 6) */
   terminalCostUsd: undefined as number | undefined,
   /** 작업 id → 그 작업이 끝나 체크포인트를 남긴 직후 작업 폴더에서 바꿔치기할 파일과 링크 대상(레인 뒤 터미널이 링크로 바꾼 상황) */
@@ -348,6 +350,7 @@ vi.mock('./terminal-lane', () => ({
     fake.terminalSends.push({ sessionId, request, options });
     fake.taskAccess.push({ sessionId, access: fake.terminalBoards.get(sessionId)?.access() });
     if (fake.terminalThrows) throw new Error('터미널이 끊겼습니다');
+    await fake.hold?.(sessionId);
     const session = fake.sessions.get(sessionId)!;
     const taskId = /\[id:([a-z0-9-]+)\]/.exec(request)?.[1];
     const deleted = taskId ? (fake.deletes[taskId] ?? []) : [];
@@ -397,6 +400,7 @@ vi.mock('./terminal-lane', () => ({
 
 import { StudioError } from './errors';
 import { clearRepositoryTokenCache } from './repo-token';
+import { setFirstResponseTimeoutForTest } from './staggered-start';
 import {
   approveTaskPlan,
   createTaskPlan,
@@ -470,6 +474,8 @@ beforeEach(() => {
   fake.accessAtSnapshot = [];
   fake.boardAttachFails = false;
   fake.terminalThrows = false;
+  fake.hold = undefined;
+  setFirstResponseTimeoutForTest(undefined);
   fake.terminalCostUsd = undefined;
   fake.relinkAfterLane = {};
   fake.linkFiles = {};
@@ -2911,5 +2917,106 @@ describe('모델·고정 계획을 터미널에서 돌린다(#1337)', () => {
       expect(plan.status).toBe('done');
       for (const lane of plan.lanes) expect(fake.openedWith[lane.sessionId!]).toEqual(['read_notes']);
     });
+  });
+});
+
+describe('레인의 시작 순서(#1317)', () => {
+  const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+  const opened = () => Object.keys(fake.openedWith);
+  const emit = (sessionId: string, event: StudioEvent) => {
+    for (const listener of [...(fake.listeners.get(sessionId) ?? [])]) listener(event);
+  };
+  const lanes = (id: string) => getTaskPlan(id, 'kim').lanes;
+  async function until(check: () => boolean, message: string): Promise<void> {
+    for (let attempt = 0; attempt < 500; attempt += 1) {
+      if (check()) return;
+      await pause(5);
+    }
+    throw new Error(message);
+  }
+
+  /** 독립 레인 셋을 승인하고, 첫 레인의 터미널 작업이 도는 데까지 간다. finish가 그 작업을 끝낸다 */
+  async function started(setup?: (id: string) => void) {
+    let finish!: (error?: Error) => void;
+    const held = new Promise<void>((resolve, reject) => {
+      finish = (error) => (error ? reject(error) : resolve());
+    });
+    let first: string | undefined;
+    fake.hold = (sessionId) => (sessionId === (first ??= sessionId) ? held : Promise.resolve());
+    fake.plan = { tasks: [task('a', ['web/a']), task('b', ['web/b']), task('c', ['web/c'])] };
+    fake.writes = { a: { 'web/a/one.md': 'a' }, b: { 'web/b/one.md': 'b' }, c: { 'web/c/one.md': 'c' } };
+    const created = await createTaskPlan({ projectId: 'orders', request: '셋으로 나눠줘', modelId: 'model-a', owner: 'kim' });
+    await awaiting(created.id);
+    setup?.(created.id);
+    approveTaskPlan(created.id, 'kim');
+    await until(() => first !== undefined, '첫 레인이 뜨지 않았습니다');
+    await pause(30);
+    return { id: created.id, first: first!, finish };
+  }
+
+  it('한 레인을 먼저 띄우고 그 첫 응답 뒤에 나머지를 띄운다', async () => {
+    const { id, first, finish } = await started();
+    expect(opened()).toEqual([first]);
+    expect(lanes(id).map((lane) => [lane.status, lane.waiting])).toEqual([
+      ['running', undefined],
+      ['booting', '먼저 띄운 세션의 첫 응답을 기다립니다.'],
+      ['booting', '먼저 띄운 세션의 첫 응답을 기다립니다.'],
+    ]);
+    emit(first, { type: 'run_usage', runId: 'r', model: 'm', usage: fake.run.usage });
+    await until(() => lanes(id).slice(1).every((lane) => lane.status === 'done'), '나머지 레인이 뜨지 않았습니다');
+    finish();
+    expect((await finished(id)).status).toBe('done');
+    expect(lanes(id).every((lane) => lane.waiting === undefined)).toBe(true);
+  });
+
+  it('첫 레인이 응답 전에 실패하면 나머지를 띄워 결과를 남긴다', async () => {
+    const { id, finish } = await started();
+    finish(new Error('터미널이 끊겼습니다'));
+    expect((await finished(id)).status).toBe('failed');
+    expect(lanes(id).map((lane) => lane.status)).toEqual(['failed', 'done', 'done']);
+  });
+
+  it('첫 응답이 없으면 정해진 시간 뒤에 나머지를 띄운다', async () => {
+    setFirstResponseTimeoutForTest(120);
+    const { id, first, finish } = await started();
+    expect(opened()).toEqual([first]);
+    await until(() => lanes(id).slice(1).every((lane) => lane.status === 'done'), '상한이 지나도 뜨지 않았습니다');
+    finish();
+    expect((await finished(id)).status).toBe('done');
+  });
+
+  it('기다리는 동안 첫 레인을 사람이 취소하면 나머지를 띄우지 않는다', async () => {
+    setFirstResponseTimeoutForTest(120);
+    const { id, first, finish } = await started();
+    emit(first, { type: 'run_cancelling', runId: 'r' });
+    finish(new Error('취소됐습니다'));
+    expect((await finished(id)).status).toBe('failed');
+    await pause(150);
+    expect(opened()).toEqual([first]);
+    expect(lanes(id).slice(1).map((lane) => [lane.status, lane.error, lane.tasks[0]!.status])).toEqual([
+      ['failed', '먼저 띄운 세션이 취소돼 시작하지 않았습니다.', 'skipped'],
+      ['failed', '먼저 띄운 세션이 취소돼 시작하지 않았습니다.', 'skipped'],
+    ]);
+  });
+
+  it('기다리는 레인의 세션을 멈추면 그 레인만 띄우지 않는다', async () => {
+    const { id, first, finish } = await started();
+    const second = lanes(id)[1]!.sessionId!;
+    (fake.sessions.get(second) as { status: string }).status = 'stopped';
+    emit(first, { type: 'run_usage', runId: 'r', model: 'm', usage: fake.run.usage });
+    finish();
+    expect((await finished(id)).status).toBe('failed');
+    expect(opened()).not.toContain(second);
+    expect(lanes(id).map((lane) => lane.status)).toEqual(['done', 'failed', 'done']);
+  });
+
+  it('백엔드가 다른 레인은 서로 기다리지 않는다', async () => {
+    const { id, finish } = await started((planId) => {
+      setLaneBackend(planId, 'kim', lanes(planId)[1]!.id, { backend: 'claude-code' });
+    });
+    await until(() => lanes(id)[1]!.status === 'done', '다른 백엔드의 레인이 뜨지 않았습니다');
+    expect(lanes(id)[2]!.status).toBe('booting');
+    finish();
+    expect((await finished(id)).status).toBe('done');
   });
 });

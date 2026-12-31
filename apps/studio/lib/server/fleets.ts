@@ -12,6 +12,7 @@ import { findProject } from './projects';
 import { isTerminalRunnableBackend } from './session-terminal';
 import { terminalClosedMessage } from './terminal-allowed';
 import { allowedBackends, assertBackendReady, createSession, resolveSessionBackend, sessionTerminalAllowed, stopAndDeleteSession, subscribe, type BackendPreflights } from './sessions';
+import { createStartGate, FIRST_CANCELLED_NOTE, WAIT_FIRST_RESPONSE_NOTE, type StartGate } from './staggered-start';
 import { runTerminalTask, terminalLaneDriver, type TerminalTaskDeps } from './terminal-lane';
 import { readEnv } from '@jangseung/spec/env';
 import { pickCachePath } from '@jangseung/spec/data-dirs';
@@ -125,6 +126,8 @@ export async function createFleet(input: {
   fleets.set(fleet.id, fleet);
   persist(fleet);
 
+  // 캐시를 나눠 쓰는 후보(같은 백엔드·모델·계정)끼리는 하나를 먼저 띄운다. 모델이 다르면 기다려도 얻는 것이 없다
+  const gates = new Map<string, StartGate>();
   for (const candidate of selected) {
     try {
       // 멤버 세션은 레인과 같은 방식으로 backend·model을 싣는다(레인·플릿이 같은 실행 경로를 탄다)
@@ -145,7 +148,14 @@ export async function createFleet(input: {
       };
       fleet.members.push(member);
       persist(fleet);
-      watchMember(fleet, member);
+      const key = JSON.stringify([candidate.backend, candidate.model, candidate.account?.id]);
+      const gate = gates.get(key);
+      if (gate) watchMember(fleet, member, { gate, first: false });
+      else {
+        const own = createStartGate();
+        gates.set(key, own);
+        watchMember(fleet, member, { gate: own, first: true });
+      }
     } catch (error) {
       fleet.members.push({
         sessionId: `failed-${randomUUID().slice(0, 8)}`,
@@ -266,7 +276,13 @@ function removeFleetFile(id: string): void {
   }
 }
 
-function watchMember(fleet: FleetView, member: FleetMemberView): void {
+/** 멤버의 시작 순서(#1317). 먼저 띄운 멤버(first)의 첫 응답 뒤에 같은 gate의 나머지가 뜬다 */
+interface MemberStart {
+  gate: StartGate;
+  first: boolean;
+}
+
+function watchMember(fleet: FleetView, member: FleetMemberView, start: MemberStart): void {
   if (subscribed.has(member.sessionId) || terminal(member.status)) return;
   subscribed.add(member.sessionId);
   let unsubscribe = () => {};
@@ -277,7 +293,8 @@ function watchMember(fleet: FleetView, member: FleetMemberView): void {
   };
   unsubscribe = subscribe(member.sessionId, (event) => {
     try {
-      updateMember(fleet, member, event);
+      if (start.first) start.gate.observe(event);
+      updateMember(fleet, member, event, start);
     } catch (error) {
       // 비교 화면의 기록 실패가 실제 에이전트 실행과 체크포인트 저장을 깨뜨리면 안 된다
       console.error(`[b-studio] Agent Fleet ${fleet.id}/${member.sessionId} 상태를 반영하지 못했습니다`, error);
@@ -290,14 +307,14 @@ function watchMember(fleet: FleetView, member: FleetMemberView): void {
   if (terminal(member.status)) release();
 }
 
-function updateMember(fleet: FleetView, member: FleetMemberView, event: StudioEvent): void {
+function updateMember(fleet: FleetView, member: FleetMemberView, event: StudioEvent, start: MemberStart): void {
   if (event.type === 'snapshot') {
-    if (event.snapshot.status === 'ready' && !member.runId && member.status === 'booting') startMember(fleet, member);
+    if (event.snapshot.status === 'ready' && !member.runId && member.status === 'booting') startMember(fleet, member, start);
     if (event.snapshot.status === 'failed') failMember(fleet, member, event.snapshot.error ?? '샌드박스를 시작하지 못했습니다');
     return;
   }
   if (event.type === 'status') {
-    if (event.status === 'ready' && !member.runId && member.status === 'booting') startMember(fleet, member);
+    if (event.status === 'ready' && !member.runId && member.status === 'booting') startMember(fleet, member, start);
     if (event.status === 'failed') failMember(fleet, member, event.error ?? '샌드박스를 시작하지 못했습니다');
     if (event.status === 'stopped' && !terminal(member.status)) failMember(fleet, member, '샌드박스가 중지됐습니다');
     return;
@@ -322,10 +339,21 @@ export function setFleetTerminalDepsForTest(deps: Partial<TerminalTaskDeps> | un
   terminalDeps = deps;
 }
 
-function startMember(fleet: FleetView, member: FleetMemberView): void {
+function startMember(fleet: FleetView, member: FleetMemberView, start: MemberStart): void {
   // 같은 ready 이벤트가 재생돼도 runId를 먼저 넣어 한 번만 보낸다
   member.runId = 'starting';
-  void runTerminalMember(fleet, member);
+  if (start.first) void runTerminalMember(fleet, member).finally(() => start.gate.release());
+  else void startAfterFirst(fleet, member, start.gate);
+}
+
+/** 먼저 띄운 멤버의 첫 응답을 기다렸다가 띄운다. 기다리는 동안 이 멤버가 닫혔거나 먼저 띄운 멤버를 사람이 취소했으면 띄우지 않는다 */
+async function startAfterFirst(fleet: FleetView, member: FleetMemberView, gate: StartGate): Promise<void> {
+  member.waiting = WAIT_FIRST_RESPONSE_NOTE;
+  persist(fleet);
+  const outcome = await gate.wait();
+  if (terminal(member.status)) return;
+  if (outcome === 'cancelled') return closeMember(fleet, member, 'cancelled', FIRST_CANCELLED_NOTE);
+  await runTerminalMember(fleet, member);
 }
 
 /**
@@ -389,8 +417,13 @@ async function runTerminalMember(fleet: FleetView, member: FleetMemberView): Pro
 
 function failMember(fleet: FleetView, member: FleetMemberView, summary: string): void {
   if (terminal(member.status)) return;
-  member.status = 'error';
+  closeMember(fleet, member, 'error', summary);
+}
+
+function closeMember(fleet: FleetView, member: FleetMemberView, status: 'error' | 'cancelled', summary: string): void {
+  member.status = status;
   member.summary = summary;
+  delete member.waiting;
   member.finishedAt = new Date().toISOString();
   persist(fleet);
 }
