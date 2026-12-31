@@ -141,6 +141,10 @@ pub async fn request_until_close(port: u16, request: &str) -> (u16, String) {
     (status, text)
 }
 
+/// 응답 한 조각을 기다리는 상한. 답이 늦은 것을 실패로 보는 값이 아니라 멈춘 시험을 끝내는 값이다.
+/// 세션을 만드는 요청은 git을 여러 번 띄우므로 부하가 큰 컴퓨터에서 5초를 넘긴다
+const RESPONSE_WAIT: Duration = Duration::from_secs(60);
+
 pub async fn read_response(stream: &mut TcpStream) -> RawResponse {
     let mut buf = Vec::new();
     let mut chunk = [0u8; 4096];
@@ -148,7 +152,7 @@ pub async fn read_response(stream: &mut TcpStream) -> RawResponse {
         if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
             break pos + 4;
         }
-        let n = tokio::time::timeout(Duration::from_secs(5), stream.read(&mut chunk)).await.expect("응답 머리가 오지 않았다").unwrap();
+        let n = tokio::time::timeout(RESPONSE_WAIT, stream.read(&mut chunk)).await.expect("응답 머리가 오지 않았다").unwrap();
         assert!(n > 0, "머리가 오기 전에 연결이 닫혔다: {:?}", String::from_utf8_lossy(&buf));
         buf.extend_from_slice(&chunk[..n]);
     };
@@ -156,7 +160,7 @@ pub async fn read_response(stream: &mut TcpStream) -> RawResponse {
     let length = parse_header_lines(&head).iter().find(|(n, _)| n == "content-length").map(|(_, v)| v.parse::<usize>().unwrap()).unwrap_or(0);
     let mut body = buf[end..].to_vec();
     while body.len() < length {
-        let n = tokio::time::timeout(Duration::from_secs(5), stream.read(&mut chunk)).await.expect("본문이 오지 않았다").unwrap();
+        let n = tokio::time::timeout(RESPONSE_WAIT, stream.read(&mut chunk)).await.expect("본문이 오지 않았다").unwrap();
         assert!(n > 0, "본문이 오기 전에 닫혔다");
         body.extend_from_slice(&chunk[..n]);
     }
