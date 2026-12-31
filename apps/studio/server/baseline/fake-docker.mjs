@@ -113,6 +113,8 @@ const reply = (() => {
     if (verb === 'logs') {
       return { stdout: (scenario.logs ?? []).map((line) => `${project}-app-1  | ${line}\n`).join(''), hang: args.includes('--follow') };
     }
+    // 변경 전 기준이 되돌릴 자리를 묻는 실행(#1991): 작업 폴더가 프로젝트 루트이고 바뀐 파일이 거기 보인다고 답한다
+    if (verb === 'exec' && args.some((arg) => arg.startsWith('pwd -P || exit 70\n'))) return { stdout: '/app\nyn\n', exit: 0 };
     if (verb === 'exec') return { stdout: '', exit: 0 };
   }
   if (cmd === 'inspect') {

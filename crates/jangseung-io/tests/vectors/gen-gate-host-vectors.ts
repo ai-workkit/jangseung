@@ -28,7 +28,7 @@ import { AUTO_PAGE_MAX } from '../../../../packages/spec/src/schema';
 import type { AgentEvent } from '../../../../packages/agent/src/agent-types';
 import { BrowserUnavailableError, StepFailedError, type BrowserPageOptions, type BrowserPageResult, type BrowserPageStep } from '../../../../packages/agent/src/browser-check';
 import { VerificationGate } from '../../../../packages/agent/src/gate';
-import { BASELINE_READY_MARK, BASELINE_SCRIPT, MAX_BASELINE_BYTES, MAX_BASELINE_FILES, baselineFromCheckpoints, type BaselineSource } from '../../../../packages/agent/src/test-baseline';
+import { BASELINE_READY_MARK, BASELINE_SCRIPT, ENTER_SCRIPT, LOCATE_SCRIPT, MAX_BASELINE_BYTES, MAX_BASELINE_FILES, baselineFromCheckpoints, type BaselineSource } from '../../../../packages/agent/src/test-baseline';
 import { encodeStrings } from '../../../../packages/agent/src/verify';
 import { Workspace } from '../../../../packages/agent/src/workspace';
 
@@ -58,6 +58,8 @@ interface SandboxScript {
    * `ready`가 false면 표시를 찍지 않았다(복사·되돌리기에서 멈춤). `rawStdout`이 있으면 표준 출력을 그 글 그대로 쓴다. `hang`은 취소·시간 초과까지 기다린다
    */
   baselineExec?: { exitCode?: number | null; stdout?: string; rawStdout?: string; ready?: boolean; hang?: boolean; error?: { message: string; platform?: boolean } };
+  /** 변경 전 기준이 컨테이너의 작업 폴더를 묻는 실행(#1991)의 대본. 없으면 작업 폴더가 프로젝트 루트다(바뀐 파일이 루트 기준 경로로만 보인다) */
+  locate?: { exitCode?: number; stdout?: string; error?: { message: string; platform?: boolean } };
   /** `sandbox.endpoint`의 대본(없으면 `http://127.0.0.1:1`) */
   endpoint?: { url?: string; error?: { message: string; platform?: boolean } };
   /** 서비스 요청의 대본. 키는 `METHOD href`. 없으면 상태 200·본문 `{}`다 */
@@ -535,20 +537,29 @@ const scenarios: Scenario[] = [
   { name: 'e2e-baseline-no-source', kind: 'e2e', ...TESTS_BASE, workflow: { tests: [T_UNIT] }, sandbox: { ...FAILING_UNIT } },
   ...['no-baseline', 'too-large', 'untracked-changes', 'unsupported-file', 'setup-failed'].map((reason): Scenario => ({ name: `e2e-baseline-material-unknown-${reason}`, kind: 'e2e', ...TESTS_BASE, workflow: { tests: [T_UNIT] }, baseline: { snapshot: { kind: 'unknown', reason } }, sandbox: { ...FAILING_UNIT, baselineExec: { exitCode: 1 } } })),
   { name: 'e2e-baseline-material-throws', kind: 'e2e', ...TESTS_BASE, workflow: { tests: [T_UNIT] }, baseline: { snapshot: { throws: 'git 실패' } }, sandbox: { ...FAILING_UNIT, baselineExec: { exitCode: 1 } } },
-  { name: 'e2e-baseline-store-file-limit-exact', kind: 'e2e', ...TESTS_BASE, workflow: { tests: [T_UNIT] }, baseline: { store: { files: storeFiles(MAX_BASELINE_FILES, 0) } }, sandbox: { ...FAILING_UNIT, baselineExec: { exitCode: 1 } } },
+  { name: 'e2e-baseline-store-file-limit-exact', kind: 'e2e', ...TESTS_BASE, before: { ...TESTS_BASE.before, 'api/f0.py': '' }, workflow: { tests: [T_UNIT] }, baseline: { store: { files: storeFiles(MAX_BASELINE_FILES, 0) } }, sandbox: { ...FAILING_UNIT, baselineExec: { exitCode: 1 } } },
   { name: 'e2e-baseline-store-file-limit-over', kind: 'e2e', ...TESTS_BASE, workflow: { tests: [T_UNIT] }, baseline: { store: { files: storeFiles(MAX_BASELINE_FILES + 1, 0) } }, sandbox: { ...FAILING_UNIT, baselineExec: { exitCode: 1 } } },
   { name: 'e2e-baseline-store-bytes-limit-exact', kind: 'e2e', ...TESTS_BASE, workflow: { tests: [T_UNIT] }, baseline: { store: { files: [{ path: 'api/a.py', bytes: MAX_BASELINE_BYTES }, { path: 'api/gone.py', bytes: null }] } }, sandbox: { ...FAILING_UNIT, baselineExec: { exitCode: 1 } } },
   { name: 'e2e-baseline-store-bytes-limit-over', kind: 'e2e', ...TESTS_BASE, workflow: { tests: [T_UNIT] }, baseline: { store: { files: [{ path: 'api/a.py', bytes: MAX_BASELINE_BYTES + 1 }] } }, sandbox: { ...FAILING_UNIT, baselineExec: { exitCode: 1 } } },
   { name: 'e2e-baseline-store-bytes-limit-sum-over', kind: 'e2e', ...TESTS_BASE, workflow: { tests: [T_UNIT] }, baseline: { store: { files: [{ path: 'api/a.py', bytes: MAX_BASELINE_BYTES / 2 }, { path: 'api/b.py', bytes: MAX_BASELINE_BYTES / 2 + 1 }] } }, sandbox: { ...FAILING_UNIT, baselineExec: { exitCode: 1 } } },
+  // 컨테이너가 붙은 모양에 맞춘 되돌리기(#1991). 앞의 사례들은 작업 폴더가 프로젝트 루트인 컨테이너다
+  { name: 'e2e-baseline-service-mount', kind: 'e2e', ...TESTS_BASE, workflow: { tests: [T_UNIT] }, baseline: OK_BASELINE, sandbox: { ...FAILING_UNIT, locate: { stdout: '/app\nny\n' }, baselineExec: { exitCode: 0 } } },
+  { name: 'e2e-baseline-workspace-mount', kind: 'e2e', ...TESTS_BASE, workflow: { tests: [T_UNIT] }, baseline: OK_BASELINE, sandbox: { ...FAILING_UNIT, locate: { stdout: '/workspace/api\nny\n' }, baselineExec: { exitCode: 1 } } },
+  { name: 'e2e-baseline-service-mount-unrelated', kind: 'e2e', managed: WEB_SERVICES, before: TESTS_BASE.before, tracked: TESTS_BASE.tracked, workflow: { tests: [T_UNIT] }, baseline: { snapshot: { kind: 'ok', files: [{ path: 'api/a.py', content: 'print(0)\n', executable: false }, { path: 'web/page.tsx', content: 'old', executable: false }] } }, sandbox: { ...FAILING_UNIT, locate: { stdout: '/app\nny\n' }, baselineExec: { exitCode: 0 } } },
+  { name: 'e2e-baseline-service-mount-outside', kind: 'e2e', ...TESTS_BASE, workflow: { tests: [T_UNIT] }, baseline: { snapshot: { kind: 'ok', files: [{ path: 'api/a.py', content: 'print(0)\n', executable: false }, { path: 'shared/rule.py', content: 'old', executable: false }] } }, sandbox: { ...FAILING_UNIT, locate: { stdout: '/app\nny\n' }, baselineExec: { exitCode: 1 } } },
+  ...['/app\nnn\n', '/app\nyy\n', '/app\n', '', '/app\nny\n뒤\n'].map((stdout, n): Scenario => ({ name: `e2e-baseline-locate-unknown-${n}`, kind: 'e2e', ...TESTS_BASE, workflow: { tests: [T_UNIT] }, baseline: OK_BASELINE, sandbox: { ...FAILING_UNIT, locate: { stdout }, baselineExec: { exitCode: 1 } } })),
+  { name: 'e2e-baseline-locate-exit', kind: 'e2e', ...TESTS_BASE, workflow: { tests: [T_UNIT] }, baseline: OK_BASELINE, sandbox: { ...FAILING_UNIT, locate: { exitCode: 70, stdout: '/app\nny\n' }, baselineExec: { exitCode: 1 } } },
+  { name: 'e2e-baseline-locate-error', kind: 'e2e', ...TESTS_BASE, workflow: { tests: [T_UNIT] }, baseline: OK_BASELINE, sandbox: { ...FAILING_UNIT, locate: { error: { message: '컨테이너가 없습니다' } }, baselineExec: { exitCode: 1 } } },
+  { name: 'e2e-baseline-deleted-only', kind: 'e2e', ...TESTS_BASE, workflow: { tests: [T_UNIT] }, baseline: { snapshot: { kind: 'ok', files: [{ path: 'api/gone.py', content: 'x\n', executable: false }] } }, sandbox: { ...FAILING_UNIT, locate: { stdout: '/app\nyy\n' }, baselineExec: { exitCode: 1 } } },
   { name: 'e2e-baseline-retries-cache-before', kind: 'e2e', ...TESTS_BASE, workflow: { tests: [{ ...T_UNIT, maxAttempts: 3 }] }, baseline: OK_BASELINE, sandbox: { ...FAILING_UNIT, baselineExec: { exitCode: 1 } } },
   { name: 'e2e-baseline-retries-unknown-asks-again', kind: 'e2e', ...TESTS_BASE, workflow: { tests: [{ ...T_UNIT, maxAttempts: 3 }] }, baseline: OK_BASELINE, sandbox: { ...FAILING_UNIT, baselineExec: { ready: false, exitCode: 71 } } },
   { name: 'e2e-baseline-exhausted-label-does-not-change-verdict', kind: 'e2e', ...TESTS_BASE, maxAttempts: 1, workflow: { tests: [T_UNIT] }, baseline: OK_BASELINE, sandbox: { ...FAILING_UNIT, baselineExec: { exitCode: 0 } } },
   { name: 'e2e-baseline-oom-revived-skips-baseline', kind: 'e2e', ...TESTS_BASE, workflow: { tests: [T_UNIT] }, baseline: OK_BASELINE, sandbox: { exec: { 'api npm test': { exitCode: 137, stderr: 'Killed' } }, stats: [{ service: 'api', oomKilled: true, memoryLimitBytes: 536870912 }], baselineExec: { exitCode: 1 } } },
-  { name: 'probe-declared-baseline-labels', kind: 'probe', managed: WEB_SERVICES, workflow: { tests: [T_UNIT, T_WEB] }, baseline: OK_BASELINE, sandbox: { baselineExec: { exitCode: 1 } }, requests: [{ op: 'declaredBaseline', service: 'api', command: ['npm', 'test'] }, { op: 'declaredBaseline', service: 'api', command: ['npm', 'test'] }, { op: 'declaredBaseline', service: 'web', command: ['pnpm', 'e2e'] }] },
-  { name: 'probe-declared-baseline-unknown-not-cached', kind: 'probe', managed: WEB_SERVICES, workflow: { tests: [T_UNIT] }, baseline: OK_BASELINE, sandbox: { baselineExec: { ready: false } }, requests: [{ op: 'declaredBaseline', service: 'api', command: ['npm', 'test'] }, { op: 'declaredBaseline', service: 'api', command: ['npm', 'test'] }] },
+  { name: 'probe-declared-baseline-labels', kind: 'probe', before: TESTS_BASE.before, managed: WEB_SERVICES, workflow: { tests: [T_UNIT, T_WEB] }, baseline: OK_BASELINE, sandbox: { baselineExec: { exitCode: 1 } }, requests: [{ op: 'declaredBaseline', service: 'api', command: ['npm', 'test'] }, { op: 'declaredBaseline', service: 'api', command: ['npm', 'test'] }, { op: 'declaredBaseline', service: 'web', command: ['pnpm', 'e2e'] }] },
+  { name: 'probe-declared-baseline-unknown-not-cached', kind: 'probe', before: TESTS_BASE.before, managed: WEB_SERVICES, workflow: { tests: [T_UNIT] }, baseline: OK_BASELINE, sandbox: { baselineExec: { ready: false } }, requests: [{ op: 'declaredBaseline', service: 'api', command: ['npm', 'test'] }, { op: 'declaredBaseline', service: 'api', command: ['npm', 'test'] }] },
   { name: 'probe-declared-baseline-abort', kind: 'probe', abort: true, managed: WEB_SERVICES, workflow: { tests: [T_UNIT] }, baseline: OK_BASELINE, sandbox: { baselineExec: { exitCode: 1 } }, requests: [{ op: 'declaredBaseline', service: 'api', command: ['npm', 'test'] }] },
-  { name: 'probe-declared-baseline-timeout', kind: 'probe', shortTimeoutMs: 100, managed: WEB_SERVICES, workflow: { tests: [T_UNIT] }, baseline: OK_BASELINE, sandbox: { baselineExec: { hang: true } }, requests: [{ op: 'declaredBaseline', service: 'api', command: ['npm', 'test'] }] },
-  { name: 'probe-declared-baseline-undeclared-rust-fatal', kind: 'probe', rustFatal: true, managed: WEB_SERVICES, workflow: { tests: [T_UNIT] }, baseline: OK_BASELINE, sandbox: { baselineExec: { exitCode: 1 } }, requests: [{ op: 'declaredBaseline', service: 'api', command: ['rm', '-rf', '/'] }] },
+  { name: 'probe-declared-baseline-timeout', kind: 'probe', shortTimeoutMs: 100, before: TESTS_BASE.before, managed: WEB_SERVICES, workflow: { tests: [T_UNIT] }, baseline: OK_BASELINE, sandbox: { baselineExec: { hang: true } }, requests: [{ op: 'declaredBaseline', service: 'api', command: ['npm', 'test'] }] },
+  { name: 'probe-declared-baseline-undeclared-rust-fatal', kind: 'probe', before: TESTS_BASE.before, rustFatal: true, managed: WEB_SERVICES, workflow: { tests: [T_UNIT] }, baseline: OK_BASELINE, sandbox: { baselineExec: { exitCode: 1 } }, requests: [{ op: 'declaredBaseline', service: 'api', command: ['rm', '-rf', '/'] }] },
 
   // ── 화면 확인(H6c-3a, ADR-317): 선언한 pageChecks의 콜백(`declaredPageFetch`·`declaredServiceUrl`·`declaredBrowserRun`·`declaredWarn`)과 부산물 ──
   { name: 'e2e-page-http-pass', kind: 'e2e', ...WEB_BASE, workflow: { pageChecks: [PAGE] } },
@@ -760,6 +771,13 @@ function fakeSandbox(script: SandboxScript, execLog: Json[], baselineLog: Json[]
     exec: async (service: string, command: string[], options: { signal?: AbortSignal; input?: string } = {}) => {
       // 표준 입력을 넣은 실행은 변경 전 기준(H6c-2b)뿐이다. 스크립트 원문은 같을 때만 `<SCRIPT>`로 줄여 적는다(원문 자체는 따로 견준다)
       if (options.input !== undefined) return baselineExec(script, baselineLog, service, command, options as { signal?: AbortSignal; input: string });
+      if (command[2] === LOCATE_SCRIPT) {
+        // 진짜 샌드박스는 이미 선 취소 신호를 보고 시작하지 않는다
+        if (options.signal?.aborted) throw options.signal.reason;
+        execLog.push({ service, command: [command[0], command[1], '<LOCATE>', ...command.slice(3)] });
+        if (script.locate?.error) throw new SandboxError(script.locate.error.message, undefined, { platform: script.locate.error.platform === true });
+        return { exitCode: script.locate?.exitCode ?? 0, stdout: script.locate?.stdout ?? '/app\nyn\n', stderr: '' };
+      }
       execLog.push({ service, command });
       const entry = script.exec?.[`${service} ${command.join(' ')}`];
       if (entry?.error) throw new SandboxError(entry.error.message, undefined, { platform: entry.error.platform === true });
@@ -1048,7 +1066,7 @@ async function run(scenario: Scenario, tmp: string): Promise<Json> {
 const world = realpathSync(mkdtempSync(path.join(tmpdir(), 'gatehostvec-')));
 const out: Json[] = [
   // 기준 스크립트·표시·상한은 TS 상수를 그대로 적는다(Rust 상수가 바이트까지 같은지 견준다)
-  { name: 'const-baseline', kind: 'const', script: BASELINE_SCRIPT, readyMark: BASELINE_READY_MARK, maxFiles: MAX_BASELINE_FILES, maxBytes: MAX_BASELINE_BYTES },
+  { name: 'const-baseline', kind: 'const', script: BASELINE_SCRIPT, locateScript: LOCATE_SCRIPT, enterScript: ENTER_SCRIPT, readyMark: BASELINE_READY_MARK, maxFiles: MAX_BASELINE_FILES, maxBytes: MAX_BASELINE_BYTES },
 ];
 try {
   for (const [index, scenario] of scenarios.entries()) {

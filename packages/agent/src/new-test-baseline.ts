@@ -3,10 +3,10 @@ import path from 'node:path';
 import type { Sandbox } from '@jangseung/sandbox';
 import type { LoadedProject, ManagedServiceSpec } from '@jangseung/spec';
 import { servicesForFiles } from './services';
-import { BASELINE_READY_MARK, BASELINE_SCRIPT, baselineInput, type BaselineFile, type BaselineReason, type BaselineSource } from './test-baseline';
+import { BASELINE_READY_MARK, baselineInput, locateTree, type BaselineReason, type BaselineSource } from './test-baseline';
 import { isTestFilePath } from './test-discovery';
 import { parseJestLikeJson, parseJUnitXml, type ParsedTestCase } from './test-results';
-import { CONTAINER_PROJECT_ROOT, detectRunner, splitCollectedReports, type Runner } from './test-run';
+import { detectRunner, splitCollectedReports, type Runner } from './test-run';
 import { readProjectFileSync } from './workspace';
 
 /**
@@ -21,7 +21,6 @@ export type NewTestReason =
   | BaselineReason
   | 'stateful-dependency'
   | 'unsupported-runner'
-  | 'outside-service'
   | 'no-test-ran'
   | 'not-assertion';
 
@@ -219,14 +218,13 @@ export async function checkNewTests(input: NewTestInput): Promise<NewTestBaselin
       continue;
     }
     try {
-      const tree = await treeFor(sandbox, project, target.name, prefix, reverted, combined);
+      const tree = await locateTree(sandbox, project, target.name, reverted, combined);
       if (tree.kind !== 'ok') {
         all(tree.reason, inside);
         continue;
       }
       const limit = Math.max(1, Math.floor(((timeoutMs - (Date.now() - started)) * 0.9) / 1000));
-      const script = tree.cd ? `cd ${CONTAINER_PROJECT_ROOT} || exit 70\n${BASELINE_SCRIPT}` : BASELINE_SCRIPT;
-      const output = await sandbox.exec(target.name, ['sh', '-c', script, 'sh', 'sh', '-c', RUN_SCRIPT, 'sh', String(limit), runner, tree.cd ? prefix.slice(0, -1) : '.', ...command], {
+      const output = await sandbox.exec(target.name, ['sh', '-c', tree.script, 'sh', 'sh', '-c', RUN_SCRIPT, 'sh', String(limit), runner, tree.serviceDir, ...command], {
         signal: combined,
         input: baselineInput(tree.files),
       });
@@ -248,29 +246,6 @@ export async function checkNewTests(input: NewTestInput): Promise<NewTestBaselin
   }
   results.sort((a, b) => a.path.localeCompare(b.path));
   return { files: results, durationMs: Date.now() - started };
-}
-
-/**
- * 복사할 자리와 되돌릴 목록을 정한다. 기준의 경로는 프로젝트 루트 기준이고 스크립트는 작업 폴더를 복사하므로 둘을 맞춰야 한다.
- * 컨테이너가 프로젝트 루트를 `/workspace`에 붙였으면(ADR-088) 거기서 복사하고, 서비스 폴더만 붙였으면 서비스 안의 경로로 바꾼다.
- * 뒤의 경우 서비스 밖(다른 서비스와 문서 제외)의 코드가 바뀌었으면 변경 전 코드를 만들 수 없다.
- */
-async function treeFor(
-  sandbox: Pick<Sandbox, 'exec'>,
-  project: LoadedProject,
-  service: string,
-  prefix: string,
-  reverted: readonly BaselineFile[],
-  signal: AbortSignal,
-): Promise<{ kind: 'ok'; cd: boolean; files: readonly BaselineFile[] } | { kind: 'unknown'; reason: NewTestReason }> {
-  if (prefix === '') return { kind: 'ok', cd: false, files: reverted };
-  const pwd = (await sandbox.exec(service, ['pwd', '-P'], { signal })).stdout.trim();
-  if (pwd === `${CONTAINER_PROJECT_ROOT}/${prefix.slice(0, -1)}`) return { kind: 'ok', cd: true, files: reverted };
-  const outside = reverted.filter((file) => !file.path.startsWith(prefix));
-  const unrelated = (file: string): boolean =>
-    file.endsWith('.md') || (!servicesForFiles(project, [file]).services.includes(service) && project.managed.some(([, spec]) => file.startsWith(`${spec.path}/`)));
-  if (!outside.every((file) => unrelated(file.path))) return { kind: 'unknown', reason: 'outside-service' };
-  return { kind: 'ok', cd: false, files: reverted.filter((file) => file.path.startsWith(prefix)).map((file) => ({ ...file, path: file.path.slice(prefix.length) })) };
 }
 
 function casesOf(runner: Runner, output: string): ParsedTestCase[] {

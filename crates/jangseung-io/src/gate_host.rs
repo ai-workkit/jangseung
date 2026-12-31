@@ -68,7 +68,7 @@ use jangseung_guard::test_weakening::Change;
 
 pub use auto_types::{AutoDirEntry, AutoFileRead, AutoNode};
 pub use load::{LoadRequest, LOAD_LIMIT_MS};
-pub use baseline::{baseline_input, BASELINE_READY_MARK, BASELINE_SCRIPT};
+pub use baseline::{baseline_input, BASELINE_READY_MARK, BASELINE_SCRIPT, ENTER_SCRIPT, LOCATE_SCRIPT};
 pub use page_types::{BrowserFailure, BrowserFuture, BrowserRunOutput, BrowserRunRequest, BrowserStep};
 pub use service_http::{ServiceRequest, ServiceResponse, PAGE_BODY_CAP, SERVICE_BODY_CAP};
 

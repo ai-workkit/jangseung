@@ -283,7 +283,7 @@ fn spec_file(spec: &str) -> &str {
 
 // ── 변경 전 기준 ─────────────────────────────────────────────────────
 
-/// 변경 전 나무를 만들 수 없는 까닭. 앞의 다섯은 이 모듈이 정하고, `Timeout`·`Platform`·`Aborted`는 컨테이너에서 시험을 돌리는 쪽(`runAtBaseline`, H6)이 정한다
+/// 변경 전 나무를 만들 수 없는 까닭. 앞의 다섯은 이 모듈이 정하고, `OutsideService`(컨테이너에 서비스 폴더만 있는데 그 밖의 코드가 바뀌었다)·`Timeout`·`Platform`·`Aborted`는 컨테이너에서 시험을 돌리는 쪽(`runAtBaseline`, H6)이 정한다
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BaselineReason {
     NoBaseline,
@@ -292,6 +292,7 @@ pub enum BaselineReason {
     UntrackedChanges,
     UnsupportedFile,
     SetupFailed,
+    OutsideService,
     Platform,
     Aborted,
 }
@@ -306,6 +307,7 @@ impl BaselineReason {
             BaselineReason::UntrackedChanges => "untracked-changes",
             BaselineReason::UnsupportedFile => "unsupported-file",
             BaselineReason::SetupFailed => "setup-failed",
+            BaselineReason::OutsideService => "outside-service",
             BaselineReason::Platform => "platform",
             BaselineReason::Aborted => "aborted",
         }

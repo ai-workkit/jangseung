@@ -384,6 +384,7 @@ fn baseline_reason(code: Option<&str>) -> &'static str {
         Some("too-large") => "기준과 다른 파일이 너무 많거나 커서 변경 전 나무를 만들지 않아",
         Some("untracked-changes") => "체크포인트가 추적하지 않는 생성 파일이 바뀌어 변경 전 나무를 정확히 만들 수 없어",
         Some("unsupported-file") => "링크처럼 되돌릴 수 없는 종류의 파일이 바뀌어",
+        Some("outside-service") => "컨테이너에는 서비스 폴더만 있는데 그 밖의 코드가 바뀌어 변경 전 나무를 만들 수 없어",
         Some("setup-failed") => "변경 전 나무를 만들지 못해",
         Some("platform") => "변경 전 시험을 돌리는 중 샌드박스 쪽 문제가 생겨",
         Some("environment") => "환경 문제로 실패해 변경 전과 견주지 않아",

@@ -5,7 +5,7 @@ import type { ExecResult } from '@jangseung/sandbox';
 import type { LoadedProject } from '@jangseung/spec';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { checkNewTests, judgeFile } from './new-test-baseline';
-import { BASELINE_READY_MARK, type BaselineFile } from './test-baseline';
+import { BASELINE_READY_MARK, LOCATE_SCRIPT, type BaselineFile } from './test-baseline';
 import type { ParsedTestCase } from './test-results';
 
 /** 명령 조립·보고서 판정만 본다. 컨테이너 안 스크립트를 실제로 돌리는 시험은 `gate-new-test-baseline.test.ts`다 */
@@ -21,10 +21,15 @@ const file = (name: string): BaselineFile => ({ path: name, content: Buffer.from
 async function check(options: { pwd: string; template: string; test: string; command: string[]; reverted: string[]; report: string; exitCode?: number }) {
   await mkdir(path.dirname(path.join(root, options.test)), { recursive: true });
   await writeFile(path.join(root, options.test), 'x');
+  for (const name of options.reverted) {
+    await mkdir(path.dirname(path.join(root, name)), { recursive: true });
+    await writeFile(path.join(root, name), 'new');
+  }
   const calls: Array<{ command: string[]; input?: string }> = [];
   const sandbox = {
     exec: async (_service: string, command: string[], exec?: { input?: string }): Promise<ExecResult> => {
-      if (command[0] === 'pwd') return { exitCode: 0, stdout: `${options.pwd}\n`, stderr: '' };
+      // 작업 폴더에서 바뀐 파일이 서비스 기준 경로로만 보인다
+      if (command[2] === LOCATE_SCRIPT) return { exitCode: 0, stdout: `${options.pwd}\nny\n`, stderr: '' };
       calls.push({ command, ...(exec?.input !== undefined ? { input: exec.input } : {}) });
       return { exitCode: options.exitCode ?? 0, stdout: `${BASELINE_READY_MARK}\n${options.report}`, stderr: '' };
     },

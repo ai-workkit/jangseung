@@ -61,6 +61,8 @@ vi.mock('@jangseung/sandbox', async (importOriginal) => {
       // 게이트가 테스트 전에 보고서 자리를 비우는 명령(#756)은 테스트 명령으로 세지 않는다
       if (command[0] === 'sh' && command[2]?.startsWith('rm -f /tmp/b-studio-test-report.json ')) return { exitCode: 0, stdout: '', stderr: '' };
       // 실패한 시험을 변경 전 기준에서 다시 돌리는 명령(#1435)은 시험 명령으로 세지 않는다. 변경 전에는 통과했다고 답한다
+      // 변경 전 기준이 되돌릴 자리를 묻는 실행(#1991): 작업 폴더가 프로젝트 루트다
+      if (command[0] === 'sh' && command[2]?.startsWith('pwd -P || exit 70\n')) return { exitCode: 0, stdout: '/app\nyn\n', stderr: '' };
       if (command[0] === 'sh' && command[2]?.includes('b-studio-baseline.')) {
         fake.baselineCalls.push(command.slice(4));
         return { exitCode: 0, stdout: '__B_STUDIO_BASELINE_READY__\n', stderr: '' };
