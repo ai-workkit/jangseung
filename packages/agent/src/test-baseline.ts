@@ -1,5 +1,10 @@
+import { lstatSync } from 'node:fs';
+import path from 'node:path';
 import type { Sandbox } from '@jangseung/sandbox';
+import type { LoadedProject } from '@jangseung/spec';
 import type { CheckpointStore } from './checkpoints';
+import { servicesForFiles } from './services';
+import { CONTAINER_PROJECT_ROOT } from './test-run';
 
 /**
  * 선언한 시험이 실패했을 때, 그 실패가 변경 전부터 있던 것인지 가르는 기준(이슈 #1435).
@@ -13,7 +18,7 @@ import type { CheckpointStore } from './checkpoints';
  * 사용자의 변경을 되돌리거나 덮어쓸 길이 없다. 같은 컨테이너에서 도니 의존성·도구 체인이 그대로고 서비스를 다시 띄울 필요가 없다.
  */
 
-export type BaselineReason = 'no-baseline' | 'timeout' | 'too-large' | 'untracked-changes' | 'unsupported-file' | 'setup-failed' | 'platform' | 'aborted';
+export type BaselineReason = 'no-baseline' | 'timeout' | 'too-large' | 'untracked-changes' | 'unsupported-file' | 'outside-service' | 'setup-failed' | 'platform' | 'aborted';
 
 export type BaselineLabel = { label: 'before' } | { label: 'now' } | { label: 'unknown'; reason: BaselineReason };
 
@@ -82,17 +87,84 @@ export const BASELINE_SCRIPT = [
   'exit "$rc"',
 ].join('\n');
 
+/**
+ * 컨테이너의 작업 폴더가 프로젝트의 어디인지 보는 스크립트. 인자는 서비스 폴더의 접두사(`api/`)와 지금 호스트에 있는 바뀐 파일(프로젝트 루트 기준)이다.
+ * 첫 줄은 작업 폴더, 둘째 줄은 두 글자다: 그 파일이 모두 루트 기준 경로로 보이는지, 서비스 안의 파일이 모두 서비스 기준 경로로 보이는지(`y`/`n`).
+ */
+export const LOCATE_SCRIPT = [
+  'pwd -P || exit 70',
+  'p=$1; shift',
+  'r=y; s=y',
+  'for f do',
+  '  [ -e "./$f" ] || [ -L "./$f" ] || r=n',
+  '  case "$f" in "$p"*) [ -e "./${f#"$p"}" ] || [ -L "./${f#"$p"}" ] || s=n;; esac',
+  'done',
+  'printf "%s%s\\n" "$r" "$s"',
+].join('\n');
+
+/** 복사본의 `dir`(첫 인자)에서 시험 명령을 돈다. 그 폴더가 없으면 시험이 돈 것이 아니므로 127이다 */
+export const ENTER_SCRIPT = 'cd "./$1" || exit 127\nshift\n"$@"';
+
+export type BaselineTree =
+  | {
+      kind: 'ok';
+      /** 변경 전 나무를 만드는 스크립트(`BASELINE_SCRIPT`이거나, 복사할 자리로 먼저 옮기는 줄을 앞에 붙인 것) */
+      script: string;
+      /** 되돌릴 파일. 경로는 복사하는 폴더 기준이다 */
+      files: readonly BaselineFile[];
+      /** 복사본 안에서 원래 작업 폴더의 자리(`.`이면 복사본 맨 위) */
+      cwd: string;
+      /** 복사본 안에서 서비스 폴더의 자리 */
+      serviceDir: string;
+    }
+  | { kind: 'unknown'; reason: 'outside-service' | 'setup-failed' };
+
+/**
+ * 복사할 자리와 되돌릴 목록을 정한다(#1991). 기준의 경로는 프로젝트 루트 기준이고 `BASELINE_SCRIPT`는 컨테이너의 작업 폴더를 복사하므로, 둘을 맞추지 않으면
+ * 바뀐 파일은 그대로 두고 엉뚱한 자리에 새 파일을 만들어 **지금 코드로** 시험이 돈다. 컨테이너가 붙은 모양은 셋이다.
+ * - 프로젝트 루트를 `/workspace`에 붙이고 서비스 폴더에서 돈다(ADR-088): 루트를 복사하고 서비스 폴더에서 돈다
+ * - 서비스 폴더만 붙였다: 서비스 안의 경로로 바꾼다. 서비스 밖(다른 서비스와 문서 제외)의 코드가 바뀌었으면 되돌릴 수 없어 `outside-service`다
+ * - 작업 폴더가 프로젝트 루트다: 그대로 쓴다
+ * 뒤의 둘은 지금 있는 바뀐 파일이 컨테이너의 그 자리에 보이는지로 가린다. 어느 쪽인지 정하지 못하면 `setup-failed`다(짐작하지 않는다). 컨테이너 실행이 던지면 그대로 던진다.
+ */
+export async function locateTree(sandbox: Pick<Sandbox, 'exec'>, project: LoadedProject, service: string, files: readonly BaselineFile[], signal: AbortSignal): Promise<BaselineTree> {
+  const folder = project.managed.find(([name]) => name === service)?.[1].path.replace(/\/+$/, '');
+  if (folder === undefined) return { kind: 'unknown', reason: 'setup-failed' };
+  const same: BaselineTree = { kind: 'ok', script: BASELINE_SCRIPT, files, cwd: '.', serviceDir: folder };
+  if (folder === '.' || files.length === 0) return same;
+  const prefix = `${folder}/`;
+  const present = files.map((file) => file.path).filter((file) => lstatSync(path.join(project.root, file), { throwIfNoEntry: false }) !== undefined);
+  const { exitCode, stdout } = await sandbox.exec(service, ['sh', '-c', LOCATE_SCRIPT, 'sh', prefix, ...present], { signal });
+  const [pwd, seen, ...rest] = stdout.split('\n');
+  if (exitCode !== 0 || rest.length !== 1 || rest[0] !== '') return { kind: 'unknown', reason: 'setup-failed' };
+  if (pwd === `${CONTAINER_PROJECT_ROOT}/${folder}`) {
+    return { kind: 'ok', script: `cd ${CONTAINER_PROJECT_ROOT} || exit 70\n${BASELINE_SCRIPT}`, files, cwd: folder, serviceDir: folder };
+  }
+  const inside = files.filter((file) => file.path.startsWith(prefix));
+  const probed = present.some((file) => file.startsWith(prefix));
+  const atRoot = present.length > 0 && seen![0] === 'y';
+  const atService = probed && seen![1] === 'y';
+  if (atRoot && !atService) return same;
+  // 서비스 안의 바뀐 파일이 있는데 그 자리를 확인하지 못했거나(지운 파일뿐이거나 보이지 않음) 두 자리에 다 보인다
+  if (atRoot || (inside.length > 0 && !atService)) return { kind: 'unknown', reason: 'setup-failed' };
+  const unrelated = (file: string): boolean =>
+    file.endsWith('.md') || (!servicesForFiles(project, [file]).services.includes(service) && project.managed.some(([, spec]) => file.startsWith(`${spec.path.replace(/\/+$/, '')}/`)));
+  if (!files.every((file) => file.path.startsWith(prefix) || unrelated(file.path))) return { kind: 'unknown', reason: 'outside-service' };
+  return { kind: 'ok', script: BASELINE_SCRIPT, files: inside.map((file) => ({ ...file, path: file.path.slice(prefix.length) })), cwd: '.', serviceDir: '.' };
+}
+
 export function baselineInput(files: readonly BaselineFile[]): string {
   const b64 = (value: string | Buffer): string => Buffer.from(value).toString('base64');
   return files.map((file) => (file.content === null ? `D - ${b64(file.path)} \n` : `W ${file.executable ? 'x' : '-'} ${b64(file.path)} ${file.content.toString('base64')}\n`)).join('');
 }
 
 /**
- * 같은 서비스 컨테이너에서 변경 전 나무에 시험 명령을 돌려 라벨을 정한다. 던지지 않는다.
+ * 같은 서비스 컨테이너에서 변경 전 나무에 시험 명령을 돌려 라벨을 정한다. 던지지 않는다. 되돌릴 자리는 `locateTree`가 정하고, 정하지 못하면 시험을 돌리지 않는다.
  * `before`는 "표시를 받았고(시험이 실제로 시작했다) 0이 아닌 코드로 끝났고 명령을 찾지 못한 코드(126·127)가 아닐 때"뿐이다
  */
 export async function runAtBaseline(
   sandbox: Pick<Sandbox, 'exec'>,
+  project: LoadedProject,
   service: string,
   command: readonly string[],
   snapshot: BaselineSnapshot,
@@ -104,7 +176,10 @@ export async function runAtBaseline(
   const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
   let result;
   try {
-    result = await sandbox.exec(service, ['sh', '-c', BASELINE_SCRIPT, 'sh', ...command], { signal, input: baselineInput(snapshot.files) });
+    const tree = await locateTree(sandbox, project, service, snapshot.files, signal);
+    if (tree.kind !== 'ok') return { label: 'unknown', reason: tree.reason };
+    const inTree = tree.cwd === '.' ? command : ['sh', '-c', ENTER_SCRIPT, 'sh', tree.cwd, ...command];
+    result = await sandbox.exec(service, ['sh', '-c', tree.script, 'sh', ...inTree], { signal, input: baselineInput(tree.files) });
   } catch {
     if (options.signal?.aborted) return { label: 'unknown', reason: 'aborted' };
     return { label: 'unknown', reason: timeout.aborted ? 'timeout' : 'platform' };

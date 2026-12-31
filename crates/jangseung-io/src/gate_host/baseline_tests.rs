@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 
 use jangseung_guard::js_json::{self, JsValue};
 
-use super::baseline::{baseline_input, BASELINE_READY_MARK, BASELINE_SCRIPT};
+use super::baseline::{baseline_input, BASELINE_READY_MARK, BASELINE_SCRIPT, ENTER_SCRIPT, LOCATE_SCRIPT};
 use crate::checkpoint_changes::{BaselineFile, BaselineReason, BaselineSnapshot, MAX_BASELINE_BYTES, MAX_BASELINE_FILES};
 use crate::gate_host::{ExecOutput, GateEffects, GateHost, GateHostOptions, GateSignals, SandboxFailure, SandboxFuture};
 use crate::gate_state::{Gate, GateOptions};
@@ -24,13 +24,16 @@ struct Fx {
     snapshot_hang: AtomicBool,
     run: Mutex<Option<Result<ExecOutput, SandboxFailure>>>,
     run_hang: AtomicBool,
+    /// 컨테이너의 작업 폴더를 묻는 실행(#1991)의 답과 부른 명령. 기본은 작업 폴더가 프로젝트 루트다(바뀐 파일이 루트 기준 경로로만 보인다)
+    locate: Mutex<Result<ExecOutput, SandboxFailure>>,
+    locates: Mutex<Vec<Vec<String>>>,
     /// 부른 `(service, command, input)`
     runs: Mutex<Vec<(String, Vec<String>, String)>>,
 }
 
 impl Fx {
     fn new() -> Self {
-        Self { snapshot: Mutex::new(None), snapshot_calls: Mutex::new(0), snapshot_hang: AtomicBool::new(false), run: Mutex::new(None), run_hang: AtomicBool::new(false), runs: Mutex::new(Vec::new()) }
+        Self { snapshot: Mutex::new(None), snapshot_calls: Mutex::new(0), snapshot_hang: AtomicBool::new(false), run: Mutex::new(None), run_hang: AtomicBool::new(false), locate: Mutex::new(ran(Some(0), "/app\nyn\n")), locates: Mutex::new(Vec::new()), runs: Mutex::new(Vec::new()) }
     }
     fn with(snapshot: BaselineSnapshot, run: Result<ExecOutput, SandboxFailure>) -> Arc<Self> {
         let fx = Self::new();
@@ -57,6 +60,11 @@ impl GateEffects for Fx {
             }
             result
         })
+    }
+    fn exec(&self, _service: String, command: Vec<String>) -> SandboxFuture<ExecOutput> {
+        lock(&self.locates).push(command);
+        let result = lock(&self.locate).clone();
+        Box::pin(async move { result })
     }
     fn exec_with_input(&self, service: String, command: Vec<String>, input: String) -> SandboxFuture<ExecOutput> {
         lock(&self.runs).push((service, command, input));
@@ -88,6 +96,13 @@ fn parse(text: &str) -> JsValue {
 async fn world(fx: Arc<Fx>, timeout_ms: f64) -> W {
     let tmp = tempfile::tempdir().unwrap();
     let root = fs::canonicalize(tmp.path()).unwrap();
+    // 재료의 파일은 지금 작업 복사본에 있다(있어야 컨테이너에서 자리를 확인한다)
+    if let Some(Ok(BaselineSnapshot::Ok(files))) = &*lock(&fx.snapshot) {
+        for file in files {
+            fs::create_dir_all(root.join(&file.path).parent().unwrap()).unwrap();
+            fs::write(root.join(&file.path), "지금").unwrap();
+        }
+    }
     let project = parse(&format!(r#"{{"root":{:?},"composePath":"compose.yaml","spec":{{"workflow":{{"tests":[{UNIT}]}}}},"managed":[["api",{{"path":"api","template":"fastapi"}}]]}}"#, root.to_string_lossy()));
     let workspace = Arc::new(Workspace::new(&root));
     let gate = Arc::new(Gate::create(GateOptions { project, workspace, allow_breaking: false, max_verify_attempts: 3, allow_check_changes: false, light: false, recheck: false }).await.unwrap());
@@ -145,6 +160,62 @@ async fn 표시를_받고_0이_아닌_코드로_끝나면_변경_전에도_실�
     assert_eq!(input, "W - YXBpL2EucHk= cHJpbnQoMCkK\n");
 }
 
+/// 컨테이너가 붙은 모양(`locate`의 답)에 따라 만든 명령과 입력
+async fn placed(files: Vec<BaselineFile>, seen: &str) -> (JsValue, Arc<Fx>) {
+    let fx = Fx::with(BaselineSnapshot::Ok(files), marked(Some(1)));
+    *lock(&fx.locate) = ran(Some(0), seen);
+    let w = world(fx, 600_000.0).await;
+    (ask(&w.host.hook_run(), ASK).await, w.fx)
+}
+
+fn old(path: &str) -> BaselineFile {
+    BaselineFile { path: path.to_owned(), content: Some(b"old".to_vec()), executable: false }
+}
+
+#[tokio::test]
+async fn 서비스_폴더만_붙은_컨테이너는_서비스_안의_경로로_되돌린다() {
+    let (answer, fx) = placed(vec![old("api/a.py"), old("docs/x.md")], "/app\nny\n").await;
+    assert_eq!(answer, label(None, "before"));
+    assert_eq!(lock(&fx.locates).as_slice(), [["sh", "-c", LOCATE_SCRIPT, "sh", "api/", "api/a.py", "docs/x.md"].map(str::to_owned).to_vec()]);
+    let (_, command, input) = &lock(&fx.runs)[0];
+    assert_eq!(command.iter().map(String::as_str).collect::<Vec<_>>(), vec!["sh", "-c", BASELINE_SCRIPT, "sh", "npm", "test"]);
+    assert_eq!(input, &baseline_input(&[old("a.py")]));
+}
+
+#[tokio::test]
+async fn 프로젝트_루트를_붙인_컨테이너는_루트를_복사해_서비스_폴더에서_돈다() {
+    let files = vec![old("api/a.py"), old("shared/rule.py")];
+    let (answer, fx) = placed(files.clone(), "/workspace/api\nny\n").await;
+    assert_eq!(answer, label(None, "before"));
+    let (_, command, input) = &lock(&fx.runs)[0];
+    let script = format!("cd /workspace || exit 70\n{BASELINE_SCRIPT}");
+    assert_eq!(command.iter().map(String::as_str).collect::<Vec<_>>(), vec!["sh", "-c", script.as_str(), "sh", "sh", "-c", ENTER_SCRIPT, "sh", "api", "npm", "test"]);
+    assert_eq!(input, &baseline_input(&files));
+}
+
+#[tokio::test]
+async fn 되돌릴_자리를_정하지_못하면_시험을_돌리지_않고_모름이다() {
+    for (files, seen, reason) in [
+        (vec![old("api/a.py"), old("shared/rule.py")], "/app\nny\n", "outside-service"),
+        (vec![old("api/a.py")], "/app\nnn\n", "setup-failed"),
+        (vec![old("api/a.py")], "/app\nyy\n", "setup-failed"),
+        (vec![old("api/a.py")], "/app\nny", "setup-failed"),
+        (vec![old("api/a.py")], "", "setup-failed"),
+    ] {
+        let (answer, fx) = placed(files, seen).await;
+        assert_eq!(answer, unknown(reason), "{seen:?}");
+        assert!(lock(&fx.runs).is_empty(), "{seen:?}: 자리를 모르는데 시험을 돌렸다");
+    }
+    // 묻는 실행이 실패
+    for (locate, reason) in [(ran(Some(70), "/app\nny\n"), "setup-failed"), (ran(None, "/app\nny\n"), "setup-failed"), (Err(SandboxFailure::new("컨테이너가 없습니다")), "platform")] {
+        let fx = Fx::with(one_file(), marked(Some(1)));
+        *lock(&fx.locate) = locate;
+        let w = world(fx, 600_000.0).await;
+        assert_eq!(ask(&w.host.hook_run(), ASK).await, unknown(reason));
+        assert!(lock(&w.fx.runs).is_empty());
+    }
+}
+
 #[tokio::test]
 async fn 표시를_받고_0으로_끝나면_이번_변경으로_실패다() {
     assert_eq!(label_for(one_file(), marked(Some(0))).await.0, label(None, "now"));
@@ -181,6 +252,7 @@ async fn 재료가_모름이면_그_사유로_모름이고_명령을_돌리지_�
         (BaselineReason::UnsupportedFile, "unsupported-file"),
         (BaselineReason::SetupFailed, "setup-failed"),
         (BaselineReason::Timeout, "timeout"),
+        (BaselineReason::OutsideService, "outside-service"),
         (BaselineReason::Platform, "platform"),
         (BaselineReason::Aborted, "aborted"),
     ] {

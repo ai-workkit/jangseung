@@ -1,8 +1,9 @@
 import { spawn } from 'node:child_process';
-import { chmod, lstat, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { ExecResult } from '@jangseung/sandbox';
+import type { LoadedProject } from '@jangseung/spec';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { PendingChange } from './checkpoints';
 import { BASELINE_READY_MARK, baselineFromCheckpoints, MAX_BASELINE_BYTES, runAtBaseline, type BaselineFile, type BaselineSnapshot } from './test-baseline';
@@ -25,11 +26,11 @@ beforeEach(async () => {
 });
 afterEach(() => rm(root, { recursive: true, force: true }));
 
-function shellExec(): { exec: (service: string, command: string[], options?: { input?: string; signal?: AbortSignal }) => Promise<ExecResult> } {
+function shellExec(cwd = work): { exec: (service: string, command: string[], options?: { input?: string; signal?: AbortSignal }) => Promise<ExecResult> } {
   return {
     exec: (_service, command, options) =>
       new Promise((resolve, reject) => {
-        const child = spawn(command[0]!, command.slice(1), { cwd: work, env: { ...process.env, TMPDIR: scratch }, stdio: ['pipe', 'pipe', 'pipe'] });
+        const child = spawn(command[0]!, command.slice(1), { cwd, env: { ...process.env, TMPDIR: scratch }, stdio: ['pipe', 'pipe', 'pipe'] });
         let stdout = '';
         let stderr = '';
         child.stdout.on('data', (chunk) => (stdout += String(chunk)));
@@ -44,7 +45,9 @@ function shellExec(): { exec: (service: string, command: string[], options?: { i
 
 const file = (name: string, content: string | null, executable = false): BaselineFile => ({ path: name, content: content === null ? null : Buffer.from(content), executable });
 const ok = (...files: BaselineFile[]): BaselineSnapshot => ({ kind: 'ok', files });
-const run = (snapshot: BaselineSnapshot, command: string[]) => runAtBaseline(shellExec(), 'api', command, snapshot, { timeoutMs: 20_000 });
+/** 서비스 폴더가 프로젝트 루트인 프로젝트 */
+const ROOT_SERVICE = { root: '/', managed: [['api', { path: '.', template: 'fastapi' }]] } as unknown as LoadedProject;
+const run = (snapshot: BaselineSnapshot, command: string[]) => runAtBaseline(shellExec(), ROOT_SERVICE, 'api', command, snapshot, { timeoutMs: 20_000 });
 
 describe('변경 전 나무에서 시험 돌리기(컨테이너 안 스크립트)', () => {
   it('바뀐 파일만 기준의 내용으로 되돌려 돌고, 새로 만든 파일은 지우고, 지운 파일은 되살리며, 작업 복사본은 그대로 둔다', async () => {
@@ -114,10 +117,10 @@ describe('변경 전 나무에서 시험 돌리기(컨테이너 안 스크립트
   });
 
   it('시험이 돌았다는 표시가 없으면(셸이 시험 전에 멈춤) 그 종료 코드를 시험의 것으로 읽지 않는다', async () => {
-    const result = await runAtBaseline({ exec: async () => ({ exitCode: 1, stdout: '', stderr: 'cp: 공간 부족' }) }, 'api', ['t'], ok(), { timeoutMs: 1000 });
+    const result = await runAtBaseline({ exec: async () => ({ exitCode: 1, stdout: '', stderr: 'cp: 공간 부족' }) }, ROOT_SERVICE, 'api', ['t'], ok(), { timeoutMs: 1000 });
     expect(result).toEqual({ label: 'unknown', reason: 'setup-failed' });
     // 표시는 출력의 맨 앞에서만 인정한다. 시험이 흉내 낸 표시는 인정하지 않는다
-    const spoof = await runAtBaseline({ exec: async () => ({ exitCode: 1, stdout: `앞\n${BASELINE_READY_MARK}\n`, stderr: '' }) }, 'api', ['t'], ok(), { timeoutMs: 1000 });
+    const spoof = await runAtBaseline({ exec: async () => ({ exitCode: 1, stdout: `앞\n${BASELINE_READY_MARK}\n`, stderr: '' }) }, ROOT_SERVICE, 'api', ['t'], ok(), { timeoutMs: 1000 });
     expect(spoof).toEqual({ label: 'unknown', reason: 'setup-failed' });
   });
 
@@ -130,8 +133,8 @@ describe('변경 전 나무에서 시험 돌리기(컨테이너 안 스크립트
   it('기준을 못 모았으면 이유를 그대로 모름으로 돌려주고 컨테이너에 아무것도 부르지 않는다', async () => {
     let called = 0;
     const sandbox = { exec: async (): Promise<ExecResult> => (called++, { exitCode: 0, stdout: '', stderr: '' }) };
-    expect(await runAtBaseline(sandbox, 'api', ['t'], { kind: 'unknown', reason: 'untracked-changes' }, { timeoutMs: 1000 })).toEqual({ label: 'unknown', reason: 'untracked-changes' });
-    expect(await runAtBaseline(sandbox, 'api', [], ok(), { timeoutMs: 1000 })).toEqual({ label: 'unknown', reason: 'setup-failed' });
+    expect(await runAtBaseline(sandbox, ROOT_SERVICE, 'api', ['t'], { kind: 'unknown', reason: 'untracked-changes' }, { timeoutMs: 1000 })).toEqual({ label: 'unknown', reason: 'untracked-changes' });
+    expect(await runAtBaseline(sandbox, ROOT_SERVICE, 'api', [], ok(), { timeoutMs: 1000 })).toEqual({ label: 'unknown', reason: 'setup-failed' });
     expect(called).toBe(0);
   });
 
@@ -139,10 +142,91 @@ describe('변경 전 나무에서 시험 돌리기(컨테이너 안 스크립트
     const aborting = new AbortController();
     aborting.abort();
     const throwing = { exec: async (): Promise<ExecResult> => Promise.reject(new Error('끊김')) };
-    expect(await runAtBaseline(throwing, 'api', ['t'], ok(), { timeoutMs: 1000 })).toEqual({ label: 'unknown', reason: 'platform' });
-    expect(await runAtBaseline(throwing, 'api', ['t'], ok(), { timeoutMs: 1000, signal: aborting.signal })).toEqual({ label: 'unknown', reason: 'aborted' });
+    expect(await runAtBaseline(throwing, ROOT_SERVICE, 'api', ['t'], ok(), { timeoutMs: 1000 })).toEqual({ label: 'unknown', reason: 'platform' });
+    expect(await runAtBaseline(throwing, ROOT_SERVICE, 'api', ['t'], ok(), { timeoutMs: 1000, signal: aborting.signal })).toEqual({ label: 'unknown', reason: 'aborted' });
     const hanging = { exec: (_service: string, _command: string[], options?: { signal?: AbortSignal }) => new Promise<ExecResult>((_, reject) => options?.signal?.addEventListener('abort', () => reject(new Error('중단')))) };
-    expect(await runAtBaseline(hanging, 'api', ['t'], ok(), { timeoutMs: 20 })).toEqual({ label: 'unknown', reason: 'timeout' });
+    expect(await runAtBaseline(hanging, ROOT_SERVICE, 'api', ['t'], ok(), { timeoutMs: 20 })).toEqual({ label: 'unknown', reason: 'timeout' });
+  });
+});
+
+describe('컨테이너가 붙은 모양에 맞춰 변경 전 나무를 만든다(#1991)', () => {
+  const FINE = ['sh', '-c', 'test "$(cat src/code.txt)" = fine'];
+  let calls: string[][];
+
+  /** 프로젝트 `work`에 서비스 `web`(폴더 `web`)과 `api`(폴더 `api`)가 있고, 컨테이너의 작업 폴더는 `cwd`다. `/workspace`에 붙인 컨테이너는 그 글자를 임시 폴더로 바꿔 흉내 낸다 */
+  async function label(options: { cwd: string; workspaceMount?: boolean; files: BaselineFile[]; command?: string[] }) {
+    calls = [];
+    const real = await realpath(work);
+    const project = { root: work, composePath: path.join(work, 'compose.yaml'), managed: [['web', { path: 'web', template: 'nextjs' }], ['api', { path: 'api', template: 'fastapi' }]] } as unknown as LoadedProject;
+    const sandbox = {
+      exec: async (_service: string, command: string[], exec?: { input?: string }): Promise<ExecResult> => {
+        calls.push(command);
+        const mapped = options.workspaceMount ? command.map((arg) => arg.replace(/^cd \/workspace /, `cd '${real}' `)) : command;
+        const result = await shellExec(options.cwd).exec(_service, mapped, exec);
+        return options.workspaceMount ? { ...result, stdout: result.stdout.replace(real, '/workspace') } : result;
+      },
+    };
+    return runAtBaseline(sandbox, project, 'web', options.command ?? FINE, ok(...options.files), { timeoutMs: 20_000 });
+  }
+
+  beforeEach(async () => {
+    await mkdir(path.join(work, 'web/src'), { recursive: true });
+    await mkdir(path.join(work, 'api'), { recursive: true });
+    await mkdir(path.join(work, 'shared'), { recursive: true });
+    await writeFile(path.join(work, 'web/src/code.txt'), 'broken');
+    await writeFile(path.join(work, 'api/a.txt'), 'new');
+    await writeFile(path.join(work, 'shared/rule.txt'), 'new');
+  });
+
+  it('서비스 폴더만 붙였으면 서비스 안의 경로로 되돌려, 이번 변경이 만든 실패는 now이고 원래 있던 실패는 before다', async () => {
+    const cwd = path.join(work, 'web');
+    expect(await label({ cwd, files: [file('web/src/code.txt', 'fine')] })).toEqual({ label: 'now' });
+    expect(await label({ cwd, files: [file('web/src/code.txt', 'broken too')] })).toEqual({ label: 'before' });
+    // 다른 서비스와 문서의 변경은 이 서비스의 변경 전 나무와 상관없다
+    expect(await label({ cwd, files: [file('web/src/code.txt', 'fine'), file('api/a.txt', 'old'), file('README.md', 'old')] })).toEqual({ label: 'now' });
+    expect(await readFile(path.join(work, 'web/src/code.txt'), 'utf8')).toBe('broken');
+    expect(await readdir(scratch)).toEqual([]);
+  });
+
+  it('서비스 폴더만 붙였는데 서비스 밖의 코드가 바뀌었으면 시험을 돌리지 않고 모름이다', async () => {
+    expect(await label({ cwd: path.join(work, 'web'), files: [file('web/src/code.txt', 'fine'), file('shared/rule.txt', 'old')] })).toEqual({ label: 'unknown', reason: 'outside-service' });
+    expect(calls).toHaveLength(1);
+  });
+
+  it('프로젝트 루트를 /workspace에 붙였으면 루트를 복사해 서비스 폴더에서 돌고, 서비스 밖의 변경도 되돌린다', async () => {
+    const options = { cwd: path.join(work, 'web'), workspaceMount: true };
+    expect(await label({ ...options, files: [file('web/src/code.txt', 'fine')] })).toEqual({ label: 'now' });
+    expect(await label({ ...options, files: [file('web/src/code.txt', 'broken too')] })).toEqual({ label: 'before' });
+    expect(await label({ ...options, files: [file('shared/rule.txt', 'old')], command: ['sh', '-c', 'test "$(cat ../shared/rule.txt)" = old'] })).toEqual({ label: 'now' });
+    // 복사본에 서비스 폴더가 없으면(변경 전에는 없던 서비스) 시험이 돈 것이 아니다
+    expect(await label({ ...options, files: [file('web/src/code.txt', 'fine')], command: ['./없는-명령'] })).toEqual({ label: 'unknown', reason: 'setup-failed' });
+  });
+
+  it('작업 폴더가 프로젝트 루트이면 경로를 바꾸지 않는다', async () => {
+    const command = ['sh', '-c', 'test "$(cat web/src/code.txt)" = fine'];
+    expect(await label({ cwd: work, files: [file('web/src/code.txt', 'fine'), file('shared/rule.txt', 'old')], command })).toEqual({ label: 'now' });
+    expect(await label({ cwd: work, files: [file('web/src/code.txt', 'broken too')], command })).toEqual({ label: 'before' });
+  });
+
+  it('바뀐 파일의 자리를 확인하지 못하면 시험을 돌리지 않고 모름이다', async () => {
+    const unknown = { label: 'unknown', reason: 'setup-failed' };
+    // 작업 폴더가 서비스 폴더도 프로젝트 루트도 아니다
+    expect(await label({ cwd: outside, files: [file('web/src/code.txt', 'fine')] })).toEqual(unknown);
+    // 두 자리에 다 보인다
+    await mkdir(path.join(work, 'web/web/src'), { recursive: true });
+    await writeFile(path.join(work, 'web/web/src/code.txt'), 'x');
+    expect(await label({ cwd: path.join(work, 'web'), files: [file('web/src/code.txt', 'fine')] })).toEqual(unknown);
+    // 지운 파일뿐이라 볼 것이 없다
+    expect(await label({ cwd: path.join(work, 'web'), files: [file('web/src/gone.txt', 'fine')] })).toEqual(unknown);
+    expect(calls).toHaveLength(1);
+  });
+
+  it('작업 폴더를 묻는 실행이 실패하면 모름이다', async () => {
+    const project = { root: work, managed: [['web', { path: 'web', template: 'nextjs' }]] } as unknown as LoadedProject;
+    const at = (exec: () => Promise<ExecResult>) => runAtBaseline({ exec }, project, 'web', ['t'], ok(file('web/src/code.txt', 'fine')), { timeoutMs: 1000 });
+    expect(await at(async () => ({ exitCode: 1, stdout: '/app\nny\n', stderr: '' }))).toEqual({ label: 'unknown', reason: 'setup-failed' });
+    expect(await at(async () => ({ exitCode: 0, stdout: '', stderr: '' }))).toEqual({ label: 'unknown', reason: 'setup-failed' });
+    expect(await at(async () => Promise.reject(new Error('끊김')))).toEqual({ label: 'unknown', reason: 'platform' });
   });
 });
 

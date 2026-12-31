@@ -17,7 +17,7 @@ use jangseung_guard::js_json::{self, JsValue};
 use sha2::{Digest, Sha256};
 use jangseung_guard::test_weakening::Change;
 use jangseung_io::checkpoint_changes::{BaselineFile, BaselineReason, BaselineSnapshot, MAX_BASELINE_BYTES, MAX_BASELINE_FILES};
-use jangseung_io::gate_host::{AutoDirEntry, AutoFileRead, AutoNode, BASELINE_READY_MARK, BASELINE_SCRIPT, BrowserFailure, BrowserFuture, BrowserRunOutput, BrowserRunRequest, BrowserStep, EffectFuture, ExecOutput, GateEffects, GateHost, GateHostOptions, GateOutcome, GateSignals, LoadRequest, SandboxFailure, SandboxFuture, ServiceLogs, ServiceRequest, ServiceResponse, ServiceUsage};
+use jangseung_io::gate_host::{AutoDirEntry, AutoFileRead, AutoNode, BASELINE_READY_MARK, BASELINE_SCRIPT, BrowserFailure, BrowserFuture, BrowserRunOutput, BrowserRunRequest, BrowserStep, ENTER_SCRIPT, EffectFuture, ExecOutput, GateEffects, GateHost, GateHostOptions, GateOutcome, GateSignals, LOCATE_SCRIPT, LoadRequest, SandboxFailure, SandboxFuture, ServiceLogs, ServiceRequest, ServiceResponse, ServiceUsage};
 use jangseung_io::readiness_io::StrayReport;
 use jangseung_io::gate_state::{Gate, GateOptions, Outcome};
 use jangseung_io::workspace_state::Workspace;
@@ -72,6 +72,7 @@ fn reason_of(code: &str) -> BaselineReason {
         "untracked-changes" => BaselineReason::UntrackedChanges,
         "unsupported-file" => BaselineReason::UnsupportedFile,
         "setup-failed" => BaselineReason::SetupFailed,
+        "outside-service" => BaselineReason::OutsideService,
         "platform" => BaselineReason::Platform,
         "aborted" => BaselineReason::Aborted,
         other => panic!("모르는 사유 {other}"),
@@ -166,6 +167,17 @@ impl GateEffects for Replay {
         Box::pin(async move { ServiceLogs { lines, failure } })
     }
     fn exec(&self, service: String, command: Vec<String>) -> SandboxFuture<ExecOutput> {
+        if command.get(2).is_some_and(|script| script == LOCATE_SCRIPT) {
+            // 변경 전 기준이 컨테이너의 작업 폴더를 묻는 실행(#1991). 스크립트 원문은 `const` 사례가 견준다
+            let shown: Vec<&str> = command.iter().enumerate().map(|(index, part)| if index == 2 { "<LOCATE>" } else { part.as_str() }).collect();
+            self.exec_calls.lock().unwrap().push(json!({ "service": service, "command": shown }));
+            let entry = self.script.get("locate").cloned().unwrap_or_else(|| json!({}));
+            let result = match entry.get("error") {
+                Some(error) => Err(failure_of(error)),
+                None => Ok(ExecOutput { exit_code: Some(entry["exitCode"].as_i64().unwrap_or(0) as i32), stdout: entry["stdout"].as_str().unwrap_or("/app\nyn\n").to_owned(), stderr: String::new() }),
+            };
+            return Box::pin(async move { result });
+        }
         self.exec_calls.lock().unwrap().push(json!({ "service": service, "command": command }));
         let entry = self.script.get("exec").and_then(|map| map.get(format!("{service} {}", command.join(" "))));
         let result = match entry {
@@ -660,7 +672,7 @@ async fn e2e는_TS와_같은_콜백_열과_결과를_낸다() {
         assert_eq!(Value::Array(load_calls), case["loadCalls"], "{name}: 부하 러너 호출");
         count += 1;
     }
-    assert_eq!(count, 181, "e2e 사례 수");
+    assert_eq!(count, 193, "e2e 사례 수");
 }
 
 #[tokio::test]
@@ -720,6 +732,8 @@ fn 기준_스크립트_표시_상한은_TS_상수와_바이트까지_같다() {
     assert_eq!(pins.len(), 1, "const 사례는 하나다");
     let pin = pins[0];
     assert_eq!(pin["script"].as_str().unwrap().as_bytes(), BASELINE_SCRIPT.as_bytes(), "BASELINE_SCRIPT");
+    assert_eq!(pin["locateScript"].as_str().unwrap().as_bytes(), LOCATE_SCRIPT.as_bytes(), "LOCATE_SCRIPT");
+    assert_eq!(pin["enterScript"].as_str().unwrap().as_bytes(), ENTER_SCRIPT.as_bytes(), "ENTER_SCRIPT");
     assert_eq!(pin["readyMark"].as_str().unwrap(), BASELINE_READY_MARK);
     assert_eq!(pin["maxFiles"].as_u64().unwrap() as usize, MAX_BASELINE_FILES);
     assert_eq!(pin["maxBytes"].as_u64().unwrap() as usize, MAX_BASELINE_BYTES);

@@ -152,7 +152,7 @@ export async function runGateCheck(host: GateHost): Promise<GateOutcome> {
     if (!declared.baseline) return { label: 'unknown', reason: 'no-baseline' };
     try {
       const snapshot = await declared.baseline.load();
-      return await runAtBaseline(declared.sandbox, service, command, snapshot, { signal, timeoutMs: TEST_TIMEOUT_MS });
+      return await runAtBaseline(declared.sandbox, declared.project, service, command, snapshot, { signal, timeoutMs: TEST_TIMEOUT_MS });
     } catch {
       return { label: 'unknown', reason: 'setup-failed' };
     }
