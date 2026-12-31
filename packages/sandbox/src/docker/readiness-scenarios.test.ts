@@ -399,7 +399,7 @@ describe('ready.path를 요청 줄로 바꾸는 규칙이 fetch와 같다', () =
 
 describe('준비 확인 HARDENED: 컨테이너 상태를 읽지 못하면 HTTP가 맞아도 성공이 아니다', () => {
   it.each([['JSON이 아니다', 'not json'], ['출력이 없다', ''], ['State가 없다', '{"Service":"api"}\n'], ['모르는 State다', '{"Service":"api","State":"weird"}\n']])('ps 출력이 %s', async (_name, psOut) => {
-    const scenario: ReadyScenario = { name: 'x', policy: { timeoutMs: 120 }, timing: true, script: (p) => ({ other: { out: port(p) }, ps: { out: psOut } }) };
+    const scenario: ReadyScenario = { name: 'x', policy: { timeoutMs: 120 }, timing: true, script: (p) => ({ other: [{ out: port(p) }, {}], ps: { out: psOut } }) };
     const { now } = await runReady(scenario);
     // 옛 쪽은 상태를 읽지 못해도(unknown) HTTP가 연속으로 맞으면 준비됐다고 봤다
     expect(now.outcome).toMatchObject({ ok: false, name: 'ReadinessError', message: '0초 안에 준비되지 않았습니다 (마지막 확인: HTTP 200, 컨테이너 unknown)' });

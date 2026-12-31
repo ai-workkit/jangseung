@@ -1822,6 +1822,40 @@
       "--format",
       "json",
       "web"
+     ],
+     [
+      "compose",
+      "--project-name",
+      "<ID>",
+      "--project-directory",
+      "<ROOT>/proj",
+      "--file",
+      "<ROOT>/proj/compose.yaml",
+      "--file",
+      "<ROOT>/tmp/<WD>/compose.override.yaml",
+      "logs",
+      "--no-color",
+      "--timestamps",
+      "--tail",
+      "60",
+      "web"
+     ],
+     [
+      "compose",
+      "--project-name",
+      "<ID>",
+      "--project-directory",
+      "<ROOT>/proj",
+      "--file",
+      "<ROOT>/proj/compose.yaml",
+      "--file",
+      "<ROOT>/tmp/<WD>/compose.override.yaml",
+      "logs",
+      "--no-color",
+      "--timestamps",
+      "--tail",
+      "200",
+      "b-studio-edge"
      ]
     ],
     "env": [

@@ -473,29 +473,31 @@ pub async fn await_ready_once(input: &ReadyInput, cancel: &Cancel, on_probe: OnP
         }
     };
     let mut reason = reason;
-    // 컨테이너가 죽었으면 앱 로그의 마지막 오류 줄을 이유에 붙인다. 로그를 못 읽어도 원래 이유는 그대로 둔다
+    // 준비되지 못한 까닭은 앱이 안다. 죽었을 때도 시간이 지났을 때도 앱 로그의 마지막 오류 줄을 이유에 붙인다(#1599). 로그를 못 읽어도 원래 이유는 그대로 둔다
+    let lines = read_logs(input, &redactor, &input.service, 60, cancel).await;
+    // 로그를 읽다 취소됐으면 그 실패를 준비 실패로 만들지 않는다(취소가 이긴다)
+    if cancel.is_cancelled() {
+        return AwaitOutcome::Aborted { at_top: true };
+    }
+    let excerpt = crash_log_excerpt(&lines, 6);
+    // 트러블슈팅 #90: 설치 스크립트가 막 쓴 실행 파일을 실행하다 생기는 일시 오류(ETXTBSY 등)로 죽었으면 한 번만 다시 만든다. 떠 있는 채로 시간이 지난 것은 다시 만들지 않는다
     let crashed = history.last().is_some_and(|probe| probe.container_state == "exited" || probe.container_state == "dead");
-    if crashed {
-        let lines = read_logs(input, &redactor, &input.service, 60, cancel).await;
-        // 로그를 읽다 취소됐으면 그 실패를 준비 실패로 만들지 않는다(취소가 이긴다)
-        if cancel.is_cancelled() {
-            return AwaitOutcome::Aborted { at_top: true };
-        }
-        let excerpt = crash_log_excerpt(&lines, 6);
-        // 트러블슈팅 #90: 설치 스크립트가 막 쓴 실행 파일을 실행하다 생기는 일시 오류(ETXTBSY 등)로 죽었으면 한 번만 다시 만든다
-        if should_retry_transient_crash(input.attempt, &excerpt) {
-            let joined = excerpt.join(" / ");
-            return AwaitOutcome::Recreate { reason: if joined.is_empty() { reason } else { joined } };
-        }
-        if !excerpt.is_empty() {
-            reason = format!("{reason}\n앱 로그 마지막 줄:\n{}", excerpt.join("\n"));
-        }
-        // edge의 egress 감사 로그도 같이 본다(#411). 실행이 끝나 컨테이너가 지워지면 사라지므로 실패 바로 그 순간에 덧붙인다
-        let egress_lines = read_logs(input, &redactor, &input.edge_service, 200, cancel).await;
-        let egress = egress_audit_excerpt(&egress_lines, 5.0);
-        if !egress.is_empty() {
-            reason = format!("{reason}\negress 최근 기록:\n{}", egress.join("\n"));
-        }
+    if crashed && should_retry_transient_crash(input.attempt, &excerpt) {
+        let joined = excerpt.join(" / ");
+        return AwaitOutcome::Recreate { reason: if joined.is_empty() { reason } else { joined } };
+    }
+    if !excerpt.is_empty() {
+        reason = format!("{reason}\n앱 로그 마지막 줄:\n{}", excerpt.join("\n"));
+    }
+    // edge의 egress 감사 로그도 같이 본다(#411). 실행이 끝나 컨테이너가 지워지면 사라지므로 실패 바로 그 순간에 덧붙인다
+    let egress_lines = read_logs(input, &redactor, &input.edge_service, 200, cancel).await;
+    // 시간이 지난 실패는 앱이 떠 있어 사용자가 멈추기 쉽다. 여기서도 취소가 이긴다
+    if cancel.is_cancelled() {
+        return AwaitOutcome::Aborted { at_top: true };
+    }
+    let egress = egress_audit_excerpt(&egress_lines, 5.0);
+    if !egress.is_empty() {
+        reason = format!("{reason}\negress 최근 기록:\n{}", egress.join("\n"));
     }
     AwaitOutcome::Failed { reason, history }
 }
@@ -922,7 +924,7 @@ mod tests {
     async fn 기대와_다른_상태_코드는_통과가_아니고_시간이_지나면_실패다() {
         let (port, _) = server(b"HTTP/1.1 503 Service Unavailable\r\n\r\n").await;
         let fake = Fake::new();
-        fake.set("other", &port_output(port)).set("ps", STATE_RUNNING);
+        fake.set("other.1", &port_output(port)).set("ps", STATE_RUNNING);
         let (outcome, events) = run(&ready_input(&fake, Some(check("/", 200.0)))).await;
         let AwaitOutcome::Failed { reason, history } = outcome else { panic!("{outcome:?}") };
         assert_eq!(reason, "1초 안에 준비되지 않았습니다 (마지막 확인: HTTP 503, 컨테이너 running)");
@@ -936,7 +938,7 @@ mod tests {
         let (port, _) = server(b"HTTP/1.1 200 OK\r\n\r\n").await;
         for garbled in ["not json at all", "", "{\"Service\":\"api\"}\n", "{\"Service\":\"api\",\"State\":\"weird\"}\n"] {
             let fake = Fake::new();
-            fake.set("other", &port_output(port)).set("ps", garbled);
+            fake.set("other.1", &port_output(port)).set("ps", garbled);
             let mut input = ready_input(&fake, Some(check("/", 200.0)));
             input.ready.as_mut().unwrap().timeout_ms = 100.0;
             let (outcome, events) = run(&input).await;
@@ -968,7 +970,7 @@ mod tests {
         let reason = on_released_port(
             |port| async move {
                 let fake = Fake::new();
-                fake.set("other", &port_output(port)).set("ps", STATE_RUNNING);
+                fake.set("other.1", &port_output(port)).set("ps", STATE_RUNNING);
                 let mut input = ready_input(&fake, Some(check("/", 200.0)));
                 input.ready.as_mut().unwrap().timeout_ms = 100.0;
                 let AwaitOutcome::Failed { reason, .. } = run(&input).await.0 else { panic!() };
@@ -1000,6 +1002,36 @@ mod tests {
         let logs: Vec<String> = fake.calls().into_iter().filter(|call| call.contains(" logs ")).collect();
         assert!(logs[0].ends_with("logs --no-color --timestamps --tail 60 api"), "{logs:?}");
         assert!(logs[1].ends_with("logs --no-color --timestamps --tail 200 edge"), "{logs:?}");
+    }
+
+    #[tokio::test]
+    async fn 시간이_지나_실패해도_앱_로그와_egress_기록이_이유에_붙는다() {
+        let (port, _) = server(b"HTTP/1.1 503 X\r\n\r\n").await;
+        let fake = Fake::new();
+        fake.set("other.1", &port_output(port)).set("ps", STATE_RUNNING);
+        fake.hook("other", 2, "printf 'web-1  | 2026-01-01T00:00:00Z Progress: resolved 10\\nweb-1  | 2026-01-01T00:00:01Z Error: bad token SECRETVALUE1\\n'; exit 0");
+        fake.hook("other", 3, "printf 'edge-1  | 2026-01-01T00:00:00.123456789Z {\"edge\":\"egress\",\"decision\":\"deny\",\"host\":\"x.com\",\"reason\":\"not allowed\"}\\n'; exit 0");
+        let mut input = ready_input(&fake, Some(check("/", 200.0)));
+        input.ready.as_mut().unwrap().timeout_ms = 100.0;
+        input.secrets = vec![("TOKEN".into(), "SECRETVALUE1".into())];
+        let AwaitOutcome::Failed { reason, .. } = run(&input).await.0 else { panic!() };
+        let (head, rest) = reason.split_once('\n').unwrap_or((&reason, ""));
+        assert_eq!(head, "0초 안에 준비되지 않았습니다 (마지막 확인: HTTP 503, 컨테이너 running)");
+        assert!(rest.starts_with("앱 로그 마지막 줄:\nError: bad token "), "{reason}");
+        assert!(rest.ends_with("\negress 최근 기록:\nx.com: not allowed"), "{reason}");
+        assert!(!reason.contains("SECRETVALUE1"), "{reason}");
+    }
+
+    #[tokio::test]
+    async fn 시간이_지나_실패한_것은_로그에_일시_오류가_있어도_다시_만들지_않는다() {
+        let (port, _) = server(b"HTTP/1.1 503 X\r\n\r\n").await;
+        let fake = Fake::new();
+        fake.set("other.1", &port_output(port)).set("ps", STATE_RUNNING);
+        fake.hook("other", 2, "printf 'api-1  | 2026-01-01T00:00:01Z Error: spawn ETXTBSY\\n'; exit 0");
+        let mut input = ready_input(&fake, Some(check("/", 200.0)));
+        input.ready.as_mut().unwrap().timeout_ms = 100.0;
+        let AwaitOutcome::Failed { reason, .. } = run(&input).await.0 else { panic!() };
+        assert!(reason.contains("앱 로그 마지막 줄:\nError: spawn ETXTBSY"), "{reason}");
     }
 
     #[tokio::test]
@@ -1351,6 +1383,30 @@ mod tests {
         let outcome = within(await_ready_once(&input, &cancel, &on_probe)).await;
         assert_eq!(outcome, AwaitOutcome::Aborted { at_top: true });
         assert!(started.elapsed() < Duration::from_millis(2500), "{:?}", started.elapsed());
+    }
+
+    #[tokio::test]
+    async fn 시간이_지난_뒤_로그를_읽다_취소해도_준비_실패가_아니라_취소다() {
+        let (port, _) = server(b"HTTP/1.1 503 X\r\n\r\n").await;
+        // 앱 로그(2번째 호출)를 읽다, egress 기록(3번째 호출)을 읽다
+        for stuck in [2, 3] {
+            let fake = Fake::new();
+            fake.set("other.1", &port_output(port)).set("ps", STATE_RUNNING);
+            let reached = fake.dir.path().join("reached");
+            fake.hook("other", stuck, &format!("touch '{}'; sleep 3", reached.display()));
+            let mut input = ready_input(&fake, Some(check("/", 200.0)));
+            input.ready.as_mut().unwrap().timeout_ms = 100.0;
+            let cancel = Arc::new(Cancel::default());
+            let trigger = cancel.clone();
+            tokio::spawn(async move {
+                while !reached.exists() {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+                trigger.cancel();
+            });
+            let (_, on_probe) = collector();
+            assert_eq!(within(await_ready_once(&input, &cancel, &on_probe)).await, AwaitOutcome::Aborted { at_top: true }, "{stuck}번째 호출");
+        }
     }
 
     #[tokio::test]
