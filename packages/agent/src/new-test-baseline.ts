@@ -39,9 +39,13 @@ const MAX_PACKAGE_JSON_BYTES = 1_000_000;
 const REPORT_BOUNDARY = '@@@b-studio-test-report@@@';
 
 /**
- * 복사본 안에서 시험을 돌리고 보고서를 표준 출력으로 낸다. 인자: 초 상한, 실행기, 서비스 폴더, 시험 명령.
+ * 복사본 안에서 시험을 돌리고 보고서를 표준 출력으로 낸다. 인자: 복사 시간까지 합친 초 상한, 실행기, 서비스 폴더, 시험 명령.
  * 보고서는 복사본 안에만 둔다(`/tmp`의 고정 경로에 쓰면 게이트 뒤의 보고서 수거가 변경 전 결과를 체크포인트의 근거로 가져간다).
  * 복사해 온 옛 보고서는 먼저 지우되, 그 폴더가 링크면 링크 너머(작업 폴더일 수 있다)를 지우지 않고 멈춘다.
+ *
+ * 시험이 띄운 프로세스는 시험이 어떻게 끝났든 모두 끝낸다(`sweep`). busybox `timeout`은 직접 띄운 하나만, coreutils는 새 세션으로 옮기지 않은 것만 끊어
+ * 나머지가 서비스 컨테이너에 남는다. 우리가 띄운 것인지는 물려받은 환경 변수로 가린다. 값이 `mktemp` 폴더의 경로라 다른 프로세스와 겹치지 않는다.
+ * `TERM`은 무시할 수 있어 처음부터 `KILL`을 보낸다. 상한에 닿아 끊긴 것(137)은 메모리가 모자라 끊긴 것과 걸린 시간으로 가려 124로 낸다.
  */
 const RUN_SCRIPT = [
   'set -u',
@@ -55,12 +59,30 @@ const RUN_SCRIPT = [
   '  if [ -L "$d" ] || [ -L "$d/test-results" ] || [ -L "$d/surefire-reports" ]; then exit 74; fi',
   'done',
   'rm -rf build/test-results target/surefire-reports || exit 70',
+  'sweep() {',
+  '  [ -r /proc/self/environ ] || return 0',
+  '  for round in 1 2 3 4 5; do',
+  '    found=',
+  '    for p in /proc/[0-9]*; do',
+  `      { tr '\\0' '\\n' < "$p/environ" | grep -qxF "JANGSEUNG_NEW_TEST_RUN=$R"; } 2>/dev/null || continue`,
+  '      found=1',
+  '      kill -KILL "${p#/proc/}" 2>/dev/null',
+  '    done',
+  '    [ -n "$found" ] || return 0',
+  '  done',
+  '}',
   'case $kind in',
   '  vitest|jest) set -- "$@" "--outputFile=$R" ;;',
   '  pytest) set -- "$@" "--junitxml=$R" ;;',
   'esac',
-  'if command -v timeout >/dev/null 2>&1; then timeout "$limit" "$@" >/dev/null 2>&1; else "$@" >/dev/null 2>&1; fi',
+  // 큰 `node_modules`는 복사만 1분이 넘는다. 남은 시간이 없으면 시작하지 않는다(부른 쪽이 이미 떠나 아무도 읽지 않는다)
+  'started=$(date +%s)',
+  'limit=$((limit - (started - JANGSEUNG_NEW_TEST_STARTED)))',
+  '[ "$limit" -gt 0 ] || exit 124',
+  'if command -v timeout >/dev/null 2>&1; then JANGSEUNG_NEW_TEST_RUN="$R" timeout -s KILL "$limit" "$@" >/dev/null 2>&1; else JANGSEUNG_NEW_TEST_RUN="$R" "$@" >/dev/null 2>&1; fi',
   'rc=$?',
+  'if [ "$rc" = 137 ] && [ "$(($(date +%s) - started))" -ge "$limit" ]; then rc=124; fi',
+  'sweep',
   'case $kind in',
   '  gradle) set -- build/test-results/test/*.xml ;;',
   '  maven) set -- target/surefire-reports/*.xml ;;',
@@ -69,6 +91,9 @@ const RUN_SCRIPT = [
   `for f in "$@"; do [ -f "$f" ] && { echo '${REPORT_BOUNDARY}'"$f"; cat "$f"; echo; }; done`,
   'exit "$rc"',
 ].join('\n');
+
+/** 변경 전 나무를 만드는 스크립트에 시작 시각을 남긴다. 호스트의 시계는 컨테이너의 것과 어긋날 수 있어 컨테이너 안에서 읽는다 */
+const withStart = (script: string): string => script.replace('set -u\n', () => 'set -u\nexport JANGSEUNG_NEW_TEST_STARTED=$(date +%s)\n');
 
 /** 선언한 명령이 그 실행기의 시험을 돌리는 것으로 보이는지. `pnpm lint` 같은 명령이면 시험 단계가 이 파일을 돌렸다고 볼 수 없다 */
 function runsTests(command: readonly string[], runner: Runner): boolean {
@@ -89,7 +114,8 @@ function commandFor(runner: Runner, files: readonly string[], wrapper: boolean):
   const args = files.map((file) => (file.startsWith('-') ? `./${file}` : file));
   if (runner === 'vitest') return ['npx', 'vitest', 'run', '--reporter=json', ...args];
   if (runner === 'jest') return ['npx', 'jest', '--json', '--runTestsByPath', ...args];
-  if (runner === 'pytest') return ['pytest', ...args];
+  // 읽지 못한 파일(새로 만든 함수를 import함)이 하나라도 있으면 pytest는 나머지도 돌리지 않는다
+  if (runner === 'pytest') return ['pytest', '--continue-on-collection-errors', ...args];
   const classes = files.map(jvmClassName);
   if (classes.some((name) => name === undefined)) return undefined;
   // `clean`: 복사본에 남은 이번 변경의 클래스 파일로 시험이 통과하지 않게 처음부터 다시 만든다
@@ -110,10 +136,15 @@ function belongsTo(testCase: ParsedTestCase, runner: Runner, file: string): bool
 }
 
 /** 단언 실패로 확실히 읽히는 모양만. 그 밖의 오류(import·컴파일·타입 오류 등)는 이번 변경을 확인했다고 말하지 않는다 */
-const ASSERTION = /^(?:[\w$.]*(?:AssertionError|AssertionFailedError|ComparisonFailure)\b|(?:Error: )?expect\(|Error: Snapshot |assert[\s(]|Failed: DID NOT |org\.mockito\.exceptions\.verification\.)/;
+const ASSERTION = /^(?:[\w$.]*(?:AssertionError|AssertionFailedError|ComparisonFailure)\b|(?:Error: )?expect\(|Error: Snapshot |assert(?:\.\w+)?[\s(]|Failed: DID NOT |org\.mockito\.exceptions\.verification\.)/;
+/** 단언처럼 적히지만 견주지도 못한 것: 변경 전에 없던 함수를 `expect(없음).toThrow()`에 넘기는 식이다. 앞은 Jest, 뒤 셋은 Vitest */
+const MISUSED_MATCHER = /^Matcher error: |^AssertionError: (?:expected (?:undefined|null) to be a function|Target cannot be null or undefined|the given combination of arguments \()/m;
 
 export function isAssertionFailure(testCase: ParsedTestCase): boolean {
-  return [testCase.result.failureMessage, testCase.result.stack?.[0]].some((text) => text !== undefined && ASSERTION.test(text.trim()));
+  const { failureMessage = '', stack = [] } = testCase.result;
+  if (MISUSED_MATCHER.test([failureMessage, ...stack].join('\n'))) return false;
+  // Surefire는 스택을 CDATA로 싸고, 예외 이름은 그 첫 줄에만 있다
+  return [failureMessage, (stack[0] ?? '').replace('<![CDATA[', '')].some((text) => ASSERTION.test(text.trim()));
 }
 
 export function judgeFile(cases: readonly ParsedTestCase[]): { verdict: 'fails_before' | 'passes_before' } | { verdict: 'unknown'; reason: NewTestReason } {
@@ -224,7 +255,7 @@ export async function checkNewTests(input: NewTestInput): Promise<NewTestBaselin
         continue;
       }
       const limit = Math.max(1, Math.floor(((timeoutMs - (Date.now() - started)) * 0.9) / 1000));
-      const output = await sandbox.exec(target.name, ['sh', '-c', tree.script, 'sh', 'sh', '-c', RUN_SCRIPT, 'sh', String(limit), runner, tree.serviceDir, ...command], {
+      const output = await sandbox.exec(target.name, ['sh', '-c', withStart(tree.script), 'sh', 'sh', '-c', RUN_SCRIPT, 'sh', String(limit), runner, tree.serviceDir, ...command], {
         signal: combined,
         input: baselineInput(tree.files),
       });
@@ -233,8 +264,7 @@ export async function checkNewTests(input: NewTestInput): Promise<NewTestBaselin
         continue;
       }
       const cases = casesOf(runner, output.stdout.slice(BASELINE_READY_MARK.length + 1));
-      // `timeout`이 끊으면 124(coreutils) 또는 143(busybox)이다
-      const timedOut = output.exitCode === 124 || output.exitCode === 143;
+      const timedOut = output.exitCode === 124;
       inside.forEach((file, index) => {
         const judged = judgeFile(cases.filter((entry) => belongsTo(entry, runner, local[index]!)));
         results.push({ path: file, service: target.name, ...(timedOut && judged.verdict === 'unknown' ? { verdict: 'unknown', reason: 'timeout' } : judged) });
