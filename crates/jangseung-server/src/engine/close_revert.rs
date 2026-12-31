@@ -573,7 +573,7 @@ impl EngineRevertEffects {
         let mut repo = self.repo();
         repo.hook = repo.hook.take().map(|hook| with_spec_guard(hook, expected, stamp));
         let input = super::checkpoint_commit::call_input(&repo, extra);
-        answer_value(op, &run(op, &input.to_string(), repo.hook.clone()).await)
+        answer_value(op, &run(op, &input.to_string(), repo.hook.clone(), repo.env.clone()).await)
     }
 
     /// 문서 지키기의 커밋(`commit_docs`의 본체). `expected`는 시크릿 선언을 읽기 전에 잡은 studio.yaml의 지문이다(`spec_basis`, #1879)
@@ -622,7 +622,7 @@ impl EngineRevertEffects {
     pub(super) async fn call(&self, op: &str, extra: Value) -> Result<Value, String> {
         let repo = self.repo();
         let input = super::checkpoint_commit::call_input(&repo, extra);
-        answer_value(op, &run(op, &input.to_string(), repo.hook.clone()).await)
+        answer_value(op, &run(op, &input.to_string(), repo.hook.clone(), repo.env.clone()).await)
     }
 
     /// 사용자 폴더를 git으로 건드리기 전에 그 자리가 만들 때의 폴더인지 본다(내 폴더 방식만, 작업 복사본 방식은 늘 통과). **막는 쪽**이다(`LiveBoot::local_folder_unchanged`)

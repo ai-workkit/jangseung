@@ -378,14 +378,14 @@ pub async fn commit_checkpoint_with(
             "hasBeforeCommit": before_commit,
         }),
     );
-    let answer = run("commit", &request.to_string(), repo.hook.clone()).await;
+    let answer = run("commit", &request.to_string(), repo.hook.clone(), repo.env.clone()).await;
     let value = parse_answer("commit", &answer).map_err(with_landed)?;
     if value.is_null() {
         // 남길 변경이 없다. 추적한 파일은 그대로였지만 생성 파일만 바뀐 성공한 실행도 그 내용을 마지막 체크포인트 곁에 남긴다
         let refreshed = !excluded_changed.is_empty();
         if refreshed {
             let request = call_input(&repo, json!({ "sha": input.head, "expected": pair_array(&expect_excluded) }));
-            let answer = run("refreshExcludedSnapshot", &request.to_string(), repo.hook.clone()).await;
+            let answer = run("refreshExcludedSnapshot", &request.to_string(), repo.hook.clone(), repo.env.clone()).await;
             parse_answer("refreshExcludedSnapshot", &answer).map_err(with_landed)?;
         }
         no_change_guard(landed_sha())?;

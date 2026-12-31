@@ -845,7 +845,7 @@ async fn 서버_환경의_작성자로_만든_체크포인트도_통과_기록�
     git(&["add", "other.txt"]);
     let made = git(&["-c", "user.name=agent", "-c", "user.email=agent@example.invalid", "commit", "-q", "-m", "직접 만든 커밋\n\nWorkflow-Passed: implement"]);
     assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
-    let head = jangseung_io::checkpoint_remote::run("checkpoint", &serde_json::json!({ "root": dir.to_str().unwrap(), "gitBin": "git", "ref": "HEAD", "authorEmail": "b-studio@example.invalid" }).to_string(), None).await;
+    let head = jangseung_io::checkpoint_remote::run("checkpoint", &serde_json::json!({ "root": dir.to_str().unwrap(), "gitBin": "git", "ref": "HEAD", "authorEmail": "b-studio@example.invalid" }).to_string(), None, jangseung_io::checkpoint_remote::ProcessEnv::read()).await;
     assert!(head.contains("직접 만든 커밋") && !head.contains("passedStages"), "다른 작성자의 트레일러를 믿으면 안 됩니다: {head}");
     stop(&engine, &session.id).await;
 }

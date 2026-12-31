@@ -25,6 +25,7 @@ use serde_json::{json, Map, Value};
 use tokio::sync::Semaphore;
 
 use crate::checkpoint_remote::parse_iso_ms;
+use crate::checkpoint_remote::ProcessEnv;
 use crate::merge_preview::{MergePreview, Side};
 
 pub type BoxFut<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
@@ -278,7 +279,7 @@ pub struct GitReplay {
 
 impl Replay for GitReplay {
     fn replay<'a>(&'a self, a: Side<'a>, b: Side<'a>) -> BoxFut<'a, ReplayResult> {
-        Box::pin(async move { crate::merge_preview::merge_preview(&self.git_bin, &a, &b, self.timeout_ms).await })
+        Box::pin(async move { crate::merge_preview::merge_preview(&ProcessEnv::read(), &self.git_bin, &a, &b, self.timeout_ms).await })
     }
 }
 

@@ -13,7 +13,7 @@ use std::sync::Once;
 use base64::Engine;
 use jangseung_io::change_size::{change_size_notice, change_size_view, clean_draft_text, measure_change_size, strip_escapes, ChangeSize, ChangeSizeView};
 use jangseung_io::checkpoint_changes::change_numstat;
-use jangseung_io::checkpoint_remote::Repo;
+use jangseung_io::checkpoint_remote::{ProcessEnv, Repo};
 use serde_json::{json, Value};
 
 const VECTORS: &str = include_str!("vectors/change-size-vectors.json");
@@ -61,7 +61,7 @@ fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
 }
 
 fn repo_at(root: &Path) -> Repo {
-    Repo { root: root.to_str().unwrap().to_owned(), git_bin: "git".to_owned(), git_dir: None, start: None, subdir: None, hook: None, author_email: None, author_name: None, has_excluded_files: false }
+    Repo { root: root.to_str().unwrap().to_owned(), git_bin: "git".to_owned(), git_dir: None, start: None, subdir: None, hook: None, author_email: None, author_name: None, has_excluded_files: false, env: ProcessEnv::read() }
 }
 
 fn size_json(size: &Option<ChangeSize>) -> Value {

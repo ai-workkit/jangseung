@@ -17,7 +17,7 @@ use jangseung_guard::js;
 use jangseung_guard::test_weakening::Change;
 use jangseung_io::checkpoint_changes::{baseline_from_checkpoints, pending_changes, pending_test_changes, BaselineSnapshot, PendingChange};
 use jangseung_io::checkpoint_clone::{init_checkpoint, Author};
-use jangseung_io::checkpoint_remote::{Fail, Hook, Repo};
+use jangseung_io::checkpoint_remote::{Fail, Hook, ProcessEnv, Repo};
 use serde_json::{json, Value};
 
 /// 임시 폴더(`b-studio-test-diff-*`, `b-studio-index-flag-*`)가 남았는지 세는 시험이 다른 시험의 임시 폴더를 남은 것으로 세지 않게 모든 시험이 차례로 돈다
@@ -98,6 +98,7 @@ fn repo_at(root: &Path, excluded: Option<Vec<String>>) -> Repo {
         author_email: Some(encode_reserved(&author.email)),
         author_name: Some(encode_reserved(&author.name)),
         has_excluded_files: excluded.is_some(),
+        env: ProcessEnv::read(),
     }
 }
 

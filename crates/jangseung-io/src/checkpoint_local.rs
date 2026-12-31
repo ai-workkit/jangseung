@@ -1571,6 +1571,7 @@ impl Repo {
             author_email: self.author_email.clone(),
             author_name: self.author_name.clone(),
             has_excluded_files: self.has_excluded_files,
+            env: self.env.clone(),
         }
     }
 }
@@ -1758,7 +1759,7 @@ impl Repo {
         };
         let full = cat(vec![crate::checkpoint_remote::GIT_HARDENING.iter().map(|arg| (*arg).to_owned()).collect(), g!["-C", &self.root], location, g!["check-ignore", "-z", "--stdin"]]);
         let input = paths.join("\0");
-        let env = crate::checkpoint_remote::git_env();
+        let env = self.env.git();
         let out = crate::process_bytes::run_command_bytes(
             &self.git_bin,
             &full,
@@ -1959,6 +1960,7 @@ mod tests {
             author_email: Some("t@e".into()),
             author_name: Some("t".into()),
             has_excluded_files: false,
+            env: crate::checkpoint_remote::ProcessEnv::read(),
         }
     }
 

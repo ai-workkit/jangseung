@@ -134,7 +134,7 @@ pub async fn pending_test_changes(repo: &mut Repo) -> Res<Vec<Change>> {
     // 표시가 걸린 경로에 스테이징된 변경이 있으면 진짜 커밋이 담을 내용을 임시 인덱스가 읽지 못한다(`add -A`가 표시가 걸린 경로를 읽지 않는다)
     assert_flagged_index_matches_head(repo).await?;
     // 이 함수가 끝나면(오류·취소·패닉 포함) `scratch`가 놓이며 임시 폴더를 지운다
-    let scratch = Scratch::make_with(TEST_DIFF_PREFIX).map_err(io_fail)?;
+    let scratch = Scratch::make_with(repo.env.temp_dir(), TEST_DIFF_PREFIX).map_err(io_fail)?;
     let real_objects = node_path::resolve(&repo.root, &[js::trim(&dec(&repo.git(g!["rev-parse", "--git-path", "objects"]).await?))]);
     let objects_dir = scratch.path.join("objects");
     std::fs::create_dir(&objects_dir).map_err(io_fail)?;
@@ -426,7 +426,7 @@ mod tests {
     fn 임시_폴더를_놓으면_안의_링크는_따라가지_않고_링크만_지운다() {
         let outside = tempfile::tempdir().unwrap();
         std::fs::write(outside.path().join("keep.txt"), "keep").unwrap();
-        let scratch = Scratch::make_with("b-studio-test-diff-unit-").unwrap();
+        let scratch = Scratch::make_with(&std::env::temp_dir(), "b-studio-test-diff-unit-").unwrap();
         let path = scratch.path.clone();
         std::os::unix::fs::symlink(outside.path(), path.join("link-to-dir")).unwrap();
         std::os::unix::fs::symlink(outside.path().join("keep.txt"), path.join("link-to-file")).unwrap();

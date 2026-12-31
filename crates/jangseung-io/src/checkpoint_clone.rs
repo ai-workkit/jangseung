@@ -15,7 +15,7 @@ use jangseung_guard::js;
 use jangseung_guard::node_path;
 use serde_json::{json, Value};
 
-use crate::checkpoint_remote::{exec_git, Fail, Hook, Repo, Res};
+use crate::checkpoint_remote::{exec_git, Fail, Hook, ProcessEnv, Repo, Res};
 
 const CLONE_TIMEOUT_MS: u64 = 300_000;
 
@@ -81,6 +81,7 @@ fn repo(git_bin: &str, root: &str, git_dir: Option<&str>, author: &Author, has_e
         author_email: Some(cg::encode_reserved(&author.email)),
         author_name: Some(cg::encode_reserved(&author.name)),
         has_excluded_files,
+        env: ProcessEnv::read(),
     }
 }
 
@@ -139,6 +140,7 @@ pub struct CloneOptions<'a> {
 /// 순서: 원본 확인 → 브랜치 이름 확인 → 복제 → origin 주소 → 브랜치 만들기 → `configure` → 시작 체크포인트와 메타(start·base·branch·subdir)
 pub async fn clone_source(source: &str, root: &str, options: &CloneOptions<'_>, hook: Option<Hook>) -> Res<Cloned> {
     let git_bin = options.git_bin;
+    let env = ProcessEnv::read();
     let Some(info) = inspect_source(git_bin, source, options.allow_subfolder).await? else {
         return checkpoint_error(if options.allow_subfolder {
             "커밋이 있는 Git 저장소 안의 폴더만 세션 브랜치로 시작할 수 있습니다"
@@ -146,12 +148,12 @@ pub async fn clone_source(source: &str, root: &str, options: &CloneOptions<'_>, 
             "커밋이 있는 Git 저장소의 루트 폴더만 세션 브랜치로 시작할 수 있습니다"
         });
     };
-    if exec_git(git_bin, vec!["check-ref-format".into(), "--branch".into(), options.branch.to_owned()], None, &[]).await.is_err() {
+    if exec_git(&env, git_bin, vec!["check-ref-format".into(), "--branch".into(), options.branch.to_owned()], None, &[]).await.is_err() {
         return checkpoint_error(format!("브랜치 이름이 올바르지 않습니다: {}", options.branch));
     }
     // 모노레포 하위 폴더도 저장소 전체를 복제한다. compose 빌드가 공용 패키지처럼 프로젝트 밖 폴더를 쓸 수 있기 때문이다
     let real_source = resolve_real(source).await;
-    let toplevel_out = exec_git(git_bin, vec!["-C".into(), real_source, "rev-parse".into(), "--show-toplevel".into()], None, &[]).await?;
+    let toplevel_out = exec_git(&env, git_bin, vec!["-C".into(), real_source, "rev-parse".into(), "--show-toplevel".into()], None, &[]).await?;
     let toplevel = js::trim(&String::from_utf8_lossy(&toplevel_out)).to_owned();
     let root = node_path::resolve(&cwd(), &[root]);
     let parent = node_path::dirname(&root);
@@ -159,6 +161,7 @@ pub async fn clone_source(source: &str, root: &str, options: &CloneOptions<'_>, 
         return Err(Fail::Io(format!("{error}")));
     }
     exec_git(
+        &env,
         git_bin,
         vec!["clone".into(), "--quiet".into(), "--branch".into(), dec(&info.base), "--".into(), resolve_real(&toplevel).await, root.clone()],
         Some(CLONE_TIMEOUT_MS),
@@ -169,7 +172,7 @@ pub async fn clone_source(source: &str, root: &str, options: &CloneOptions<'_>, 
     let mut store = repo(git_bin, &root, None, options.author, options.has_excluded_files, hook);
     if let Some(origin) = &info.origin_url {
         // `Repo::git`은 `remote`를 원격에 닿는 명령으로 막는다. `set-url`은 주소를 적을 뿐이라 `exec_git`으로 직접 부른다(옛 TS와 같다)
-        exec_git(git_bin, vec!["-C".into(), root.clone(), "remote".into(), "set-url".into(), "origin".into(), dec(origin)], None, &[]).await?;
+        exec_git(&env, git_bin, vec!["-C".into(), root.clone(), "remote".into(), "set-url".into(), "origin".into(), dec(origin)], None, &[]).await?;
     }
     store.git(vec!["checkout".into(), "-q".into(), "-b".into(), cg::encode_reserved(options.branch)]).await?;
     run_local(&mut store, "configure", json!({})).await?;

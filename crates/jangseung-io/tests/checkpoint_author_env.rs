@@ -6,7 +6,7 @@
 use std::path::Path;
 use std::process::Command;
 
-use jangseung_io::checkpoint_remote::run;
+use jangseung_io::checkpoint_remote::{run, ProcessEnv};
 use serde_json::{json, Value};
 
 const EMAIL: &str = "checkpoints@b-studio.local";
@@ -24,7 +24,7 @@ async fn call(root: &Path, op: &str, extra: Value) -> Value {
     for (key, value) in extra.as_object().unwrap() {
         input[key] = value.clone();
     }
-    let answer: Value = serde_json::from_str(&run(op, &input.to_string(), None).await).unwrap();
+    let answer: Value = serde_json::from_str(&run(op, &input.to_string(), None, ProcessEnv::read()).await).unwrap();
     assert_eq!(answer["ok"], json!(true), "{op}: {answer}");
     answer["value"].clone()
 }
