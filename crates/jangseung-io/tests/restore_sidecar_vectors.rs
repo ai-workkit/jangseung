@@ -17,7 +17,7 @@ use base64::Engine;
 use jangseung_guard::checkpoint_git::encode_reserved;
 use jangseung_io::checkpoint_clone::{init_checkpoint, Author};
 use jangseung_io::checkpoint_local::restore_remembered_head_with_sidecar;
-use jangseung_io::checkpoint_remote::{Fail, Hook, Remembered, Repo};
+use jangseung_io::checkpoint_remote::{Fail, Hook, ProcessEnv, Remembered, Repo};
 use serde_json::{json, Value};
 
 const VECTORS: &str = include_str!("vectors/restore-sidecar-vectors.json");
@@ -97,6 +97,7 @@ fn repo_at(root: &Path, excluded: Option<Vec<String>>, hook: Option<Hook>, git_b
         author_email: Some(encode_reserved(&author.email)),
         author_name: Some(encode_reserved(&author.name)),
         has_excluded_files: excluded.is_some(),
+        env: ProcessEnv::read(),
     }
 }
 

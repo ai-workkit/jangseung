@@ -309,7 +309,7 @@ pub(crate) async fn assert_no_hidden_index_changes(repo: &mut Repo) -> Res<()> {
         }
     }
     if !present.is_empty() {
-        let scratch = Scratch::make().map_err(|error| Fail::Io(format!("{error}")))?;
+        let scratch = Scratch::make(repo.env.temp_dir()).map_err(|error| Fail::Io(format!("{error}")))?;
         let objects = scratch.path.join("objects");
         std::fs::create_dir(&objects).map_err(|error| Fail::Io(format!("{error}")))?;
         let real_objects = node_path::resolve(&repo.root, &[js::trim(&dec(&repo.git(g!["rev-parse", "--git-path", "objects"]).await?))]);
@@ -352,16 +352,16 @@ pub(crate) struct Scratch {
 }
 
 impl Scratch {
-    fn make() -> std::io::Result<Self> {
-        Self::make_with(SCRATCH_PREFIX)
+    fn make(base: &Path) -> std::io::Result<Self> {
+        Self::make_with(base, SCRATCH_PREFIX)
     }
 
-    /// 이름 머리를 정해 만든다(`pending_test_changes`는 Node와 같은 `b-studio-test-diff-`를 쓴다)
-    pub(crate) fn make_with(prefix: &str) -> std::io::Result<Self> {
+    /// `base`(프로세스의 임시 폴더) 아래에 이름 머리를 정해 만든다(`pending_test_changes`는 Node와 같은 `b-studio-test-diff-`를 쓴다)
+    pub(crate) fn make_with(base: &Path, prefix: &str) -> std::io::Result<Self> {
         static COUNTER: AtomicU64 = AtomicU64::new(0);
         let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
         for _ in 0..100 {
-            let path = std::env::temp_dir().join(format!("{prefix}{}-{nanos:x}-{}", std::process::id(), COUNTER.fetch_add(1, Ordering::Relaxed)));
+            let path = base.join(format!("{prefix}{}-{nanos:x}-{}", std::process::id(), COUNTER.fetch_add(1, Ordering::Relaxed)));
             match std::fs::create_dir(&path) {
                 Ok(()) => return Ok(Self { path }),
                 Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,

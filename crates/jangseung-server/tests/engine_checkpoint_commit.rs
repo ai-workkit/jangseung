@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex};
 use common::workdir_shape::{git, world_home};
 use jangseung_io::checkpoint_clone::{init_checkpoint, Author};
 use jangseung_io::checkpoint_pending::staged_fingerprints;
-use jangseung_io::checkpoint_remote::{Hook, Repo};
+use jangseung_io::checkpoint_remote::{Hook, ProcessEnv, Repo};
 use jangseung_server::engine::checkpoint_commit::{
     commit_checkpoint, commit_subject, conventional_commits, split_expected, CommitFacts, CommitFailure, CommitInput, CommitOutcome, OtherFailure,
 };
@@ -79,6 +79,7 @@ impl Rig {
             author_email: Some(jangseung_guard::checkpoint_git::encode_reserved(&author.email)),
             author_name: Some(jangseung_guard::checkpoint_git::encode_reserved(&author.name)),
             has_excluded_files: true,
+            env: ProcessEnv::read(),
         }
     }
 

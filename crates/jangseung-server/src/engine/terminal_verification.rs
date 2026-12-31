@@ -43,7 +43,7 @@ use jangseung_guard::requirements::REQUIREMENTS_FILE;
 use jangseung_io::change_tracker::{ChangeTracker, Fingerprinter, PendingFiles, TrackerOptions};
 use jangseung_io::checkpoint_clone::Author;
 use jangseung_io::checkpoint_pending::{pending_excluded_files, pending_files, staged_fingerprints};
-use jangseung_io::checkpoint_remote::Repo;
+use jangseung_io::checkpoint_remote::{ProcessEnv, Repo};
 use jangseung_io::container_verify::Cancel;
 use jangseung_io::gate_state::{Gate, GateOptions};
 use jangseung_io::workspace_state::{OutsideSyncSource, Workspace};
@@ -325,6 +325,7 @@ pub fn session_repo(state_dir: &str, author: &Author) -> Repo {
         author_email: Some(jangseung_guard::checkpoint_git::encode_reserved(&author.email)),
         author_name: Some(jangseung_guard::checkpoint_git::encode_reserved(&author.name)),
         has_excluded_files: true,
+        env: ProcessEnv::read(),
     }
 }
 
@@ -341,6 +342,7 @@ pub fn local_session_repo(work_dir: &str, state_dir: &str, author: &Author) -> R
         author_email: Some(jangseung_guard::checkpoint_git::encode_reserved(&author.email)),
         author_name: Some(jangseung_guard::checkpoint_git::encode_reserved(&author.name)),
         has_excluded_files: false,
+        env: ProcessEnv::read(),
     }
 }
 
@@ -477,7 +479,7 @@ impl VerificationDeps for EngineVerificationDeps {
                 return Err("마지막 체크포인트의 sha 모양을 알 수 없습니다".to_owned());
             }
             let input = json!({ "root": self.boot.state_dir(), "gitBin": "git", "file": REQUIREMENTS_FILE, "ref": sha });
-            let answer = jangseung_io::checkpoint_remote::run("blobAt", &input.to_string(), None).await;
+            let answer = jangseung_io::checkpoint_remote::run("blobAt", &input.to_string(), None, ProcessEnv::read()).await;
             requirements_from_answer(&answer)
         })
     }

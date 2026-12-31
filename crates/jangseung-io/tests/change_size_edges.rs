@@ -9,10 +9,10 @@ use std::time::{Duration, Instant};
 
 use jangseung_io::change_size::{change_size_notice, change_size_view, describe_file, measure_change_size, ChangeSize};
 use jangseung_io::checkpoint_changes::{change_numstat, change_numstat_within};
-use jangseung_io::checkpoint_remote::{Fail, Repo};
+use jangseung_io::checkpoint_remote::{Fail, ProcessEnv, Repo};
 
 fn repo_at(root: &Path, git_bin: &str) -> Repo {
-    Repo { root: root.to_str().unwrap().to_owned(), git_bin: git_bin.to_owned(), git_dir: None, start: None, subdir: None, hook: None, author_email: None, author_name: None, has_excluded_files: false }
+    Repo { root: root.to_str().unwrap().to_owned(), git_bin: git_bin.to_owned(), git_dir: None, start: None, subdir: None, hook: None, author_email: None, author_name: None, has_excluded_files: false, env: ProcessEnv::read() }
 }
 
 fn run(dir: &Path, args: &[&str]) -> String {

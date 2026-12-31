@@ -22,7 +22,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use crate::checkpoint_remote::{git_env, GIT_HARDENING};
+use crate::checkpoint_remote::{ProcessEnv, GIT_HARDENING};
 use crate::process_bytes::run_command_bytes;
 
 /// 한 번의 재생이 쓸 수 있는 시간(모든 git 호출 합). 로컬 재생은 보통 0.1초 안이다
@@ -59,12 +59,13 @@ pub fn is_commit_id(text: &str) -> bool {
     matches!(text.len(), 40 | 64) && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
-/// 두 체크포인트를 병합해 보고 충돌 여부를 돌려준다. 던지지 않는다. `timeout_ms`는 전체 상한이다
-pub async fn merge_preview(git_bin: &str, a: &Side<'_>, b: &Side<'_>, timeout_ms: u64) -> MergePreview {
+/// 두 체크포인트를 병합해 보고 충돌 여부를 돌려준다. 던지지 않는다. `timeout_ms`는 전체 상한이다.
+/// `env`는 부르는 쪽이 비동기 일을 시작하기 전에 뜬 환경이다([`ProcessEnv`])
+pub async fn merge_preview(env: &ProcessEnv, git_bin: &str, a: &Side<'_>, b: &Side<'_>, timeout_ms: u64) -> MergePreview {
     let budget = Budget { deadline: tokio::time::Instant::now() + Duration::from_millis(timeout_ms), seconds: timeout_ms as f64 / 1000.0 };
     // 시간이 넘으면 git 자식을 먼저 죽이고 끝난 것을 확인한 뒤 임시 폴더를 지우도록 각 호출이 마감을 직접 본다(Future를 버리면 자식 종료가 비동기라
     // 살아 있는 git이 지워지는 폴더에 쓰다 찌꺼기를 남길 수 있다). 바깥 `timeout`은 마감이 듣지 않는 경우를 위한 뒷받침일 뿐이다
-    match tokio::time::timeout(Duration::from_millis(timeout_ms) + BACKSTOP_GRACE, replay(git_bin, a, b, budget)).await {
+    match tokio::time::timeout(Duration::from_millis(timeout_ms) + BACKSTOP_GRACE, replay(env, git_bin, a, b, budget)).await {
         Ok(result) => result,
         Err(_) => unknown(budget.message()),
     }
@@ -85,7 +86,7 @@ impl Budget {
     }
 }
 
-async fn replay(git_bin: &str, a: &Side<'_>, b: &Side<'_>, budget: Budget) -> MergePreview {
+async fn replay(env: &ProcessEnv, git_bin: &str, a: &Side<'_>, b: &Side<'_>, budget: Budget) -> MergePreview {
     if !is_commit_id(a.head) || !is_commit_id(b.head) {
         return unknown("체크포인트 id 형식이 맞지 않습니다");
     }
@@ -96,18 +97,18 @@ async fn replay(git_bin: &str, a: &Side<'_>, b: &Side<'_>, budget: Budget) -> Me
         (Ok(a), Ok(b)) => (a, b),
         (Err(reason), _) | (_, Err(reason)) => return unknown(reason),
     };
-    match git_version(git_bin, budget).await {
+    match git_version(env, git_bin, budget).await {
         Ok(Some(version)) if version >= MIN_GIT => {}
         Ok(Some((major, minor))) => return unknown(format!("git {major}.{minor}은 병합 재생을 지원하지 않습니다({}.{} 이상 필요)", MIN_GIT.0, MIN_GIT.1)),
         Ok(None) => return unknown("git 버전을 읽지 못했습니다"),
         Err(reason) => return unknown(reason),
     }
-    let scratch = match Scratch::create() {
+    let scratch = match Scratch::create(env.temp_dir()) {
         Ok(scratch) => scratch,
         Err(reason) => return unknown(reason),
     };
     let alternates = format!("{}:{}", objects_a.display(), objects_b.display());
-    let run = Runner { git_bin, git_dir: scratch.path(), alternates, budget };
+    let run = Runner { env, git_bin, git_dir: scratch.path(), alternates, budget };
     if let Err(reason) = run.ok(&["init", "--bare", "--quiet", &scratch.path().to_string_lossy()], false).await {
         return unknown(format!("임시 저장소를 만들지 못했습니다: {reason}"));
     }
@@ -127,8 +128,8 @@ fn objects_dir(git_dir: &str) -> Result<PathBuf, String> {
 }
 
 /// `Err`은 마감이 넘은 것, `Ok(None)`은 읽지 못한 것
-async fn git_version(git_bin: &str, budget: Budget) -> Result<Option<(u32, u32)>, String> {
-    let out = run_command_bytes(git_bin, &["--version".to_owned()], None, Some(&git_env()), None, tokio::time::sleep_until(budget.deadline), 4096).await;
+async fn git_version(env: &ProcessEnv, git_bin: &str, budget: Budget) -> Result<Option<(u32, u32)>, String> {
+    let out = run_command_bytes(git_bin, &["--version".to_owned()], None, Some(&env.git()), None, tokio::time::sleep_until(budget.deadline), 4096).await;
     if out.aborted {
         return Err(budget.message());
     }
@@ -153,9 +154,9 @@ struct Scratch {
 static SCRATCH_SEQ: AtomicU64 = AtomicU64::new(0);
 
 impl Scratch {
-    fn create() -> Result<Self, String> {
+    fn create(base: &Path) -> Result<Self, String> {
         let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
-        let dir = std::env::temp_dir().join(format!("b-studio-merge-preview-{}-{nanos}-{}", std::process::id(), SCRATCH_SEQ.fetch_add(1, Ordering::Relaxed)));
+        let dir = base.join(format!("b-studio-merge-preview-{}-{nanos}-{}", std::process::id(), SCRATCH_SEQ.fetch_add(1, Ordering::Relaxed)));
         let mut builder = std::fs::DirBuilder::new();
         #[cfg(unix)]
         std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
@@ -181,6 +182,7 @@ struct Output {
 }
 
 struct Runner<'a> {
+    env: &'a ProcessEnv,
     git_bin: &'a str,
     git_dir: &'a Path,
     alternates: String,
@@ -195,7 +197,7 @@ impl Runner<'_> {
             full.extend(["--git-dir".to_owned(), self.git_dir.to_string_lossy().into_owned()]);
         }
         full.extend(args.iter().map(|a| (*a).to_owned()));
-        let mut env = git_env();
+        let mut env = self.env.git();
         let mut set = |name: &str, value: &str| {
             env.retain(|(key, _)| key != name);
             env.push((name.to_owned(), value.to_owned()));
@@ -373,7 +375,7 @@ mod tests {
     async fn preview(a: &Path, ha: &str, b: &Path, hb: &str) -> MergePreview {
         let (mut x, mut y) = (String::new(), String::new());
         let (sa, sb) = (side(a, ha, &mut x), side(b, hb, &mut y));
-        merge_preview("git", &sa, &sb, DEFAULT_TIMEOUT_MS).await
+        merge_preview(&ProcessEnv::read(), "git", &sa, &sb, DEFAULT_TIMEOUT_MS).await
     }
 
     /// 작업 복사본·인덱스·참조·객체 폴더를 지문으로 만든다(비파괴 확인)
@@ -505,7 +507,7 @@ mod tests {
         let (mut x, gone) = (String::new(), "/nonexistent-b-studio-dir/.git");
         let sa = side(&a, &ha, &mut x);
         let sb = Side { git_dir: gone, head: &hb };
-        assert!(matches!(merge_preview("git", &sa, &sb, DEFAULT_TIMEOUT_MS).await, MergePreview::Unknown { .. }));
+        assert!(matches!(merge_preview(&ProcessEnv::read(), "git", &sa, &sb, DEFAULT_TIMEOUT_MS).await, MergePreview::Unknown { .. }));
     }
 
     #[tokio::test]
@@ -514,14 +516,14 @@ mod tests {
         let (ha, hb) = (commit(&a, &[("f.txt", "A\n")]), commit(&b, &[("f.txt", "B\n")]));
         let (mut x, mut y) = (String::new(), String::new());
         let (sa, sb) = (side(&a, &ha, &mut x), side(&b, &hb, &mut y));
-        let result = merge_preview("/nonexistent/git", &sa, &sb, DEFAULT_TIMEOUT_MS).await;
+        let result = merge_preview(&ProcessEnv::read(), "/nonexistent/git", &sa, &sb, DEFAULT_TIMEOUT_MS).await;
         assert!(matches!(result, MergePreview::Unknown { .. }), "{result:?}");
         // 실패하는 git(항상 종료 코드 3)
         let dir = tempfile::tempdir().unwrap();
         let fake = dir.path().join("git");
         std::fs::write(&fake, "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo 'git version 2.48.0'; exit 0; fi\nexit 3\n").unwrap();
         std::fs::set_permissions(&fake, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
-        let result = merge_preview(&fake.to_string_lossy(), &sa, &sb, DEFAULT_TIMEOUT_MS).await;
+        let result = merge_preview(&ProcessEnv::read(), &fake.to_string_lossy(), &sa, &sb, DEFAULT_TIMEOUT_MS).await;
         assert!(matches!(result, MergePreview::Unknown { .. }), "{result:?}");
     }
 
@@ -535,7 +537,7 @@ mod tests {
         let fake = dir.path().join("git");
         std::fs::write(&fake, "#!/bin/sh\necho 'git version 2.39.5 (Apple Git-154)'\n").unwrap();
         std::fs::set_permissions(&fake, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
-        let result = merge_preview(&fake.to_string_lossy(), &sa, &sb, DEFAULT_TIMEOUT_MS).await;
+        let result = merge_preview(&ProcessEnv::read(), &fake.to_string_lossy(), &sa, &sb, DEFAULT_TIMEOUT_MS).await;
         assert!(matches!(&result, MergePreview::Unknown { reason } if reason.contains("2.39")), "{result:?}");
     }
 
@@ -567,7 +569,7 @@ mod tests {
         // 기계가 바쁘면 시간 상한이 임시 저장소를 만들기도 전에 닫힐 수 있다(그러면 지울 폴더가 아직 없다). 그럴 때만 상한을 늘려 다시 한다
         for timeout in [1500, 5000, 15_000] {
             let started = std::time::Instant::now();
-            let result = merge_preview(&fake, &sa, &sb, timeout).await;
+            let result = merge_preview(&ProcessEnv::read(), &fake, &sa, &sb, timeout).await;
             assert!(started.elapsed() < Duration::from_secs(25));
             assert!(matches!(&result, MergePreview::Unknown { reason } if reason.contains("끝나지 않았습니다")), "{result:?}");
             if log.exists() {
@@ -601,7 +603,7 @@ mod tests {
         let (mut x, mut y) = (String::new(), String::new());
         let (sa, sb) = (side(&a, &ha, &mut x), side(&b, &hb, &mut y));
         for _ in 0..3 {
-            assert!(matches!(merge_preview(&spy, &sa, &sb, DEFAULT_TIMEOUT_MS).await, MergePreview::Conflict { .. }));
+            assert!(matches!(merge_preview(&ProcessEnv::read(), &spy, &sa, &sb, DEFAULT_TIMEOUT_MS).await, MergePreview::Conflict { .. }));
         }
         let calls = std::fs::read_to_string(&log).unwrap();
         // 세션 저장소에 대고 부른 git은 하나도 없다(모든 호출이 임시 저장소를 가리킨다)
@@ -630,9 +632,9 @@ mod tests {
         let (spy, log) = spy_git(dir.path(), "exit 0");
         let good = "a".repeat(40);
         for bad in ["--output=/tmp/x", "-c", "ABCDEF0123456789ABCDEF0123456789ABCDEF01", ""] {
-            let result = futures_block(async { merge_preview(&spy, &Side { git_dir: "/x/.git", head: bad }, &Side { git_dir: "/y/.git", head: &good }, 1000).await });
+            let result = futures_block(async { merge_preview(&ProcessEnv::read(), &spy, &Side { git_dir: "/x/.git", head: bad }, &Side { git_dir: "/y/.git", head: &good }, 1000).await });
             assert!(matches!(&result, MergePreview::Unknown { reason } if reason.contains("형식")), "{bad}: {result:?}");
-            let result = futures_block(async { merge_preview(&spy, &Side { git_dir: "/x/.git", head: &good }, &Side { git_dir: "/y/.git", head: bad }, 1000).await });
+            let result = futures_block(async { merge_preview(&ProcessEnv::read(), &spy, &Side { git_dir: "/x/.git", head: &good }, &Side { git_dir: "/y/.git", head: bad }, 1000).await });
             assert!(matches!(result, MergePreview::Unknown { .. }), "{bad}");
         }
         assert!(!log.exists(), "git을 불렀습니다");

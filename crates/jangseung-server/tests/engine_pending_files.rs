@@ -14,7 +14,7 @@ use base64::Engine;
 use jangseung_guard::js;
 use jangseung_io::checkpoint_clone::{init_checkpoint, Author};
 use jangseung_io::checkpoint_pending::{pending_excluded_files, pending_files, pending_fingerprint, staged_fingerprints};
-use jangseung_io::checkpoint_remote::{Fail, Hook, Repo};
+use jangseung_io::checkpoint_remote::{Fail, Hook, ProcessEnv, Repo};
 use jangseung_server::engine::workdir_files::generated_file_paths;
 use common::workdir_shape::{git, world_home};
 use serde_json::{json, Value};
@@ -56,6 +56,7 @@ fn repo_at(root: &Path, has_excluded: bool) -> Repo {
         author_email: Some(jangseung_guard::checkpoint_git::encode_reserved(&author.email)),
         author_name: Some(jangseung_guard::checkpoint_git::encode_reserved(&author.name)),
         has_excluded_files: has_excluded,
+        env: ProcessEnv::read(),
     }
 }
 

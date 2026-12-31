@@ -11,7 +11,7 @@ use std::path::Path;
 use base64::Engine;
 use common::workdir_shape::{git, world_home};
 use jangseung_io::checkpoint_clone::{init_checkpoint, Author};
-use jangseung_io::checkpoint_remote::Repo;
+use jangseung_io::checkpoint_remote::{ProcessEnv, Repo};
 use jangseung_io::live_changes::{live_changes, to_json, LiveChanges};
 use jangseung_server::engine::agents_pending::is_denied_path;
 use serde_json::Value;
@@ -36,6 +36,7 @@ fn repo_at(root: &Path) -> Repo {
         author_email: Some(jangseung_guard::checkpoint_git::encode_reserved(&author.email)),
         author_name: Some(jangseung_guard::checkpoint_git::encode_reserved(&author.name)),
         has_excluded_files: false,
+        env: ProcessEnv::read(),
     }
 }
 

@@ -32,6 +32,7 @@
 //! 의도한 차이: `repository()`의 `base`·`branch` 읽기는 동시가 아니라 순서대로이고, 목록의 정렬은 UTF-16 순서(JS `sort`)로 여기서 한다.
 
 use std::future::Future;
+use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -117,6 +118,8 @@ pub struct Repo {
     pub author_name: Option<String>,
     /// `excludedFiles` 제공자가 있는가. 없으면 생성 파일 사이드카를 만들지 않는다(옛 코드의 `this.#excludedFiles` 검사)
     pub has_excluded_files: bool,
+    /// 이 저장소의 모든 git 실행이 쓸 환경
+    pub env: ProcessEnv,
 }
 
 /// git이 낸 글자를 TS가 보낸 글자와 견줄 수 있게 인코딩한다
@@ -171,11 +174,35 @@ fn network_command(args: &[String]) -> bool {
     }
 }
 
-pub(crate) fn git_env() -> Vec<(String, String)> {
-    git_env_from(std::env::vars_os().map(|(k, v)| (k.to_string_lossy().into_owned(), v.to_string_lossy().into_owned())).collect())
+/// 이 프로세스의 환경 변수를 한 번 떠 둔 것: git에 줄 환경과 임시 폴더. git을 부르는 코드는 환경을 직접 읽지 않고 이것을 받아 쓴다.
+///
+/// 왜 떠 두는가(#1904): Node가 JS 스레드에서 `process.env`를 바꾸는 동안 다른 스레드(tokio)가 환경 배열을 훑으면 옮겨지거나 풀린 메모리를 읽어 프로세스가
+/// SIGSEGV로 죽는다. Rust 표준 라이브러리의 환경 잠금은 Node의 `setenv`를 막지 못한다. 그래서 환경을 바꿀 수 있는 스레드에서 **비동기 일을 시작하기 전에** 읽는다.
+#[derive(Debug, Clone)]
+pub struct ProcessEnv {
+    git: Arc<Vec<(String, String)>>,
+    temp_dir: PathBuf,
 }
 
-/// `git_env`의 본체. 환경을 인자로 받는다(시험이 가짜 환경으로 돈다)
+impl ProcessEnv {
+    /// 지금 환경을 읽는다. 환경을 바꾸는 스레드가 따로 있으면 그 스레드에서만 부른다(napi는 함수의 동기 부분, 곧 JS 스레드).
+    /// Rust 서버는 떠 있는 동안 환경을 바꾸지 않으므로 어디서 불러도 된다
+    pub fn read() -> Self {
+        let vars = std::env::vars_os().map(|(k, v)| (k.to_string_lossy().into_owned(), v.to_string_lossy().into_owned())).collect();
+        Self { git: Arc::new(git_env_from(vars)), temp_dir: std::env::temp_dir() }
+    }
+
+    /// git에 줄 환경(`git_env_from`을 거친 것)의 사본
+    pub(crate) fn git(&self) -> Vec<(String, String)> {
+        self.git.as_ref().clone()
+    }
+
+    pub(crate) fn temp_dir(&self) -> &Path {
+        &self.temp_dir
+    }
+}
+
+/// 프로세스 환경에서 git에 줄 환경을 만든다. 환경을 인자로 받는다(시험이 가짜 환경으로 돈다)
 fn git_env_from(vars: Vec<(String, String)>) -> Vec<(String, String)> {
     let keys: Vec<String> = vars.iter().map(|(k, _)| k.clone()).collect();
     let keep = cg::git_env_keep(&keys);
@@ -256,12 +283,12 @@ fn number(n: f64) -> Value {
     }
 }
 
-/// git 하나를 인자 배열로 실행한다(옛 `runGit`·`runGitWithRetry`). 앞에 하드닝(`GIT_HARDENING`)을 붙이고 환경은 `git_env()`에 `extra_env`를 더한 것이다.
+/// git 하나를 인자 배열로 실행한다(옛 `runGit`·`runGitWithRetry`). 앞에 하드닝(`GIT_HARDENING`)을 붙이고 환경은 `process_env`의 git 환경에 `extra_env`를 더한 것이다.
 /// `full`은 하드닝 뒤의 인자 전부다(위치 `-C`가 필요하면 부르는 쪽이 넣는다). 셸을 거치지 않고, 인덱스 잠금 충돌이면 다시 한다.
 /// `Repo`의 모든 git 실행과 `checkpoint_clone`의 복제(`-C` 없이 부르는 `clone`·`check-ref-format`)가 이 함수 하나를 쓴다
-pub(crate) async fn exec_git(git_bin: &str, full: Vec<String>, timeout_ms: Option<u64>, extra_env: &[(&str, &str)]) -> Res<Vec<u8>> {
+pub(crate) async fn exec_git(process_env: &ProcessEnv, git_bin: &str, full: Vec<String>, timeout_ms: Option<u64>, extra_env: &[(&str, &str)]) -> Res<Vec<u8>> {
     let spawned: Vec<String> = cat(vec![GIT_HARDENING.iter().map(|a| (*a).to_owned()).collect(), full.clone()]);
-    let mut env = git_env();
+    let mut env = process_env.git();
     for (name, value) in extra_env {
         env.retain(|(key, _)| key != name);
         env.push(((*name).to_owned(), (*value).to_owned()));
@@ -341,7 +368,7 @@ impl Repo {
         // 작성자는 맨 뒤에 붙여 호출마다 더한 환경보다도 앞서게 한다(`exec_git`은 같은 이름을 뒤의 값으로 덮어쓴다)
         let identity = self.identity_env();
         let env: Vec<(&str, &str)> = extra_env.iter().copied().chain(identity.iter().map(|(name, value)| (*name, value.as_str()))).collect();
-        exec_git(&self.git_bin, full, timeout_ms, &env).await
+        exec_git(&self.env, &self.git_bin, full, timeout_ms, &env).await
     }
 
     /// 커밋을 만드는 git(체크포인트의 `commit`·`commit-tree`, 가져오기·따라잡기의 병합 커밋)이 쓸 작성자·커미터(#1835).
@@ -839,7 +866,8 @@ fn remembered(input: &Value) -> Option<Remembered> {
 
 /// napi가 부르는 한 입구. `op`에 따라 위 함수를 부르고 결과를 JSON으로 돌려준다.
 /// 입력: `{ root, gitBin, gitDir?, start?, subdir?, authorEmail?, hasExcludedFiles?, remembered?, ... }`. 출력: `{ ok, value | kind·message·conflicts·files, cache: { start, subdir } }`
-pub async fn run(op: &str, input: &str, hook: Option<Hook>) -> String {
+/// `env`는 부르는 쪽이 비동기 일을 시작하기 전에 뜬 환경이다([`ProcessEnv`])
+pub async fn run(op: &str, input: &str, hook: Option<Hook>, env: ProcessEnv) -> String {
     let Ok(input) = serde_json::from_str::<Value>(input) else {
         return json!({ "ok": false, "kind": "checkpoint", "message": "원격 경로 입력을 읽지 못했습니다", "cache": {} }).to_string();
     };
@@ -856,6 +884,7 @@ pub async fn run(op: &str, input: &str, hook: Option<Hook>) -> String {
         author_email: str_field(&input, "authorEmail"),
         author_name: str_field(&input, "authorName"),
         has_excluded_files: input.get("hasExcludedFiles").and_then(Value::as_bool).unwrap_or(false),
+        env,
     };
     let remembered = remembered(&input);
     let result = dispatch(&mut repo, op, &input, remembered.as_ref()).await;
@@ -938,7 +967,6 @@ async fn dispatch(repo: &mut Repo, op: &str, input: &Value, remembered: Option<&
 mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
-    use std::path::Path;
 
     fn sh(dir: &Path, args: &[&str]) {
         let out = std::process::Command::new("git").arg("-C").arg(dir).args(["-c", "user.name=t", "-c", "user.email=t@e"]).args(args).output().expect("git");
@@ -967,6 +995,7 @@ mod tests {
             author_email: None,
             author_name: None,
             has_excluded_files: false,
+            env: ProcessEnv::read(),
         }
     }
 

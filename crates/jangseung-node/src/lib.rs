@@ -4013,6 +4013,8 @@ use napi::bindgen_prelude::Promise;
 #[napi]
 pub fn checkpoint_remote(env: Env, op: String, input: String, hook: ThreadsafeFunction<String, Promise<String>, String, Status, false>) -> Result<AsyncBlock<String>> {
     let hook = Arc::new(hook);
+    // 여기는 JS 스레드다. 아래 비동기 일(tokio 스레드)이 환경을 직접 읽으면 JS가 `process.env`를 바꾸는 순간과 겹쳐 죽는다(#1904)
+    let process_env = cr::ProcessEnv::read();
     AsyncBlockBuilder::new(async move {
         let hook: cr::Hook = Arc::new(move |request: String| {
             let hook = hook.clone();
@@ -4021,7 +4023,7 @@ pub fn checkpoint_remote(env: Env, op: String, input: String, hook: ThreadsafeFu
                 pending.await.ok()
             })
         });
-        Ok(cr::run(&op, &input, Some(hook)).await)
+        Ok(cr::run(&op, &input, Some(hook), process_env).await)
     })
     .build(&env)
 }
@@ -7409,9 +7411,11 @@ use jangseung_io::merge_preview as mp;
 /// 던지지 않는다(확인하지 못한 것은 `unknown`이다). `git_dir_*`는 각 세션 체크포인트 저장소의 git 디렉터리(절대 경로)
 #[napi]
 pub fn merge_preview_replay(env: Env, git_dir_a: String, head_a: String, git_dir_b: String, head_b: String, timeout_ms: f64) -> Result<AsyncBlock<String>> {
+    // JS 스레드에서 환경을 뜬다(#1904, `checkpoint_remote`와 같다)
+    let process_env = cr::ProcessEnv::read();
     AsyncBlockBuilder::new(async move {
         let timeout = if timeout_ms.is_finite() && timeout_ms >= 1.0 { timeout_ms as u64 } else { mp::DEFAULT_TIMEOUT_MS };
-        let result = mp::merge_preview("git", &mp::Side { git_dir: &git_dir_a, head: &head_a }, &mp::Side { git_dir: &git_dir_b, head: &head_b }, timeout).await;
+        let result = mp::merge_preview(&process_env, "git", &mp::Side { git_dir: &git_dir_a, head: &head_a }, &mp::Side { git_dir: &git_dir_b, head: &head_b }, timeout).await;
         Ok(match result {
             mp::MergePreview::Clean => serde_json::json!({ "kind": "clean" }),
             mp::MergePreview::Conflict { files, total } => serde_json::json!({ "kind": "conflict", "files": files, "total": total }),

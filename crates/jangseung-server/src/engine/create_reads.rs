@@ -22,7 +22,7 @@ use jangseung_guard::js;
 use jangseung_guard::js_json::{self, object, JsValue, LoneParseError};
 use jangseung_guard::repository::{can_create_pull_request, compare_url, parse_remote, remote_needs_url, ParsedUrl};
 use jangseung_guard::service_selection::{default_selection, newly_added};
-use jangseung_io::checkpoint_remote::Repo;
+use jangseung_io::checkpoint_remote::{ProcessEnv, Repo};
 use jangseung_session::git_realign::{decide_initial_memory, OriginRead};
 use jangseung_session::json_text::parse_encoded;
 use jangseung_session::store::build_session_bytes;
@@ -260,7 +260,7 @@ pub struct RepoPlace {
 }
 
 fn open_repo(place: &RepoPlace) -> Repo {
-    Repo { root: place.root.clone(), git_bin: place.git_bin.clone(), git_dir: place.git_dir.clone(), start: None, subdir: None, hook: None, author_email: None, author_name: None, has_excluded_files: false }
+    Repo { root: place.root.clone(), git_bin: place.git_bin.clone(), git_dir: place.git_dir.clone(), start: None, subdir: None, hook: None, author_email: None, author_name: None, has_excluded_files: false, env: ProcessEnv::read() }
 }
 
 /// `decodeURIComponent`: `%XX`가 짝이 맞고 풀린 바이트가 올바른 UTF-8이어야 한다. 아니면 JS는 `URIError`를 던진다
