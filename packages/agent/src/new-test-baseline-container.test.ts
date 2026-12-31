@@ -4,11 +4,12 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { ExecResult } from '@jangseung/sandbox';
 import type { LoadedProject } from '@jangseung/spec';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { checkNewTests } from './new-test-baseline';
+import { runAtBaseline } from './test-baseline';
 
 /**
- * 변경 전 실행 스크립트를 진짜 컨테이너에서 돌린다(#1992). busybox의 `cp`·`mktemp`·`base64`·`timeout`은 coreutils와 다르고,
+ * 변경 전 실행 스크립트를 진짜 컨테이너에서 돌린다(#1992, 실패한 시험의 재실행은 #2019). busybox의 `cp`·`mktemp`·`base64`·`timeout`은 coreutils와 다르고,
  * 남은 프로세스는 `/proc`이 있는 곳에서만 볼 수 있다. 시험 실행기(`pytest`)는 컨테이너 안의 가짜 셸 스크립트다.
  */
 
@@ -39,13 +40,14 @@ done
 echo "<testsuites><testsuite>$cases</testsuite></testsuites>" > "$out"
 `;
 
-describe.skipIf(!docker)('새 시험의 변경 전 실행: 실제 컨테이너(busybox:1.37)', () => {
+describe.skipIf(!docker)('변경 전 실행: 실제 컨테이너(busybox:1.37)', () => {
   const name = `b-studio-new-test-${process.pid}-${Date.now()}`;
   let root: string;
 
-  const execIn = (command: string[], input = ''): Promise<ExecResult> =>
+  /** `signal`이 서면 제품처럼 호스트의 docker 클라이언트만 죽는다 */
+  const execIn = (command: string[], input = '', signal?: AbortSignal): Promise<ExecResult> =>
     new Promise((resolve, reject) => {
-      const child = spawn('docker', ['exec', '-i', '-w', '/app', name, ...command]);
+      const child = spawn('docker', ['exec', '-i', '-w', '/app', name, ...command], { signal, killSignal: 'SIGKILL' });
       let stdout = '';
       let stderr = '';
       child.stdout.on('data', (chunk) => (stdout += String(chunk)));
@@ -126,4 +128,58 @@ describe.skipIf(!docker)('새 시험의 변경 전 실행: 실제 컨테이너(b
     expect((await execIn(['cat', '/tmp/pytest-ran'])).exitCode).not.toBe(0);
     expect(await left()).toBe('new');
   }, 60_000);
+
+  describe('실패한 시험의 재실행(#2019)', () => {
+    const LEAVE = `sleep 3611 & sh -c 'trap "" TERM; sleep 3612; :' & setsid sleep 3613 & touch /tmp/started`;
+    const HANG = ['sh', '-c', `trap '' TERM; ${LEAVE}; while :; do sleep 1; done`];
+    const rerun = (command: string[], options: { timeoutMs: number; signal?: AbortSignal }) =>
+      runAtBaseline(
+        { exec: (_service, argv, exec) => execIn(argv, exec?.input, exec?.signal) },
+        { root, managed: [['api', { path: '.', template: 'fastapi' }]] } as unknown as LoadedProject,
+        'api',
+        command,
+        { kind: 'ok', files: [{ path: 'value.txt', content: Buffer.from('old'), executable: false }] },
+        options,
+      );
+    const started = async () => (await execIn(['test', '-e', '/tmp/started'])).exitCode === 0;
+
+    it('시간 상한에 끊으면 시험이 띄운 프로세스와 복사본을 남기지 않고, 서비스의 프로세스는 두고 본다', async () => {
+      execFileSync('docker', ['exec', '-d', name, 'sleep', '3601']);
+      expect(await rerun(HANG, { timeoutMs: 8_000 })).toEqual({ label: 'unknown', reason: 'timeout' });
+      expect(await started()).toBe(true);
+      expect(await sleeping()).toEqual(['3600', '3601']);
+      expect(await left()).toBe('new');
+    }, 60_000);
+
+    it('부른 쪽이 먼저 떠나도 컨테이너 안에서 상한에 끝난다', async () => {
+      const cancel = new AbortController();
+      const result = rerun(HANG, { timeoutMs: 8_000, signal: cancel.signal });
+      await vi.waitUntil(started, { timeout: 6_000, interval: 100 });
+      cancel.abort();
+      expect(await result).toEqual({ label: 'unknown', reason: 'aborted' });
+      await vi.waitFor(async () => {
+        expect(await sleeping()).toEqual(['3600']);
+        expect(await left()).toBe('new');
+      }, { timeout: 15_000, interval: 500 });
+    }, 60_000);
+
+    it('제때 끝난 시험이 남긴 프로세스도 끝내고, 라벨은 시험의 종료 코드로 정한다', async () => {
+      expect(await rerun(['sh', '-c', `${LEAVE}; test "$(cat value.txt)" = new`], { timeoutMs: 20_000 })).toEqual({ label: 'before' });
+      expect(await rerun(['sh', '-c', `${LEAVE}; test "$(cat value.txt)" = old`], { timeoutMs: 20_000 })).toEqual({ label: 'now' });
+      expect(await rerun(['없는-명령'], { timeoutMs: 20_000 })).toEqual({ label: 'unknown', reason: 'setup-failed' });
+      expect(await sleeping()).toEqual(['3600']);
+    }, 60_000);
+
+    it('복사하는 데 상한을 다 쓰면 시험을 시작하지 않는다', async () => {
+      await put('/usr/local/bin/cp', '#!/bin/sh\nsleep 5\nexec /bin/cp "$@"\n');
+      expect(await rerun(['touch', '/tmp/started'], { timeoutMs: 4_000 })).toEqual({ label: 'unknown', reason: 'timeout' });
+      await vi.waitFor(async () => expect(await left()).toBe('new'), { timeout: 10_000, interval: 500 });
+      expect(await started()).toBe(false);
+    }, 60_000);
+
+    it('`timeout`이 `-s KILL`을 받지 않으면 상한 없이 돌려 라벨은 그대로 낸다', async () => {
+      await put('/usr/local/bin/timeout', '#!/bin/sh\nexit 1\n');
+      expect(await rerun(['test', '-e', 'value.txt'], { timeoutMs: 20_000 })).toEqual({ label: 'now' });
+    }, 60_000);
+  });
 });

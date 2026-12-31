@@ -527,6 +527,8 @@ const scenarios: Scenario[] = [
   { name: 'e2e-baseline-no-mark-exit-zero', kind: 'e2e', ...TESTS_BASE, workflow: { tests: [T_UNIT] }, baseline: OK_BASELINE, sandbox: { ...FAILING_UNIT, baselineExec: { ready: false, exitCode: 0 } } },
   { name: 'e2e-baseline-mark-not-first', kind: 'e2e', ...TESTS_BASE, workflow: { tests: [T_UNIT] }, baseline: OK_BASELINE, sandbox: { ...FAILING_UNIT, baselineExec: { rawStdout: `먼저 나온 글\n${BASELINE_READY_MARK}\n`, exitCode: 1 } } },
   { name: 'e2e-baseline-mark-without-newline', kind: 'e2e', ...TESTS_BASE, workflow: { tests: [T_UNIT] }, baseline: OK_BASELINE, sandbox: { ...FAILING_UNIT, baselineExec: { rawStdout: BASELINE_READY_MARK, exitCode: 1 } } },
+  { name: 'e2e-baseline-exit-124', kind: 'e2e', ...TESTS_BASE, workflow: { tests: [T_UNIT] }, baseline: OK_BASELINE, sandbox: { ...FAILING_UNIT, baselineExec: { exitCode: 124 } } },
+  { name: 'e2e-baseline-exit-124-no-mark', kind: 'e2e', ...TESTS_BASE, workflow: { tests: [T_UNIT] }, baseline: OK_BASELINE, sandbox: { ...FAILING_UNIT, baselineExec: { ready: false, exitCode: 124 } } },
   { name: 'e2e-baseline-exit-126', kind: 'e2e', ...TESTS_BASE, workflow: { tests: [T_UNIT] }, baseline: OK_BASELINE, sandbox: { ...FAILING_UNIT, baselineExec: { exitCode: 126 } } },
   { name: 'e2e-baseline-exit-127', kind: 'e2e', ...TESTS_BASE, workflow: { tests: [T_UNIT] }, baseline: OK_BASELINE, sandbox: { ...FAILING_UNIT, baselineExec: { exitCode: 127 } } },
   { name: 'e2e-baseline-exit-143', kind: 'e2e', ...TESTS_BASE, workflow: { tests: [T_UNIT] }, baseline: OK_BASELINE, sandbox: { ...FAILING_UNIT, baselineExec: { exitCode: 143 } } },

@@ -46,25 +46,47 @@ export const BASELINE_READY_MARK = '__B_STUDIO_BASELINE_READY__';
 
 /** 이 종료 코드는 셸이 명령을 찾지 못했거나 실행하지 못한 것이다. 변경 전에 그 명령(시험 파일)이 없었을 수 있어 "변경 전에도 실패"로 읽지 않는다 */
 const NOT_RUNNABLE_CODES = new Set([126, 127]);
+/** 컨테이너 안의 시간 상한에 닿았다. 시험이 스스로 이 코드로 끝나도(명령 안의 `timeout`) 시간 초과로 읽는다 */
+const TIMED_OUT_CODE = 124;
 
 /**
- * 컨테이너 안에서 도는 셸 스크립트(`sh -c`의 인자, 시험 명령은 그 뒤 인자 배열로 넘기고 셸 문자열에 잇지 않는다). 표준 입력은 줄마다 `W|D <x|-> <경로 base64> <내용 base64>`다.
+ * 컨테이너 안에서 도는 셸 스크립트(`sh -c`의 인자, 시험 명령은 그 뒤 인자 배열로 넘기고 셸 문자열에 잇지 않는다). 표준 입력은 줄마다 `W|D <x|-> <경로 base64> <내용 base64>`다. 맨 앞의 `L <초>`는 복사부터 센 시간 상한이다(없으면 상한이 없다).
  * 작업 폴더(`pwd`)를 `mktemp -d` 폴더로 복사하고(`cp -a`: 링크는 링크 그대로 복사본 안에 둔다), 바뀐 파일만 복사본에서 기준의 내용으로 되돌린 뒤 거기서 시험 명령을 돈다.
  * 복사본 밖을 쓰지 못하게 닫는 자리: 경로가 절대 경로·`..`·빈 값이면 중단, 경로의 상위 폴더 중 링크가 있으면 중단(링크를 따라 원본을 쓰지 않는다),
  * 쓰기 전에 그 이름을 먼저 지워(`rm -f`) 파일 자체가 링크여도 링크 너머를 쓰지 않는다. 정리는 `mktemp`가 만든 폴더 하나를 `rm -rf`한다(안의 링크는 따라가지 않고 링크만 지운다).
+ *
+ * 시간 상한은 컨테이너 안에 있어야 한다(#2019). 부른 쪽이 끊는 것은 호스트의 docker 클라이언트뿐이고 컨테이너 안의 시험은 계속 돈다. 상한에 닿으면 124다. 호스트의 시계는 컨테이너의 것과 어긋날 수 있어 시작 시각도 여기서 읽는다.
+ * 시험이 띄운 프로세스는 시험이 어떻게 끝났든 모두 끝낸다(`sweep`). busybox `timeout`은 직접 띄운 하나만, coreutils는 새 세션으로 옮기지 않은 것만 끊어 나머지가 서비스 컨테이너에 남는다.
+ * 우리가 띄운 것인지는 물려받은 환경 변수로 가린다. 값이 `mktemp` 폴더의 경로라 다른 프로세스와 겹치지 않는다. `TERM`은 무시할 수 있어 처음부터 `KILL`을 보낸다.
+ * `-s KILL`을 받는 `timeout`이 없는 이미지에서는 상한 없이 돈다. 끊긴 것(137)은 메모리가 모자라 끊긴 것과 걸린 시간으로 가린다.
  */
 export const BASELINE_SCRIPT = [
   'set -u',
+  'export JANGSEUNG_BASELINE_STARTED=$(date +%s)',
   'W=$(pwd -P) || exit 70',
   'B=$(mktemp -d "${TMPDIR:-/tmp}/b-studio-baseline.XXXXXX") || exit 70',
   '[ -n "$B" ] && [ -d "$B" ] || exit 70',
+  'sweep() {',
+  '  [ -r /proc/self/environ ] || return 0',
+  '  for round in 1 2 3 4 5; do',
+  '    found=',
+  '    for p in /proc/[0-9]*; do',
+  '      { tr \'\\0\' \'\\n\' < "$p/environ" | grep -qxF "JANGSEUNG_BASELINE_RUN=$B"; } 2>/dev/null || continue',
+  '      found=1',
+  '      kill -KILL "${p#/proc/}" 2>/dev/null',
+  '    done',
+  '    [ -n "$found" ] || return 0',
+  '  done',
+  '}',
   'trap \'rm -rf "$B"\' EXIT',
   "trap 'exit 143' HUP INT TERM",
   'case "$B/" in "$W"/*) exit 72;; esac',
   'cp -a "$W/." "$B/" || exit 71',
   'cd "$B" || exit 70',
+  'limit=',
   'while IFS=" " read -r op mode p c; do',
   '  [ -n "$op" ] || continue',
+  '  if [ "$op" = L ]; then limit=$mode; continue; fi',
   '  rel=$(printf %s "$p" | base64 -d) || exit 73',
   '  case "$rel" in ""|/*|..|../*|*/..|*/../*) exit 73;; esac',
   '  d=$(dirname "./$rel")',
@@ -81,9 +103,20 @@ export const BASELINE_SCRIPT = [
   '    if [ "$mode" = x ]; then chmod 755 "$f" || exit 75; else chmod 644 "$f" || exit 75; fi',
   '  fi',
   'done',
+  'if [ -n "$limit" ]; then',
+  '  limit=$((limit - ($(date +%s) - JANGSEUNG_BASELINE_STARTED)))',
+  '  [ "$limit" -gt 0 ] || exit 124',
+  'fi',
   `printf '%s\\n' ${BASELINE_READY_MARK}`,
-  '"$@"',
+  'began=$(date +%s)',
+  'if [ -n "$limit" ] && timeout -s KILL 1 true 2>/dev/null; then',
+  '  JANGSEUNG_BASELINE_RUN="$B" timeout -s KILL "$limit" "$@"',
+  'else',
+  '  JANGSEUNG_BASELINE_RUN="$B" "$@"',
+  'fi',
   'rc=$?',
+  'if [ -n "$limit" ] && [ "$rc" = 137 ] && [ "$(($(date +%s) - began))" -ge "$limit" ]; then rc=124; fi',
+  'sweep',
   'exit "$rc"',
 ].join('\n');
 
@@ -158,6 +191,9 @@ export function baselineInput(files: readonly BaselineFile[]): string {
   return files.map((file) => (file.content === null ? `D - ${b64(file.path)} \n` : `W ${file.executable ? 'x' : '-'} ${b64(file.path)} ${file.content.toString('base64')}\n`)).join('');
 }
 
+/** 컨테이너 안의 시간 상한(초). 부른 쪽의 상한보다 짧게 잡아, 게이트가 다음으로 넘어가기 전에 컨테이너 안이 먼저 정리되게 한다 */
+const limitSeconds = (timeoutMs: number): number => Math.max(1, Math.floor((timeoutMs * 0.9) / 1000));
+
 /**
  * 같은 서비스 컨테이너에서 변경 전 나무에 시험 명령을 돌려 라벨을 정한다. 던지지 않는다. 되돌릴 자리는 `locateTree`가 정하고, 정하지 못하면 시험을 돌리지 않는다.
  * `before`는 "표시를 받았고(시험이 실제로 시작했다) 0이 아닌 코드로 끝났고 명령을 찾지 못한 코드(126·127)가 아닐 때"뿐이다
@@ -179,11 +215,13 @@ export async function runAtBaseline(
     const tree = await locateTree(sandbox, project, service, snapshot.files, signal);
     if (tree.kind !== 'ok') return { label: 'unknown', reason: tree.reason };
     const inTree = tree.cwd === '.' ? command : ['sh', '-c', ENTER_SCRIPT, 'sh', tree.cwd, ...command];
-    result = await sandbox.exec(service, ['sh', '-c', tree.script, 'sh', ...inTree], { signal, input: baselineInput(tree.files) });
+    result = await sandbox.exec(service, ['sh', '-c', tree.script, 'sh', ...inTree], { signal, input: `L ${limitSeconds(options.timeoutMs)}\n${baselineInput(tree.files)}` });
   } catch {
     if (options.signal?.aborted) return { label: 'unknown', reason: 'aborted' };
     return { label: 'unknown', reason: timeout.aborted ? 'timeout' : 'platform' };
   }
+  // 상한에 닿았다. 복사하는 데 다 써서 시험을 시작하지 않았으면 표시도 없다
+  if (result.exitCode === TIMED_OUT_CODE) return { label: 'unknown', reason: 'timeout' };
   // 시험이 돌기 전에 멈췄으면(복사·되돌리기 실패, 셸·base64 없음 등) 표시가 없다. 그 종료 코드는 시험의 것이 아니다
   if (!result.stdout.startsWith(`${BASELINE_READY_MARK}\n`)) return { label: 'unknown', reason: 'setup-failed' };
   if (result.exitCode === 0) return { label: 'now' };

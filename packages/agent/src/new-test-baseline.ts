@@ -43,9 +43,7 @@ const REPORT_BOUNDARY = '@@@b-studio-test-report@@@';
  * 보고서는 복사본 안에만 둔다(`/tmp`의 고정 경로에 쓰면 게이트 뒤의 보고서 수거가 변경 전 결과를 체크포인트의 근거로 가져간다).
  * 복사해 온 옛 보고서는 먼저 지우되, 그 폴더가 링크면 링크 너머(작업 폴더일 수 있다)를 지우지 않고 멈춘다.
  *
- * 시험이 띄운 프로세스는 시험이 어떻게 끝났든 모두 끝낸다(`sweep`). busybox `timeout`은 직접 띄운 하나만, coreutils는 새 세션으로 옮기지 않은 것만 끊어
- * 나머지가 서비스 컨테이너에 남는다. 우리가 띄운 것인지는 물려받은 환경 변수로 가린다. 값이 `mktemp` 폴더의 경로라 다른 프로세스와 겹치지 않는다.
- * `TERM`은 무시할 수 있어 처음부터 `KILL`을 보낸다. 상한에 닿아 끊긴 것(137)은 메모리가 모자라 끊긴 것과 걸린 시간으로 가려 124로 낸다.
+ * 상한을 여기서 거는 것은 끊긴 뒤에도 그때까지의 보고서를 읽기 위해서다. 시험이 띄운 프로세스를 끝내는 것과 시작 시각은 `BASELINE_SCRIPT`가 맡는다. 상한에 닿아 끊긴 것(137)은 메모리가 모자라 끊긴 것과 걸린 시간으로 가려 124로 낸다.
  */
 const RUN_SCRIPT = [
   'set -u',
@@ -59,30 +57,17 @@ const RUN_SCRIPT = [
   '  if [ -L "$d" ] || [ -L "$d/test-results" ] || [ -L "$d/surefire-reports" ]; then exit 74; fi',
   'done',
   'rm -rf build/test-results target/surefire-reports || exit 70',
-  'sweep() {',
-  '  [ -r /proc/self/environ ] || return 0',
-  '  for round in 1 2 3 4 5; do',
-  '    found=',
-  '    for p in /proc/[0-9]*; do',
-  `      { tr '\\0' '\\n' < "$p/environ" | grep -qxF "JANGSEUNG_NEW_TEST_RUN=$R"; } 2>/dev/null || continue`,
-  '      found=1',
-  '      kill -KILL "${p#/proc/}" 2>/dev/null',
-  '    done',
-  '    [ -n "$found" ] || return 0',
-  '  done',
-  '}',
   'case $kind in',
   '  vitest|jest) set -- "$@" "--outputFile=$R" ;;',
   '  pytest) set -- "$@" "--junitxml=$R" ;;',
   'esac',
   // 큰 `node_modules`는 복사만 1분이 넘는다. 남은 시간이 없으면 시작하지 않는다(부른 쪽이 이미 떠나 아무도 읽지 않는다)
   'started=$(date +%s)',
-  'limit=$((limit - (started - JANGSEUNG_NEW_TEST_STARTED)))',
+  'limit=$((limit - (started - JANGSEUNG_BASELINE_STARTED)))',
   '[ "$limit" -gt 0 ] || exit 124',
-  'if command -v timeout >/dev/null 2>&1; then JANGSEUNG_NEW_TEST_RUN="$R" timeout -s KILL "$limit" "$@" >/dev/null 2>&1; else JANGSEUNG_NEW_TEST_RUN="$R" "$@" >/dev/null 2>&1; fi',
+  'if command -v timeout >/dev/null 2>&1; then timeout -s KILL "$limit" "$@" >/dev/null 2>&1; else "$@" >/dev/null 2>&1; fi',
   'rc=$?',
   'if [ "$rc" = 137 ] && [ "$(($(date +%s) - started))" -ge "$limit" ]; then rc=124; fi',
-  'sweep',
   'case $kind in',
   '  gradle) set -- build/test-results/test/*.xml ;;',
   '  maven) set -- target/surefire-reports/*.xml ;;',
@@ -91,9 +76,6 @@ const RUN_SCRIPT = [
   `for f in "$@"; do [ -f "$f" ] && { echo '${REPORT_BOUNDARY}'"$f"; cat "$f"; echo; }; done`,
   'exit "$rc"',
 ].join('\n');
-
-/** 변경 전 나무를 만드는 스크립트에 시작 시각을 남긴다. 호스트의 시계는 컨테이너의 것과 어긋날 수 있어 컨테이너 안에서 읽는다 */
-const withStart = (script: string): string => script.replace('set -u\n', () => 'set -u\nexport JANGSEUNG_NEW_TEST_STARTED=$(date +%s)\n');
 
 /** 선언한 명령이 그 실행기의 시험을 돌리는 것으로 보이는지. `pnpm lint` 같은 명령이면 시험 단계가 이 파일을 돌렸다고 볼 수 없다 */
 function runsTests(command: readonly string[], runner: Runner): boolean {
@@ -255,7 +237,7 @@ export async function checkNewTests(input: NewTestInput): Promise<NewTestBaselin
         continue;
       }
       const limit = Math.max(1, Math.floor(((timeoutMs - (Date.now() - started)) * 0.9) / 1000));
-      const output = await sandbox.exec(target.name, ['sh', '-c', withStart(tree.script), 'sh', 'sh', '-c', RUN_SCRIPT, 'sh', String(limit), runner, tree.serviceDir, ...command], {
+      const output = await sandbox.exec(target.name, ['sh', '-c', tree.script, 'sh', 'sh', '-c', RUN_SCRIPT, 'sh', String(limit), runner, tree.serviceDir, ...command], {
         signal: combined,
         input: baselineInput(tree.files),
       });
