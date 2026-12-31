@@ -7,16 +7,16 @@ README는 프로젝트를 빠르게 파악하고 실행하는 데 필요한 내�
 jangseung이 무엇이고 왜 이렇게 만들었는지 알고 싶다면 이 순서로 읽습니다. 모두 합쳐 30분 안팎입니다.
 
 1. [README](../README.md): 무엇을 하는 도구인지, 핵심 설계 세 가지, 측정으로 고른 결과
-2. [핵심 결정 요약](key-decisions.md): ADR 201개 중 이 도구의 생각을 이루는 결정 열두 묶음. 문제, 버린 것, 고른 것, 그 결과를 원문 숫자로 적었습니다
+2. [핵심 결정 요약](key-decisions.md): ADR 가운데 이 도구의 생각을 이루는 결정 열두 묶음. 문제, 버린 것, 고른 것, 그 결과를 원문 숫자로 적었습니다
 3. [실험 기록](experiments.md): 결정 전에 같은 과제를 반복 실행해 잰 결과
 4. [검증 기록과 한계](verification.md): 실제 환경에서 확인한 것과 확인하지 못한 것
 5. [구현 상태](status.md#지원-범위): 지원하는 경로와 실험으로 숨긴 경로, 기능마다 마지막으로 실제 확인한 날짜
 
-ADR을 더 읽고 싶다면 [ADR 지도](adr-map.md)에서 시작합니다. 200개 중 지금 유효한 것, 먼저 읽을 것, 바뀌었거나 지나간 것을 나눠 두었습니다.
+ADR을 더 읽고 싶다면 [ADR 지도](adr-map.md)에서 시작합니다. 지금 유효한 것, 먼저 읽을 것, 바뀌었거나 지나간 것을 나눠 두었습니다.
 
 ## 처음 사용하는 사람
 
-1. [시작하기](getting-started.md) — 요구 사항, 설치, 첫 샌드박스와 첫 에이전트 요청, 터미널 작업대(`studio desk`)
+1. [시작하기](getting-started.md) — 요구 사항, 설치, 첫 샌드박스와 첫 에이전트 요청, 터미널 작업대(`jangseung desk`)
 2. [`studio.yaml` 설정](configuration.md) — 서비스, 준비 확인, 계약, 자원, 네트워크, 시크릿
 3. [트러블슈팅](troubleshooting.md) — 실제 실행 중 발견한 증상과 해결 방법
 
@@ -35,7 +35,7 @@ ADR을 더 읽고 싶다면 [ADR 지도](adr-map.md)에서 시작합니다. 200�
 - [구현 상태와 일정](status.md) — 영역별 구현 상태와 만든 순서, 작업 방식
 - [공구함](toolkit.md) — 신뢰 장치별 역할·코드 위치·뒷받침하는 측정
 - [실험 기록](experiments.md) — 결정 전에 측정한 결과
-- [문서 양식](templates/adr.md) — ADR과 [실험 보고서](templates/experiment-report.md) 작성 틀
+- [문서 양식](templates/adr.md) — ADR, [실험 보고서](templates/experiment-report.md), [처음 쓰는 사람 관찰](templates/first-use-observation.md) 작성 틀
 - [검토 문서](experiments.md#조사-2026-09-25-지식-공유와-모델-교체) — 결정 전 아이디어 검토(에이전트 간 지식 공유, 작업 중 모델 교체)
 - [여러 에이전트 관리 도구 조사](experiments.md#조사-2026-09-29-여러-에이전트-관리-도구) — herdr·Conductor·claude-squad 등 여러 에이전트를 한 곳에서 다루는 도구와 개입 필요 인박스
 - [부하·동시성·테스트 조사](experiments.md#조사-2026-09-29-부하-동시성-테스트) — 빅테크의 테스트 품질·동시성 검사 사례와 jangseung 적용 메모
