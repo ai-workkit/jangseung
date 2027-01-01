@@ -4,6 +4,7 @@ import { connect, type AddressInfo, type Socket } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { isAllowedRequest, launchBrowser } from './browser-check';
 import { startOriginProxy, type OriginProxy, type OriginProxyBlock } from './origin-proxy';
+import { CLOSED_PORT } from './test-helpers';
 
 // 프록시를 날것의 소켓으로 직접 두드린다. 브라우저가 보내지 않는 모양(Host 불일치, origin-form, Upgrade)도 막는지 본다.
 // 허용 밖 서버가 "요청을 받았는지"는 서버 쪽 기록으로 확인한다
@@ -229,20 +230,13 @@ describe('startOriginProxy (#1210)', { timeout: 30_000 }, () => {
 
   it('업스트림에 접속하지 못하면 502로 알린다 (통과로 바뀌지 않는다)', async () => {
     // 허용 출처로 선언했지만 아무도 듣지 않는 포트
-    const closed = await new Promise<number>((resolve) => {
-      const probe = createServer();
-      probe.listen(0, '127.0.0.1', () => {
-        const { port } = probe.address() as AddressInfo;
-        probe.close(() => resolve(port));
-      });
-    });
     const blocks: OriginProxyBlock[] = [];
-    const allowed = new Set([`http://127.0.0.1:${closed}`]);
+    const allowed = new Set([`http://127.0.0.1:${CLOSED_PORT}`]);
     const proxy = await startOriginProxy({ isAllowed: (url) => isAllowedRequest(url, allowed), onBlocked: (block) => blocks.push(block) });
     try {
-      const result = await raw(proxy, `GET http://127.0.0.1:${closed}/x HTTP/1.1\r\nHost: 127.0.0.1:${closed}\r\nConnection: close\r\n\r\n`);
+      const result = await raw(proxy, `GET http://127.0.0.1:${CLOSED_PORT}/x HTTP/1.1\r\nHost: 127.0.0.1:${CLOSED_PORT}\r\nConnection: close\r\n\r\n`);
       expect(result.response).toMatch(/^HTTP\/1\.1 502 /);
-      const tunnel = await raw(proxy, `CONNECT 127.0.0.1:${closed} HTTP/1.1\r\nHost: 127.0.0.1:${closed}\r\n\r\n`);
+      const tunnel = await raw(proxy, `CONNECT 127.0.0.1:${CLOSED_PORT} HTTP/1.1\r\nHost: 127.0.0.1:${CLOSED_PORT}\r\n\r\n`);
       expect(tunnel.response).toMatch(/^HTTP\/1\.1 502 /);
       expect(blocks).toEqual([]);
     } finally {

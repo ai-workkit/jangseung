@@ -6,6 +6,7 @@ import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { BrowserUnavailableError, StepFailedError, StepWithoutActionError, runInBrowser, type BrowserPageResult, type BrowserPageOptions, type BrowserPageStep } from './browser-check';
 import { runInBrowserNative } from './browser-check-native';
+import { CLOSED_PORT } from './test-helpers';
 
 /**
  * 옛 러너(`runInBrowser`, Playwright)와 새 러너(`runInBrowserNative`, Rust CDP)가 같은 로컬 고정 페이지에서 같은 결과를 내는지 견준다(ADR-199).
@@ -21,7 +22,6 @@ const page = (body: string, head = '') => `<!doctype html><html><head>${head}</h
 
 let server: Server;
 let base = '';
-let closedPort = 0;
 /** 허용 밖 서버. 요청이 닿으면 센다 */
 let outside: Server;
 let outsideBase = '';
@@ -141,7 +141,7 @@ function route(path: string): { status?: number; type?: string; body: string | B
         ),
       };
     case '/refused-image':
-      return { body: page(`<img src="http://127.0.0.1:${closedPort}/gone.png">` + scripts(`fetch('http://127.0.0.1:${closedPort}/api').catch(() => {})`)) };
+      return { body: page(`<img src="http://127.0.0.1:${CLOSED_PORT}/gone.png">` + scripts(`fetch('http://127.0.0.1:${CLOSED_PORT}/api').catch(() => {})`)) };
     case '/media':
       return {
         body: page(
@@ -324,12 +324,6 @@ function route(path: string): { status?: number; type?: string; body: string | B
 }
 
 beforeAll(async () => {
-  // 닫힌 포트: 서버를 띄웠다가 닫아 번호만 얻는다
-  const probe = createServer();
-  await new Promise<void>((resolve) => probe.listen(0, '127.0.0.1', resolve));
-  closedPort = (probe.address() as AddressInfo).port;
-  await new Promise<void>((resolve) => probe.close(() => resolve()));
-
   outside = createServer((_request, response) => {
     outsideHits += 1;
     response.writeHead(200, { 'content-type': 'text/plain', 'access-control-allow-origin': '*' });
@@ -489,7 +483,7 @@ describe('Rust 러너는 옛 러너와 같은 결과를 낸다 (ADR-199)', { tim
   });
 
   it('이동이 실패하면 오류 글의 첫 줄이 같다 (닫힌 포트)', async () => {
-    const url = `http://127.0.0.1:${closedPort}/`;
+    const url = `http://127.0.0.1:${CLOSED_PORT}/`;
     const old = await firstLineOfRejection(runInBrowser, url);
     const native = await firstLineOfRejection(runInBrowserNative, url);
     expect(old).toMatch(/^page\.goto: net::ERR_CONNECTION_REFUSED at /);
