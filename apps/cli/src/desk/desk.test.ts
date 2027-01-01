@@ -596,7 +596,8 @@ describe('desk 작업대: 세션 조작과 알림(#864)', () => {
     const ctx = setup();
     ctx.io.type('\x02p');
     await tick();
-    expect(ctx.io.all).toContain('멈출까요');
+    // 제목이 같은 세션이 있어도 어느 것인지 보인다
+    expect(plain(ctx.io.all)).toMatch(/ a ‹[^›]*› 세션을 멈출까요/);
     ctx.io.type('y');
     await tick();
     expect(ctx.client.of('stop').map((call) => call.id)).toEqual(['a']);

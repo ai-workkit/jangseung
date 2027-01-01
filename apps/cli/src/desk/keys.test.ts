@@ -364,8 +364,21 @@ describe('세션 조작: 멈추기·이어서 작업·이름 바꾸기(#864)', (
   const stopped = (id: string): DeskItem => ({ ...item(id), state: 'stopped' });
   const opened = (patch: Partial<DeskState> = {}): DeskState => withItems({ slots: ['a', undefined, undefined, undefined], ...patch });
 
-  it('Ctrl-b p는 사이드바에서 고른 세션을 멈출지 묻고, y면 멈춘다', () => {
-    const asked = handleInput(opened({ selected: 1 }), '\x02p');
+  it('Ctrl-b p와 r은 사이드바에서 다른 세션을 골라 두었어도 보고 있는 칸의 세션에 듣는다', () => {
+    expect(handleInput(opened({ selected: 1 }), '\x02p').state.confirm).toEqual({ action: 'stop', id: 'a', title: 'a' });
+    const items = [stopped('a'), stopped('b')];
+    expect(handleInput(opened({ items, selected: 1 }), '\x02r').state.confirm).toEqual({ action: 'resume', id: 'a', title: 'a' });
+    // 카드 화면에서는 고른 카드다
+    expect(handleInput(opened({ items, selected: 1, view: 'space' }), 'r').state.confirm).toMatchObject({ id: 'b' });
+    // 칸의 세션이 목록에서 사라졌으면 다른 세션을 건드리지 않는다
+    const gone = handleInput(opened({ slots: ['zz', undefined, undefined, undefined], selected: 1 }), '\x02p').state;
+    expect(gone.confirm).toBeUndefined();
+    expect(gone.message).toContain('목록에 없습니다');
+  });
+
+  it('칸이 비었거나 셸이면 Ctrl-b p는 사이드바에서 고른 세션을 멈출지 묻고, y면 멈춘다', () => {
+    expect(handleInput(opened({ selected: 1, slots: ['shell:1', undefined, undefined, undefined] }), '\x02p').state.confirm).toMatchObject({ id: 'b' });
+    const asked = handleInput(opened({ selected: 1, slots: [undefined, undefined, undefined, undefined] }), '\x02p');
     expect(asked.state.confirm).toEqual({ action: 'stop', id: 'b', title: 'b' });
     expect(asked.effects).toEqual([]);
     const done = handleInput(asked.state, 'y');
