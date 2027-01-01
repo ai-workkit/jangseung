@@ -1,4 +1,4 @@
-//! 실행 파일 시험: 이 컴퓨터의 desk와 명령이 붙는 유닉스 소켓(ADR-380). 두 모드(Node 앞단, `--engine rust`)가 같은 규칙을 지키는지 본다
+//! 실행 파일 시험: 이 컴퓨터의 desk와 명령이 붙는 유닉스 소켓(ADR-381). 두 모드(Node 앞단, `--engine rust`)가 같은 규칙을 지키는지 본다
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::os::unix::fs::PermissionsExt;

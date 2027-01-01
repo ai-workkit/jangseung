@@ -1,5 +1,5 @@
 /**
- * 이 컴퓨터의 스튜디오에 유닉스 소켓으로 붙는다(ADR-380). 앞단(crates/jangseung-server의 `PUBLIC_SOCKET`)이 데이터 폴더의
+ * 이 컴퓨터의 스튜디오에 유닉스 소켓으로 붙는다(ADR-381). 앞단(crates/jangseung-server의 `PUBLIC_SOCKET`)이 데이터 폴더의
  * `launch/run/jangseung.sock`에서 듣는다. 자리가 늘 같아 포트를 몰라도 찾고, 브라우저와 다른 사용자는 닿지 못한다.
  * 소켓으로 붙어도 로컬 토큰은 그대로 싣는다: 같은 사용자의 다른 프로세스도 이 소켓에 붙을 수 있다
  */

@@ -10,7 +10,7 @@ import { isOwnSocket, socketFetch, studioSocketPath } from '../studio-socket';
 
 export interface StopDeps {
   platform: NodeJS.Platform;
-  paths: { pid: string; /** 앞단이 듣는 유닉스 소켓(ADR-380) */ socket: string };
+  paths: { pid: string; /** 앞단이 듣는 유닉스 소켓(ADR-381) */ socket: string };
   /** 프로세스가 살아 있는지 */
   isAlive: (pid: number) => boolean;
   /** 분리해 띄운 프로세스 그룹에 신호를 보낸다 */

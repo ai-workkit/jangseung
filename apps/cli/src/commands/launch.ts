@@ -135,7 +135,7 @@ export interface LaunchDeps {
 export interface LaunchOptions {
   mode: LaunchMode;
   /**
-   * 사람이 정한 포트. 없으면 떠 있는 스튜디오를 찾고, 없으면 유닉스 소켓만 열어 띄운다(ADR-380).
+   * 사람이 정한 포트. 없으면 떠 있는 스튜디오를 찾고, 없으면 유닉스 소켓만 열어 띄운다(ADR-381).
    * 포트가 필요한 설정(`needsPort`)이면 DEFAULT_PORT나 빈 포트도 연다(ADR-379)
    */
   port?: number;

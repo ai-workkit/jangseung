@@ -737,7 +737,7 @@ describe('두 launch가 겹칠 때(#1671, ADR-308)', () => {
   });
 });
 
-describe('runLaunch: 포트를 적지 않으면 유닉스 소켓만 연다(ADR-380)', () => {
+describe('runLaunch: 포트를 적지 않으면 유닉스 소켓만 연다(ADR-381)', () => {
   const marked: ProbeResult = { reachable: true, status: 200, body: '{"ok":true,"app":"b-studio"}' };
   const quiet = () => ({ log: vi.spyOn(console, 'log').mockImplementation(() => {}), error: vi.spyOn(console, 'error').mockImplementation(() => {}) });
   const sockets: Server[] = [];
