@@ -15,6 +15,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { ShellPty } from './desk';
 import { ensureExecDir } from './exec-socket';
+import type { ClaudeAsk } from './osc133';
 
 export const SHELL_PROTOCOL = 1;
 const SOCKET = 'shells.sock';
@@ -56,7 +57,10 @@ export type ToKeeper =
   | { t: 'list'; id: number }
   | ({ t: 'open'; id: number; dir: string; env: Record<string, string> } & Size)
   | ({ t: 'attach'; key: string } & Size)
-  | { t: 'input'; key: string; data: string }
+  /** script: 사람이 친 것이 아니라 jangseung exec가 넣은 줄이다 */
+  | { t: 'input'; key: string; data: string; script?: true }
+  /** claude 물음의 답(ADR-379). 답 파일은 셸을 든 쪽이 쓴다 */
+  | { t: 'answer'; key: string; q: string; kind: 'plain' | 'refuse'; text: string }
   | ({ t: 'resize'; key: string } & Size)
   | { t: 'flow'; key: string; paused: boolean }
   | { t: 'kill'; key: string }
@@ -81,6 +85,8 @@ export type FromKeeper =
   | ({ t: 'screen'; key: string } & ShellScreen)
   /** other: 다른 desk가 마지막에 입력해 그 desk의 크기를 따른다 */
   | ({ t: 'size'; key: string; other: boolean } & Size)
+  /** 셸에서 claude를 쳤다. 마지막에 입력한 desk 하나에만 보낸다: 둘이 받으면 세션도 둘이 된다 */
+  | ({ t: 'claude'; key: string; scripted: boolean } & ClaudeAsk)
   | { t: 'exit'; key: string; code: number };
 
 /** 소켓에서 한 줄씩 읽는다. 상한을 넘거나 JSON이 아니면 연결을 끊는다 */
@@ -248,6 +254,7 @@ export class KeptPty implements ShellPty {
   #onExit: ((event: { exitCode: number }) => void) | undefined;
   #onScreen: ((screen: ShellScreen) => void) | undefined;
   #onSize: ((size: Size & { other: boolean }) => void) | undefined;
+  #onClaude: ((ask: ClaudeAsk & { scripted: boolean }) => void) | undefined;
   /** 듣는 자리가 붙기 전에 온 것 */
   #early: FromKeeper[] = [];
 
@@ -264,6 +271,7 @@ export class KeptPty implements ShellPty {
     if (message.t === 'data') this.#onData?.(message.data);
     else if (message.t === 'screen') this.#onScreen?.(message);
     else if (message.t === 'size') this.#onSize?.(message);
+    else if (message.t === 'claude') this.#onClaude?.(message);
     else if (message.t === 'exit') {
       this.#link.ptys.delete(this.key);
       this.#onExit({ exitCode: message.code });
@@ -275,8 +283,12 @@ export class KeptPty implements ShellPty {
     this.#link.send({ t: 'attach', key: this.key, ...size });
   }
 
-  write(data: string): void {
-    this.#link.send({ t: 'input', key: this.key, data });
+  write(data: string, script = false): void {
+    this.#link.send({ t: 'input', key: this.key, data, ...(script ? { script } : {}) });
+  }
+
+  answer(q: string, kind: 'plain' | 'refuse', text: string): void {
+    this.#link.send({ t: 'answer', key: this.key, q, kind, text });
   }
 
   resize(cols: number, rows: number): void {
@@ -306,6 +318,10 @@ export class KeptPty implements ShellPty {
 
   onSize(listener: (size: Size & { other: boolean }) => void): void {
     this.#onSize = listener;
+  }
+
+  onClaude(listener: (ask: ClaudeAsk & { scripted: boolean }) => void): void {
+    this.#onClaude = listener;
   }
 
   /** 마지막에 붙인다: 그때까지 온 것이 차례로 나온다 */

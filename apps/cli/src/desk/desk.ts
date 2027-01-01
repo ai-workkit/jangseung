@@ -3513,7 +3513,7 @@ export class DeskApp {
 
   /** 떼어 든 셸을 칸에 잇는다 */
   #holdKept(id: string, entry: ShellEntry, { key, pty, nonce }: KeptShell): void {
-    const listen = () => (entry.exec = nonce ? new ShellExec(nonce, (data) => pty.write(data)) : undefined);
+    const listen = () => (entry.exec = nonce ? new ShellExec(nonce, (data) => pty.write(data, true)) : undefined);
     entry.pty = pty;
     entry.key = key;
     listen();
@@ -3526,6 +3526,10 @@ export class DeskApp {
       entry.exec?.end('desk가 셸의 출력을 따라가지 못해 놓쳤습니다. 명령은 셸에서 계속 돕니다');
       listen();
       this.#redrawShell(id, entry, pty, screen);
+    });
+    pty.onClaude((ask) => {
+      entry.exec?.asked(ask.q);
+      void this.#claudeTyped(id, entry, ask, (kind, text) => pty.answer(ask.q, kind, text));
     });
     pty.onSize(({ cols, rows, other }) => {
       entry.other = other ? { cols, rows } : undefined;

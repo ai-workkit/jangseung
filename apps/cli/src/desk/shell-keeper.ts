@@ -8,8 +8,10 @@ import { lstatSync } from 'node:fs';
 import net from 'node:net';
 import { spawn as spawnPty, type IPty } from '@lydell/node-pty';
 import { ensureExecDir } from './exec-socket';
+import type { ClaudeAsk } from './osc133';
 import { PaneTerminal } from './pane';
-import { planShell } from './shell-integration';
+import { ShellExec } from './shell-exec';
+import { planShell, type ShellPlan } from './shell-integration';
 import { inspectSocket, readLines, removeDeadSocket, SHELL_PROTOCOL, shellSocket, withSocketLock, type FromKeeper, type Reply, type ShellPlace, type Size, type ToKeeper } from './shell-keep';
 
 const MAX_SHELLS = 16;
@@ -19,6 +21,7 @@ const PARSE_LOW = 1024 * 1024;
 /** desk 하나에 보내지 못하고 쌓아 두는 양 */
 const SEND_HIGH = 4 * 1024 * 1024;
 const MAX_CELLS = 1_000;
+const NO_DESK = '물어볼 desk가 없어 켜지 않았습니다. 다시 치면 됩니다. 검사 없이 켜려면 command claude';
 
 export interface KeeperOptions {
   dir: string;
@@ -54,7 +57,11 @@ interface Shell {
   /** 마지막에 입력한 desk. 셸의 크기는 이 desk의 칸을 따른다 */
   lead: Client | undefined;
   place?: ShellPlace;
-  cleanup: () => void;
+  plan: ShellPlan;
+  /** 셸 통합 표지를 읽어 claude 물음을 안다. 명령을 넣는 데는 쓰지 않는다 */
+  marks: ShellExec;
+  /** claude 물음을 받아 간 desk. 답했거나 물음이 없으면 undefined */
+  asker: Client | undefined;
   ptyPaused: boolean;
   stall?: NodeJS.Timeout;
 }
@@ -184,7 +191,12 @@ export class ShellKeeper {
           shell.lead = client;
           this.#fit(shell);
         }
+        if (message.script) shell.marks.typedByScript();
         shell.pty.write(message.data);
+        return;
+      case 'answer':
+        // 번호는 파일 이름에 들어간다. 이 desk가 받아 간, 셸이 지금 기다리는 번호에만 답한다
+        if (shell.asker === client && shell.marks.asking(message.q)) this.#answer(shell, message.q, message.kind === 'plain' ? 'plain' : 'refuse', String(message.text));
         return;
       case 'resize':
         if (!viewer) return;
@@ -211,7 +223,8 @@ export class ShellKeeper {
       throw error;
     }
     const term = new PaneTerminal(size.cols, size.rows);
-    const shell: Shell = { key: String(++this.#seq), dir, ...(plan.nonce ? { nonce: plan.nonce } : {}), pty, term, size, viewers: new Map(), lead: client, cleanup: plan.cleanup, ptyPaused: false };
+    const marks = new ShellExec(plan.nonce, () => {}, (ask) => this.#asked(shell, ask));
+    const shell: Shell = { key: String(++this.#seq), dir, ...(plan.nonce ? { nonce: plan.nonce } : {}), pty, term, size, viewers: new Map(), lead: client, plan, marks, asker: undefined, ptyPaused: false };
     shell.viewers.set(client, { size, paused: false, held: undefined, stale: false });
     this.#shells.set(shell.key, shell);
     clearTimeout(this.#idle);
@@ -223,6 +236,8 @@ export class ShellKeeper {
       const parsed = () => this.#flow(shell);
       term.write(data).then(parsed, parsed);
       this.#cast(shell, { t: 'data', key: shell.key, data });
+      // 물음은 그것이 든 출력 뒤에 보낸다
+      marks.feed(data);
       this.#flow(shell);
     });
     pty.onExit(({ exitCode }) => this.#ended(shell, exitCode));
@@ -232,7 +247,7 @@ export class ShellKeeper {
   #ended(shell: Shell, code: number): void {
     clearTimeout(shell.stall);
     this.#shells.delete(shell.key);
-    shell.cleanup();
+    shell.plan.cleanup();
     // 붙지 않은 desk도 그 칸을 들고 있을 수 있다
     for (const client of this.#clients) {
       const viewer = shell.viewers.get(client);
@@ -243,6 +258,35 @@ export class ShellKeeper {
     // 보내기로 한 화면을 다 뜬 뒤에 버린다
     shell.term.capture(() => shell.term.dispose());
     if (this.#shells.size === 0) this.#armIdle();
+  }
+
+  /** 셸에서 claude를 쳤다. 물어볼 desk가 없으면 셸이 답을 기다리며 서 있지 않게 바로 돌려보낸다 */
+  #asked(shell: Shell, ask: ClaudeAsk & { scripted: boolean }): void {
+    shell.dir = ask.cwd;
+    const viewer = shell.lead && shell.viewers.get(shell.lead);
+    shell.asker = shell.lead;
+    if (!viewer || viewer.stale) return this.#answer(shell, ask.q, 'refuse', NO_DESK);
+    const message: FromKeeper = { t: 'claude', key: shell.key, ...ask };
+    if (viewer.held) viewer.held.push(message);
+    else this.#send(shell.lead!, message);
+  }
+
+  #answer(shell: Shell, q: string, kind: 'plain' | 'refuse', text: string): void {
+    shell.asker = undefined;
+    try {
+      shell.plan.answer?.(q, kind, text);
+    } catch {
+      // 답을 쓰지 못했다(디스크가 가득 참 등). 기다리는 셸을 프롬프트로 돌려보낸다
+      shell.pty.write('\x03');
+    }
+  }
+
+  /** 물음을 받아 간 desk가 답할 수 없게 됐다 */
+  #orphan(shell: Shell, client: Client): void {
+    if (shell.asker !== client) return;
+    const q = shell.marks.question;
+    if (q) this.#answer(shell, q, 'refuse', NO_DESK);
+    shell.asker = undefined;
   }
 
   #armIdle(): void {
@@ -262,6 +306,8 @@ export class ShellKeeper {
     const viewer = shell.viewers.get(client)!;
     viewer.stale = false;
     viewer.held = [];
+    // 놓친 출력에 물음이 있었을 수 있다
+    this.#orphan(shell, client);
     const { held } = viewer;
     shell.term.capture((data) => {
       if (viewer.held !== held) return;
@@ -293,6 +339,7 @@ export class ShellKeeper {
 
   #leave(shell: Shell, client: Client): void {
     if (!shell.viewers.delete(client)) return;
+    this.#orphan(shell, client);
     if (shell.lead === client) {
       shell.lead = [...shell.viewers.keys()].at(-1);
       this.#fit(shell);

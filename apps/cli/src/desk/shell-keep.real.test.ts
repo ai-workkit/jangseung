@@ -257,6 +257,125 @@ setInterval(() => {}, 1000);`,
   });
 });
 
+// 진짜 claude는 부르지 않는다. 가짜를 PATH 맨 앞에 둔다
+describe.each(SHELLS.filter((file) => file !== '/bin/bash'))('떼어 든 셸에서 claude(%s)', (file) => {
+  beforeEach(() => {
+    mkdirSync(path.join(home, 'bin'));
+    writeFileSync(path.join(home, 'bin', 'claude'), '#!/bin/sh\necho "fake[$*]"\n', { mode: 0o755 });
+    writeFileSync(path.join(home, file.endsWith('zsh') ? '.zshrc' : '.bash_profile'), `export PATH="${home}/bin:$PATH"\nPS1='ready> '\n`);
+  });
+  type Ask = Parameters<Parameters<KeptPty['onClaude']>[0]>[0];
+  const asksOf = (pty: KeptPty) => {
+    const asks: Ask[] = [];
+    pty.onClaude((ask) => asks.push(ask));
+    return asks;
+  };
+  const claude = async (keep: ShellKeep) => {
+    const shell = await open(keep, file);
+    const asks = asksOf(shell.pty);
+    await shell.view.shows('ready>');
+    shell.pty.write('claude; echo "back=$?."\r');
+    return { ...shell, asks };
+  };
+
+  it('답은 든 쪽이 쓴다: plain이면 평소의 claude를 켜고, 지금 기다리는 번호가 아니면 쓰지 않는다', async () => {
+    const { pty, view, asks } = await claude(await desk());
+    await until(() => asks.length === 1, '물음');
+    expect(asks[0]).toMatchObject({ jobs: 0, scripted: false });
+    expect(asks[0]!.cwd).toContain(path.basename(home));
+    for (const q of ['0'.repeat(24), '../../escaped', `${asks[0]!.q}/../x`]) pty.answer(q, 'plain', '틀린 번호');
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect(view.text()).not.toContain('fake[');
+    pty.answer(asks[0]!.q, 'plain', '검사 없이 켭니다');
+    await view.shows(/검사 없이 켭니다\nfake\[\]\nback=0\./);
+  });
+
+  it('묻고 있는 desk가 닫히면 셸은 바로 프롬프트로 돌아오고, 다시 붙은 desk에서 또 칠 수 있다', async () => {
+    const first = await desk();
+    const { asks } = await claude(first);
+    await until(() => asks.length === 1, '물음');
+    first.close();
+    const back = await again();
+    const more = asksOf(back.pty);
+    await back.view.shows('back=1.');
+    expect(back.view.text()).toContain('물어볼 desk가 없어');
+    expect(back.view.text()).not.toContain('fake[');
+    back.pty.write('claude\r');
+    await until(() => more.length === 1, '다시 붙은 desk의 물음');
+    back.pty.answer(more[0]!.q, 'plain', '검사 없이 켭니다');
+    await back.view.shows('fake[]');
+  });
+
+  it('미리 친 claude가 desk가 없을 때 돌면 기다리지 않는다', async () => {
+    const first = await desk();
+    const { pty, view } = await open(first, file);
+    await view.shows('ready>');
+    pty.write(`sleep 1; touch ${home}/slept\r`);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    pty.write(`claude; touch ${home}/done\r`);
+    first.close();
+    await until(() => existsSync(path.join(home, 'done')), 'claude가 돌아옴');
+    await (await again()).view.shows('물어볼 desk가 없어');
+  });
+
+  it('desk 둘이 보고 있으면 친 쪽에만 묻고, 다른 쪽의 답은 받지 않는다', async () => {
+    const one = await desk();
+    const first = await open(one, file);
+    const asked = asksOf(first.pty);
+    await first.view.shows('ready>');
+    const two = await again();
+    const other = asksOf(two.pty);
+    await two.view.shows('ready>');
+    two.pty.write('claude\r');
+    await until(() => other.length === 1, '친 쪽의 물음');
+    first.pty.answer(other[0]!.q, 'plain', '가로챔');
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect(asked).toEqual([]);
+    expect(two.view.text()).not.toContain('가로챔');
+    two.pty.answer(other[0]!.q, 'refuse', '열지 않습니다');
+    await first.view.shows('열지 않습니다');
+  });
+
+  it('exec가 넣은 줄은 그렇다고 알리고, 다음 줄은 사람이 친 것으로 본다', async () => {
+    const { pty, view } = await open(await desk(), file);
+    const asks = asksOf(pty);
+    await view.shows('ready>');
+    for (const script of [true, false]) {
+      pty.write('claude\r', script);
+      const want = script ? 1 : 2;
+      await until(() => asks.length === want, '물음');
+      pty.answer(asks.at(-1)!.q, 'refuse', `답 ${want}`);
+      await view.shows(new RegExp(`답 ${want}\\n+ready>`));
+    }
+    expect(asks.map((ask) => ask.scripted)).toEqual([true, false]);
+  });
+
+  it('물음을 받아 간 desk가 출력을 놓쳤으면 셸을 프롬프트로 돌려보낸다', async () => {
+    keepers.push(new ShellKeeper({ dir, version: '시험', stallMs: 200, onEnd: () => {} }));
+    expect(await keepers[0]!.start()).toBe('ok');
+    const { pty, view, asks } = await claude(await desk());
+    await until(() => asks.length === 1, '물음');
+    pty.pause();
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    pty.resume();
+    await view.shows('back=1.');
+    expect(view.text()).not.toContain('fake[');
+  });
+
+  it('따라오지 못하는 desk에는 묻지 않고 돌려보낸다', async () => {
+    keepers.push(new ShellKeeper({ dir, version: '시험', stallMs: 200, onEnd: () => {} }));
+    expect(await keepers[0]!.start()).toBe('ok');
+    const { pty, view } = await open(await desk(), file);
+    const asks = asksOf(pty);
+    await view.shows('ready>');
+    pty.pause();
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    pty.write(`claude; touch ${home}/done\r`);
+    await until(() => existsSync(path.join(home, 'done')), 'claude가 돌아옴');
+    expect(asks).toEqual([]);
+  });
+});
+
 describe('붙을 수 없는 자리', () => {
   it.each([
     ['일반 파일', () => writeFileSync(shellSocket(dir), 'x', { mode: 0o600 })],
