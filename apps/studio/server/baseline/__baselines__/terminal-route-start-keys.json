@@ -1,0 +1,302 @@
+{
+  "http": [
+    {
+      "body": {
+        "error": "세션 터미널은 이 컴퓨터의 주소(127.0.0.1 · localhost)로 연 화면에서만 씁니다"
+      },
+      "contentType": "application/json",
+      "method": "POST",
+      "path": "/api/sessions/<s>/terminal/start-keys",
+      "sent": "{\"keys\":[\"\\r\"]}",
+      "status": 403,
+      "step": "다른 이름으로 온 요청"
+    },
+    {
+      "body": {
+        "error": "인증 없이 띄운 스튜디오는 로컬 토큰이 있는 요청만 받습니다. `studio` 명령이나 터미널 작업대(desk)로 부르세요"
+      },
+      "contentType": "application/json",
+      "method": "POST",
+      "path": "/api/sessions/<s>/terminal/start-keys",
+      "sent": "{\"keys\":[\"\\r\"]}",
+      "status": 403,
+      "step": "토큰 없음"
+    },
+    {
+      "body": {
+        "error": "세션을 찾을 수 없습니다"
+      },
+      "contentType": "application/json",
+      "method": "POST",
+      "path": "/api/sessions/no-such/terminal/start-keys",
+      "sent": "{",
+      "status": 404,
+      "step": "없는 세션은 본문보다 앞이다"
+    },
+    {
+      "body": {
+        "error": "멈춘 세션에서는 터미널을 열 수 없습니다. 이어서 작업(Ctrl-b r)한 뒤 다시 여세요"
+      },
+      "contentType": "application/json",
+      "method": "POST",
+      "path": "/api/sessions/<stopped>/terminal/start-keys",
+      "sent": "{",
+      "status": 409,
+      "step": "멈춘 세션은 본문보다 앞이다"
+    },
+    {
+      "body": {
+        "error": "시작 창 키 요청이 올바르지 않습니다: Invalid input: expected object, received undefined"
+      },
+      "contentType": "application/json",
+      "method": "POST",
+      "path": "/api/sessions/<s>/terminal/start-keys",
+      "sent": "{",
+      "status": 400,
+      "step": "깨진 본문"
+    },
+    {
+      "body": {
+        "error": "시작 창 키 요청이 올바르지 않습니다: Invalid input: expected object, received undefined"
+      },
+      "contentType": "application/json",
+      "method": "POST",
+      "path": "/api/sessions/<s>/terminal/start-keys",
+      "sent": "",
+      "status": 400,
+      "step": "빈 본문"
+    },
+    {
+      "body": {
+        "error": "시작 창 키 요청이 올바르지 않습니다: Invalid input: expected object, received array"
+      },
+      "contentType": "application/json",
+      "method": "POST",
+      "path": "/api/sessions/<s>/terminal/start-keys",
+      "sent": "[]",
+      "status": 400,
+      "step": "객체가 아님"
+    },
+    {
+      "body": {
+        "error": "시작 창 키 요청이 올바르지 않습니다: Invalid input: expected array, received undefined"
+      },
+      "contentType": "application/json",
+      "method": "POST",
+      "path": "/api/sessions/<s>/terminal/start-keys",
+      "sent": "{}",
+      "status": 400,
+      "step": "keys가 없음"
+    },
+    {
+      "body": {
+        "error": "시작 창 키 요청이 올바르지 않습니다: Invalid input: expected array, received string"
+      },
+      "contentType": "application/json",
+      "method": "POST",
+      "path": "/api/sessions/<s>/terminal/start-keys",
+      "sent": "{\"keys\":\"\\r\"}",
+      "status": 400,
+      "step": "keys가 글자"
+    },
+    {
+      "body": {
+        "error": "시작 창 키 요청이 올바르지 않습니다: Invalid input: expected array, received null"
+      },
+      "contentType": "application/json",
+      "method": "POST",
+      "path": "/api/sessions/<s>/terminal/start-keys",
+      "sent": "{\"keys\":null}",
+      "status": 400,
+      "step": "keys가 null"
+    },
+    {
+      "body": {
+        "error": "시작 창 키 요청이 올바르지 않습니다: Too small: expected array to have >=1 items"
+      },
+      "contentType": "application/json",
+      "method": "POST",
+      "path": "/api/sessions/<s>/terminal/start-keys",
+      "sent": "{\"keys\":[]}",
+      "status": 400,
+      "step": "빈 배열"
+    },
+    {
+      "body": {
+        "error": "시작 창 키 요청이 올바르지 않습니다: Invalid input: expected string, received number"
+      },
+      "contentType": "application/json",
+      "method": "POST",
+      "path": "/api/sessions/<s>/terminal/start-keys",
+      "sent": "{\"keys\":[\"\\u001b[B\",1]}",
+      "status": 400,
+      "step": "글자가 아닌 원소"
+    },
+    {
+      "body": {
+        "error": "시작 창 키 요청이 올바르지 않습니다: Too small: expected string to have >=1 characters"
+      },
+      "contentType": "application/json",
+      "method": "POST",
+      "path": "/api/sessions/<s>/terminal/start-keys",
+      "sent": "{\"keys\":[\"\",1]}",
+      "status": 400,
+      "step": "빈 글자"
+    },
+    {
+      "body": {
+        "error": "시작 창 키 요청이 올바르지 않습니다: Too big: expected string to have <=8 characters"
+      },
+      "contentType": "application/json",
+      "method": "POST",
+      "path": "/api/sessions/<s>/terminal/start-keys",
+      "sent": "{\"keys\":[\"123456789\"]}",
+      "status": 400,
+      "step": "긴 글자"
+    },
+    {
+      "body": {
+        "error": "시작 창 키 요청이 올바르지 않습니다: Too big: expected string to have <=8 characters"
+      },
+      "contentType": "application/json",
+      "method": "POST",
+      "path": "/api/sessions/<s>/terminal/start-keys",
+      "sent": "{\"keys\":[\"😀😀😀😀😀😀😀😀😀\"]}",
+      "status": 400,
+      "step": "이모지 아홉 개"
+    },
+    {
+      "body": {
+        "error": "시작 창 키 요청이 올바르지 않습니다: Too big: expected array to have <=16 items"
+      },
+      "contentType": "application/json",
+      "method": "POST",
+      "path": "/api/sessions/<s>/terminal/start-keys",
+      "sent": "{\"keys\":[\"\\u001b[B\",\"\\u001b[B\",\"\\u001b[B\",\"\\u001b[B\",\"\\u001b[B\",\"\\u001b[B\",\"\\u001b[B\",\"\\u001b[B\",\"\\u001b[B\",\"\\u001b[B\",\"\\u001b[B\",\"\\u001b[B\",\"\\u001b[B\",\"\\u001b[B\",\"\\u001b[B\",\"\\u001b[B\",\"\\u001b[B\"]}",
+      "status": 400,
+      "step": "열일곱 개"
+    },
+    {
+      "body": {
+        "error": "시작 창 키 요청이 올바르지 않습니다: Too big: expected array to have <=16 items"
+      },
+      "contentType": "application/json",
+      "method": "POST",
+      "path": "/api/sessions/<s>/terminal/start-keys",
+      "sent": "{\"keys\":[\"\\u001b[B\",\"\\u001b[B\",\"\\u001b[B\",\"\\u001b[B\",\"\\u001b[B\",\"\\u001b[B\",\"\\u001b[B\",\"\\u001b[B\",\"\\u001b[B\",\"\\u001b[B\",\"\\u001b[B\",\"\\u001b[B\",\"\\u001b[B\",\"\\u001b[B\",\"\\u001b[B\",\"\\u001b[B\",\"\"]}",
+      "status": 400,
+      "step": "열일곱 개이고 빈 글자가 있음"
+    },
+    {
+      "body": {
+        "error": "시작 창에는 방향키·Tab·Enter·Esc·숫자 1~9만 보냅니다"
+      },
+      "contentType": "application/json",
+      "method": "POST",
+      "path": "/api/sessions/<s>/terminal/start-keys",
+      "sent": "{\"keys\":[\"y\"]}",
+      "status": 400,
+      "step": "글자 키"
+    },
+    {
+      "body": {
+        "error": "시작 창에는 Enter·Esc·숫자 같은 답하는 키를 맨 끝에 하나만 보냅니다"
+      },
+      "contentType": "application/json",
+      "method": "POST",
+      "path": "/api/sessions/<s>/terminal/start-keys",
+      "sent": "{\"keys\":[\"\\r\",\"\\u001b[B\"]}",
+      "status": 400,
+      "step": "답하는 키 뒤에 이어지는 키"
+    },
+    {
+      "body": {
+        "error": "시작 창에는 방향키·Tab·Enter·Esc·숫자 1~9만 보냅니다"
+      },
+      "contentType": "application/json",
+      "method": "POST",
+      "path": "/api/sessions/<s>/terminal/start-keys",
+      "sent": "{\"keys\":[\"\\ud800\"]}",
+      "status": 400,
+      "step": "짝 없는 서로게이트"
+    },
+    {
+      "body": {
+        "error": "터미널이 열려 있지 않습니다"
+      },
+      "contentType": "application/json",
+      "method": "POST",
+      "path": "/api/sessions/<s>/terminal/start-keys",
+      "sent": "{\"keys\":[\"\\u001b[B\",\"\\r\"]}",
+      "status": 409,
+      "step": "열지 않은 터미널"
+    },
+    {
+      "body": {
+        "ok": true
+      },
+      "contentType": "application/json",
+      "method": "POST",
+      "path": "/api/sessions/<s>/terminal",
+      "sent": "{\"action\":\"open\",\"cols\":80,\"rows\":24}",
+      "status": 200,
+      "step": "열기"
+    },
+    {
+      "body": {
+        "error": "CLI 시작 창을 기다리는 터미널이 아닙니다(첫 요청으로 연 터미널이 아니거나, 아직 CLI가 뜨는 중입니다)"
+      },
+      "contentType": "application/json",
+      "method": "POST",
+      "path": "/api/sessions/<s>/terminal/start-keys",
+      "sent": "{\"keys\":[\"\\u001b[B\",\"\\r\"]}",
+      "status": 409,
+      "step": "첫 요청 없이 연 터미널"
+    },
+    {
+      "body": {
+        "ok": true
+      },
+      "contentType": "application/json",
+      "method": "POST",
+      "path": "/api/sessions/<s>/terminal",
+      "sent": "{\"action\":\"close\"}",
+      "status": 200,
+      "step": "닫기"
+    },
+    {
+      "body": {
+        "error": "터미널이 열려 있지 않습니다"
+      },
+      "contentType": "application/json",
+      "method": "POST",
+      "path": "/api/sessions/<s>/terminal/start-keys",
+      "sent": "{\"keys\":[\"\\r\"]}",
+      "status": 409,
+      "step": "닫은 터미널"
+    }
+  ],
+  "events": {
+    "streams": []
+  },
+  "disk": {
+    "changed": [
+      "gateway/<sandbox>/b-studio-gateway.json",
+      "gateway/<sandbox>/b-studio-hook.mjs",
+      "gateway/<sandbox>/bin/claude",
+      "gateway/<sandbox>/mcp.json",
+      "gateway/<sandbox>/settings.json",
+      "gateway/<sandbox>/shell/bashrc",
+      "gateway/<sandbox>/shell/zsh/.zlogin",
+      "gateway/<sandbox>/shell/zsh/.zprofile",
+      "gateway/<sandbox>/shell/zsh/.zshenv",
+      "gateway/<sandbox>/shell/zsh/.zshrc"
+    ]
+  },
+  "docker": {
+    "mutating": [],
+    "atShutdown": [],
+    "readKinds": [],
+    "unknown": []
+  }
+}

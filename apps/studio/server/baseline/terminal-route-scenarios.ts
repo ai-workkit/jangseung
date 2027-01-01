@@ -392,6 +392,64 @@ export const terminalRouteScenarios: TerminalRouteScenario[] = [
     },
   },
   {
+    name: 'terminal-route-start-keys',
+    covers: '시작 창 키(#1873): 접근 403 → 세션 404 → 본문 400(너무 긴 배열은 원소보다 먼저) → 키 묶음 400(글자·답하는 키 뒤의 키) → 열지 않은 터미널 409 → 첫 요청 없이 연 터미널 409. 멈춘 세션 409',
+    opens: true,
+    options: { terminal: true, env: { JANGSEUNG_ALLOWED_HOSTS: 'remote.test' } },
+    run: async (driver) => {
+      await driver.make('s');
+      await driver.make('stopped');
+      await driver.call('멈추기', 'DELETE', '/api/sessions/{stopped}', { quiet: true });
+      await driver.mark();
+      const keys = (step: string, session: string, body: unknown, init: CallInit = {}) =>
+        driver.call(step, 'POST', `/api/sessions/${session}/terminal/start-keys`, { ...init, body: typeof body === 'string' ? body : JSON.stringify(body) });
+      const down = '\x1b[B';
+      await keys('다른 이름으로 온 요청', '{s}', { keys: ['\r'] }, { headers: { host: 'remote.test' } });
+      await keys('토큰 없음', '{s}', { keys: ['\r'] }, { localToken: false });
+      await keys('없는 세션은 본문보다 앞이다', 'no-such', '{');
+      await keys('멈춘 세션은 본문보다 앞이다', '{stopped}', '{');
+      for (const [step, body] of [
+        ['깨진 본문', '{'],
+        ['빈 본문', ''],
+        ['객체가 아님', '[]'],
+        ['keys가 없음', '{}'],
+        ['keys가 글자', { keys: '\r' }],
+        ['keys가 null', { keys: null }],
+        ['빈 배열', { keys: [] }],
+        ['글자가 아닌 원소', { keys: [down, 1] }],
+        ['빈 글자', { keys: ['', 1] }],
+        ['긴 글자', { keys: ['123456789'] }],
+        ['이모지 아홉 개', { keys: ['😀'.repeat(9)] }],
+        ['열일곱 개', { keys: Array.from({ length: 17 }, () => down) }],
+        ['열일곱 개이고 빈 글자가 있음', { keys: [...Array.from({ length: 16 }, () => down), ''] }],
+        ['글자 키', { keys: ['y'] }],
+        ['답하는 키 뒤에 이어지는 키', { keys: ['\r', down] }],
+        ['짝 없는 서로게이트', '{"keys":["\\ud800"]}'],
+        ['열지 않은 터미널', { keys: [down, '\r'] }],
+      ] as const) {
+        await keys(step, '{s}', body);
+      }
+      await driver.post('열기', 's', OPEN);
+      await keys('첫 요청 없이 연 터미널', '{s}', { keys: [down, '\r'] });
+      await driver.post('닫기', 's', { action: 'close' });
+      await keys('닫은 터미널', '{s}', { keys: ['\r'] });
+    },
+  },
+  {
+    name: 'terminal-route-start-keys-owner',
+    covers: '서버 방식의 시작 창 키: 남은 세션을 바꿀 권한이 없어 403(본문을 보기 전), 관리자도 만든 사람이 아니면 403(본문 검사 뒤), 만든 사람은 지나 열지 않은 터미널 409',
+    options: { env: SERVER_TERMINAL_ENV },
+    run: async (driver) => {
+      await driver.make('s', as('dev'), false);
+      await driver.mark();
+      for (const who of ['eve', 'root', 'dev']) {
+        const keys = (step: string, body: string) => driver.call(`${who}: ${step}`, 'POST', '/api/sessions/{s}/terminal/start-keys', { headers: as(who), localToken: false, body });
+        await keys('깨진 본문', '{');
+        await keys('답하는 키', JSON.stringify({ keys: ['\r'] }));
+      }
+    },
+  },
+  {
     name: 'terminal-route-open-lifecycle',
     covers: '이 컴퓨터 방식 열기 성공 길: 열기 200과 구독의 상태 조각(opening, open), 이미 열린 터미널 다시 열기는 200이고 새 조각이 없다, 입력·크기 200, 닫기 200과 closed 조각, 닫은 뒤 입력은 409. 열면 관문 폴더가 생기고 docker는 부르지 않는다',
     opens: true,

@@ -21,11 +21,13 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
 
 use base64::Engine as _;
 use tokio::sync::{mpsc, watch};
 
 use super::create_run::CatchPanic;
+use super::start_screen;
 use super::terminal_draft::{clear_leftover_in_file, DraftKeeper, DraftSetup, DraftTap, InputState, LeftoverFn, WriteFn};
 use super::terminal_scrollback::{load_scrollback_replay, settle_stops, ScrollbackKeeper, ScrollbackSetup, ScrollbackTap, TapPair};
 
@@ -398,6 +400,8 @@ struct State {
     size: TerminalSize,
     cli: bool,
     start_pending_since: Option<u64>,
+    /// 이 터미널의 시작 창에 답하는 키를 보냈다(Node `startAnswered`). 새로 열면 지운다
+    start_answered: bool,
     opened: bool,
     /// 입력창에 되살리지 못해 desk에 보이는 "쓰다 만 글"(Node `draftLeftover`). 터미널이 닫혀도 남는다
     draft_leftover: Option<String>,
@@ -421,6 +425,7 @@ impl State {
             size: clamp_size(None, None),
             cli: false,
             start_pending_since: None,
+            start_answered: false,
             opened: false,
             draft_leftover: None,
             draft_place: None,
@@ -846,6 +851,70 @@ impl TerminalCore {
         let handle = self.get(session).and_then(|cell| cell.lock().live.as_ref().map(|live| live.handle.clone()));
         let Some(handle) = handle else { return Err(TerminalError::new(409, "터미널이 열려 있지 않습니다")) };
         handle.write(data.as_bytes()).map_err(|error| TerminalError::new(500, error.to_string()))
+    }
+
+    /// CLI 시작 창(폴더 신뢰 등)에 스크립트가 키를 보낸다(#1873, Node `writeStartScreenKeys`). **여는 쪽(허용 목록)**이다: 아래를 모두 확인한 때에만 보내고 모르면 409다.
+    ///  1. 키 묶음: 옮기는 키와 맨 끝의 답하는 키 하나만(`start_screen::keys_problem`). 글은 받지 않는다
+    ///  2. 상태와 같은 시작 창 판정(`start_screen::pending`)
+    ///  3. 이 터미널의 시작 창에 아직 답하지 않았다(`start_answered`)
+    ///  4. 터미널의 앞(전경) 프로세스가 우리 설정으로 뜬 CLI다. 2만으로는 CLI가 끝나 셸로 떨어진 것을 가르지 못한다
+    ///
+    /// 2~4는 키마다 다시 본다. 앞 프로세스를 읽는 일은 잠금 밖이라 그 사이에 바뀔 수 있으므로, 읽은 뒤 **같은 터미널인지와 2~3을 한 번 더** 본다.
+    /// 남은 한계는 ADR-352와 같다
+    pub async fn write_start_keys(&self, session: &str, keys: &[String], gap: Duration) -> Result<usize, TerminalError> {
+        if let Some(problem) = start_screen::keys_problem(keys) {
+            return Err(TerminalError::new(400, problem));
+        }
+        for (at, key) in keys.iter().enumerate() {
+            if at > 0 {
+                tokio::time::sleep(gap).await;
+            }
+            let (core, session, key) = (self.clone(), session.to_owned(), key.clone());
+            let sent = tokio::task::spawn_blocking(move || core.write_start_key(&session, &key)).await;
+            sent.unwrap_or_else(|_| Err(TerminalError::new(500, "시작 창에 키를 보내다 오류가 났습니다"))).map_err(|error| match error.status {
+                409 if at > 0 => TerminalError::new(409, format!("{} (앞의 키 {at}개는 보냈습니다)", error.message)),
+                _ => error,
+            })?;
+        }
+        Ok(keys.len())
+    }
+
+    fn write_start_key(&self, session: &str, key: &str) -> Result<(), TerminalError> {
+        fn refuse<T>(reason: &str) -> Result<T, TerminalError> {
+            Err(TerminalError::new(409, reason))
+        }
+        let check = |state: &State| -> Result<u64, TerminalError> {
+            let Some(live) = state.live.as_ref() else { return refuse("터미널이 열려 있지 않습니다") };
+            if state.cli {
+                return refuse("CLI가 떠 있습니다. 시작 창이 아니라 보통 키 보내기로 답하세요");
+            }
+            if !start_screen::pending(state.cli, state.start_pending_since, (self.inner.clock)()) {
+                return refuse("CLI 시작 창을 기다리는 터미널이 아닙니다(첫 요청으로 연 터미널이 아니거나, 아직 CLI가 뜨는 중입니다)");
+            }
+            if state.start_answered {
+                return refuse("이 시작 창에는 이미 답하는 키를 보냈습니다. 다음 창은 그 칸에서 직접 답하세요");
+            }
+            Ok(live.gen)
+        };
+        let Some(cell) = self.get(session) else { return refuse("터미널이 열려 있지 않습니다") };
+        let asked = check(&cell.lock())?;
+        match self.foreground(session) {
+            Foreground::Cli => {}
+            Foreground::Shell => return refuse("터미널 앞에 셸이 있습니다(CLI가 끝났거나 셸이 CLI를 작업으로 띄우지 않았습니다). 키가 명령으로 실행될 수 있어 보내지 않습니다"),
+            Foreground::Other | Foreground::Unknown => return refuse("터미널 앞에 무엇이 떠 있는지 확인하지 못했습니다. 키가 셸에 들어갈 수 있어 보내지 않습니다"),
+        }
+        let handle = {
+            let mut state = cell.lock();
+            // 묻는 사이에 닫고 다시 연 터미널이면 앞 프로세스는 옛 터미널의 것이다
+            if check(&state)? != asked {
+                return refuse("터미널 앞에 무엇이 떠 있는지 확인하지 못했습니다. 키가 셸에 들어갈 수 있어 보내지 않습니다");
+            }
+            // 답하는 키는 쓰기 전에 표시한다(쓰다 실패해도 다시 보내지 않게)
+            state.start_answered = start_screen::answers(key);
+            state.live.as_ref().map(|live| live.handle.clone())
+        };
+        let Some(handle) = handle else { return refuse("터미널이 열려 있지 않습니다") };
+        handle.write(key.as_bytes()).map_err(|error| TerminalError::new(500, error.to_string()))
     }
 
     /// 터미널 안의 CLI에 하던 일을 멈추라고 알린다(Esc). 터미널이 없으면 아무 일도 하지 않는다
@@ -1300,6 +1369,7 @@ impl OpenWork {
             // 터미널이 닫혀도 "쓰다 만 글"을 치우려고 저장 자리를 기억한다(지킴이가 없으면 잊는다)
             state.draft_place = draft_keeper.as_ref().and(target.draft.clone());
             state.start_pending_since = if prompt.is_some() && !state.cli { Some((core.inner.clock)()) } else { None };
+            state.start_answered = false;
             state.size = wanted;
             state.chunks.clear();
             state.bytes = 0;

@@ -175,6 +175,10 @@ enum Route<'a> {
     TerminalRead(&'a str),
     /// `POST /api/sessions/:id/terminal`(열기·입력·크기·닫기, ADR-278): 열기의 성공 길은 501
     TerminalWrite(&'a str),
+    /// `POST /api/sessions/:id/terminal/start-keys`(시작 창 키, #1300 ②)
+    TerminalStartKeys(&'a str),
+    /// `GET /api/sessions/:id/status`(현황, #1300 ②)
+    Status(&'a str),
     /// `GET /api/terminals/stream`(터미널 묶음 구독, ADR-278)
     TerminalStream,
     /// `POST /api/sessions/:id/runs/:runId/cancel`(실행 취소, ADR-344)
@@ -227,7 +231,9 @@ fn classify<'a>(method: &Method, path: &'a str) -> Route<'a> {
         (&Method::POST, Some((id, "resume"))) if plain_id(id) => Route::Resume(id),
         (&Method::GET, Some((id, "terminal"))) if plain_id(id) => Route::TerminalRead(id),
         (&Method::GET, Some((id, "changes"))) if plain_id(id) => Route::Changes(id),
+        (&Method::GET, Some((id, "status"))) if plain_id(id) => Route::Status(id),
         (&Method::POST, Some((id, "terminal"))) if plain_id(id) => Route::TerminalWrite(id),
+        (&Method::POST, Some((id, "terminal/start-keys"))) if plain_id(id) => Route::TerminalStartKeys(id),
         (&Method::POST, Some((id, tail))) if plain_id(id) => match cancel_run_id(tail) {
             Some(run_id) => Route::Cancel(id, run_id),
             None => Route::Other,
@@ -718,12 +724,12 @@ impl EngineApp {
         // 읽기 라우트는 GET뿐이고 본문이 있을 수 있는 요청은 받지 않는다(Node는 GET 본문을 읽지 않아 연결을 다르게 다룬다).
         // 바꾸는 라우트는 본문을 상한까지 읽는다(Node도 본문을 쓰지 않는 DELETE·POST에서 읽는다)
         let route = match classify(method, uri.path()) {
-            Route::Health | Route::List | Route::Snapshot(_) | Route::Events(_) | Route::TerminalRead(_) | Route::TerminalStream | Route::Agents | Route::AgentsStream | Route::Changes(_) | Route::Projects | Route::Folders if has_body(headers) => Route::Other,
+            Route::Health | Route::List | Route::Snapshot(_) | Route::Events(_) | Route::TerminalRead(_) | Route::TerminalStream | Route::Agents | Route::AgentsStream | Route::Changes(_) | Route::Status(_) | Route::Projects | Route::Folders if has_body(headers) => Route::Other,
             route => route,
         };
         match route {
             Route::Health => self.health(),
-            Route::List | Route::Snapshot(_) | Route::Events(_) => {
+            Route::List | Route::Snapshot(_) | Route::Events(_) | Route::Status(_) => {
                 if let Err(response) = Self::open_for(&access) {
                     return response;
                 }
@@ -735,6 +741,7 @@ impl EngineApp {
                 match route {
                     Route::List => self.list(&locked(shared), uri),
                     Route::Snapshot(id) => snapshot(&locked(shared), id),
+                    Route::Status(id) => super::session_status::handle(shared, id).await,
                     Route::Events(id) => self.events(shared, id),
                     _ => unreachable!(),
                 }
@@ -820,7 +827,7 @@ impl EngineApp {
                     _ => terminal_route::read_many(self, user, uri, headers).await,
                 }
             }
-            Route::TerminalWrite(id) => {
+            Route::TerminalWrite(id) | Route::TerminalStartKeys(id) => {
                 let user = match Self::open_for(&access) {
                     Ok(user) => user,
                     Err(response) => return response,
@@ -830,7 +837,10 @@ impl EngineApp {
                     Ok(body) => body,
                     Err(response) => return response,
                 };
-                terminal_route::write(self, user, id, headers, body).await
+                match route {
+                    Route::TerminalStartKeys(_) => terminal_route::start_keys(self, user, id, headers, body).await,
+                    _ => terminal_route::write(self, user, id, headers, body).await,
+                }
             }
             Route::CheckChanges(id) => {
                 let user = match Self::open_for(&access) {
