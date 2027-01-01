@@ -15,6 +15,8 @@ flowchart TB
     DESK[apps/cli/src/desk 터미널 작업대]
   end
   FRONT[crates/jangseung-server<br/>Rust 앞단, 공개 포트]
+  ENGINE[crates/jangseung-server의 engine<br/>시험용 Rust 엔진]
+  AICLI[세션 터미널의 AI CLI<br/>Claude Code · Codex]
   subgraph Node[Node 프로세스: 앞단의 자식, 유닉스 소켓]
     SERVER[apps/studio/server<br/>node:http, 인증 재확인, 라우트]
     subgraph Core[코어 패키지]
@@ -26,6 +28,7 @@ flowchart TB
   end
   subgraph Rust[Rust 판정·I/O 코어]
     NODEN[crates/jangseung-node<br/>napi 접착]
+    SESSION[crates/jangseung-session<br/>세션 기록·상태]
     IO[crates/jangseung-io<br/>프로세스·파일·소켓·PTY·CDP]
     GUARD[crates/jangseung-guard<br/>순수 판정]
   end
@@ -38,6 +41,10 @@ flowchart TB
   CLI --> FRONT
   DESK --> FRONT
   FRONT -->|유닉스 소켓| SERVER
+  FRONT -.->|"--engine rust(Node 대신)"| ENGINE
+  ENGINE -.-> SESSION
+  ENGINE -.-> IO
+  SERVER <-->|PTY · 훅 · MCP| AICLI
   SERVER --> SPEC
   SERVER --> ROUTER --> AGENT
   AGENT --> SANDBOX
@@ -45,6 +52,7 @@ flowchart TB
   SANDBOX -->|napi| NODEN
   NODEN --> IO --> GUARD
   NODEN --> GUARD
+  NODEN --> SESSION --> GUARD
   SANDBOX --> EDGE
   EDGE --> WEB
   EDGE --> API
@@ -98,15 +106,21 @@ flowchart TB
 sequenceDiagram
   participant U as 사용자(desk)
   participant S as 스튜디오 서버
-  participant M as Model
+  participant M as 세션 터미널의 AI CLI
   participant X as Sandbox
   participant G as Verification gate
   U->>S: 변경 요청
-  S->>M: 대화 + 제한된 도구 계약
-  loop 모델 턴
-    M->>X: 파일 읽기/쓰기 · 명령 · HTTP
-    X-->>M: 가려진 결과
+  S->>M: 터미널에 요청 붙여 넣기
+  M->>S: 요청 시작 훅
+  loop CLI의 작업
+    M->>S: 쓰기 직전 훅
+    S-->>M: 허용 또는 거절
+    M->>S: 서비스 명령 · HTTP(jangseung 도구)
+    S->>X: 실행
+    X-->>S: 결과
+    S-->>M: 가려진 결과
   end
+  M->>S: 턴 끝 훅
   S->>G: 변경 파일 검증
   G->>X: 파일 반영 확인 · 서비스 재시작 · readiness
   G->>X: OpenAPI 계약 비교
@@ -114,7 +128,8 @@ sequenceDiagram
     G-->>S: Git + DB 체크포인트
     S-->>U: 완료
   else 실패
-    G-->>M: 로그와 실패 원인
+    G-->>S: 로그와 실패 원인
+    S-->>M: 턴 끝 훅의 답으로 돌려줌
   end
 ```
 
