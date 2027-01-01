@@ -4,6 +4,7 @@
  * 세 모드: 계획 목록, 새 계획(프로젝트·요청 → 스튜디오가 레인으로 나눈다), 계획 보기(레인을 의존 순서대로 단계로 묶은 카드와 통합).
  * 계획 보기에서는 고른 레인의 세션을 칸에 열고(Enter), 세션이 있는 레인을 칸 1·2·4개에 나란히 연다(g).
  * 승인 대기 중에는 레인마다 AI·계정을 바꾸고(b), 승인(a, 이슈로 올리기는 i)·거부(x)한다. 재시작으로 멈춘 계획은 통합을 다시 시작한다(e).
+ * 저장소의 명세 파일로도 만든다(f, #2047). 그 계획은 작업별 상태와, 강제하는 것·전하기만 하는 것을 나눠 보이고, 시작 전 승인을 기다리는 작업을 a·x로 답하고, 실패해도 e로 이어서 돌린다.
  * 여기는 상태와 받은 키로 다음 상태와 할 일(effects)을 돌려주는 순수 함수와 그리기뿐이다. 스튜디오 API는 desk.ts가 부른다
  */
 import type { DeskState } from './keys';
@@ -11,10 +12,11 @@ import { fit, fitAnsi, osc8, stringWidth, tailFit, type Rect } from './screen';
 import { backendLabel, compactTokens, gateStatus, totalTokens, type StatusBadge } from './sidebar';
 import { bg, BOLD, DEFAULT_THEME, fg, RESET, type Theme } from './theme';
 import type { DeskAccount, DeskItem, DeskProject, DeskUsage } from './types';
-import { box, spread, statusMark, statusText } from './widgets';
+import { box, spread, statusMark, statusText, wrapWords } from './widgets';
 
 export type DeskPlanStatus = 'planning' | 'awaiting_approval' | 'running' | 'integrating' | 'interrupted' | 'done' | 'failed' | 'rejected';
-export type DeskPlanStepStatus = 'queued' | 'booting' | 'running' | 'done' | 'failed' | 'skipped';
+/** `waiting_approval`·`claimed`는 명세 파일의 작업에만 나온다. claimed는 에이전트가 끝났다고 했고 아직 확인하는 중이다 */
+export type DeskPlanStepStatus = 'queued' | 'waiting_approval' | 'booting' | 'running' | 'claimed' | 'done' | 'failed' | 'skipped';
 
 /** 스튜디오 TaskPlanView에서 desk가 쓰는 것(task-plan-types.ts와 같은 꼴, 필요한 필드만) */
 export interface DeskPlanTask {
@@ -23,6 +25,24 @@ export interface DeskPlanTask {
   dependsOn: string[];
   status: DeskPlanStepStatus;
   run?: { usage?: DeskUsage; costUsd?: number };
+  paths?: string[];
+  doneCommand?: string;
+  doneService?: string;
+  /** 여기부터는 명세 파일의 작업에만 있다(#2047) */
+  request?: string;
+  backend?: string;
+  model?: string;
+  expectedFiles?: string[];
+  maxAttempts?: number;
+  needsApproval?: boolean;
+  /** 모델에게 전하기만 하는 것 */
+  tell?: { context: string[]; steps: string[]; avoid: string[] };
+  /** 끝났다고 했지만 확인하지 못한 횟수 */
+  attempts?: number;
+  /** 마지막으로 확인하지 못한 까닭 */
+  feedback?: string;
+  needsHuman?: boolean;
+  summary?: string;
 }
 
 export interface DeskPlanLane {
@@ -62,6 +82,9 @@ export interface DeskPlan {
   issues?: { tracking?: { number: number; url: string }; error?: string };
   metrics?: { usage: DeskUsage };
   error?: string;
+  /** 저장소의 명세 파일로 만든 계획('file')인가 */
+  source?: string;
+  planFile?: { id: string; path: string; sha256: string; contracts: { path: string; sha256: string }[] };
 }
 
 /** 레인에 고를 수 있는 AI(·계정). backend가 빈 글이면 "세션과 같음"(계획 기본)이다 */
@@ -71,7 +94,9 @@ export interface LaneChoice {
   label: string;
 }
 
-export type PlansConfirm = { kind: 'approve' | 'reject' | 'delete' | 'resume'; planId: string; title: string };
+export type PlansConfirm =
+  | { kind: 'approve' | 'reject' | 'delete' | 'resume'; planId: string; title: string; fromFile?: boolean }
+  | { kind: 'start-task' | 'refuse-task'; planId: string; taskId: string; title: string };
 
 export interface PlansForm {
   step: 'project' | 'request';
@@ -79,6 +104,10 @@ export interface PlansForm {
   projectIndex: number;
   text: string;
   sending?: boolean;
+  /** 글이 요청이 아니라 명세 파일의 경로다 */
+  file?: boolean;
+  /** 명세 파일을 거절한 까닭들. 줄마다 하나씩 모두 보인다 */
+  problems?: string[];
 }
 
 export interface PlansState {
@@ -111,6 +140,8 @@ export type PlansEffect =
   | { type: 'detail'; id: string }
   | { type: 'projects' }
   | { type: 'create'; projectId: string; request: string }
+  | { type: 'create-file'; projectId: string; planFile: string }
+  | { type: 'answer-task'; id: string; taskId: string; approve: boolean }
   | { type: 'approve'; id: string; publishIssues: boolean }
   | { type: 'reject'; id: string }
   | { type: 'delete'; id: string }
@@ -150,8 +181,10 @@ const PLAN_STATUS: Record<DeskPlanStatus, StatusBadge> = {
 
 const STEP_STATUS: Record<DeskPlanStepStatus, StatusBadge> = {
   queued: { label: '기다림', tone: 'muted' },
+  waiting_approval: { label: '승인 대기', tone: 'warn' },
   booting: { label: '띄우는 중', tone: 'busy' },
   running: { label: '작업 중', tone: 'busy' },
+  claimed: { label: '끝났다고 함', tone: 'busy' },
   done: { label: '끝남', tone: 'ok' },
   failed: { label: '실패', tone: 'fail' },
   skipped: { label: '건너뜀', tone: 'muted' },
@@ -163,6 +196,36 @@ export function planStatus(status: DeskPlanStatus): StatusBadge {
 
 export function stepStatus(status: DeskPlanStepStatus): StatusBadge {
   return STEP_STATUS[status] ?? { label: status, tone: 'muted' };
+}
+
+/** 작업의 상태. 명세 파일의 작업은 끝남을 「확인됨」으로 적어, 에이전트가 끝났다고 한 것과 가른다 */
+export function planTaskStatus(task: DeskPlanTask, fromFile: boolean): StatusBadge {
+  return fromFile && task.status === 'done' ? { label: '확인됨', tone: 'ok' } : stepStatus(task.status);
+}
+
+/**
+ * 명세의 작업에 적힌 것을 실행기가 강제하는 것과 모델에게 전하기만 하는 것으로 나눈 줄들.
+ * `plan check`·`plan status`와 계획 보기가 같은 글을 쓴다. 전하기만 하는 것이 지켜진다고 읽히지 않게 늘 둘로 가른다
+ */
+export function planTaskTerms(task: Pick<DeskPlanTask, 'dependsOn' | 'paths' | 'expectedFiles' | 'doneCommand' | 'doneService' | 'maxAttempts' | 'needsApproval' | 'backend' | 'model' | 'request' | 'tell'>): { enforced: string[]; told: string[] } {
+  const list = (label: string, values: readonly string[] | undefined): string[] => (values?.length ? [`${label}: ${values.join(', ')}`] : []);
+  return {
+    enforced: [
+      ...list('고쳐도 되는 경로', task.paths),
+      ...list('기다리는 작업', task.dependsOn),
+      ...list('나와야 하는 파일', task.expectedFiles),
+      ...(task.doneCommand ? [`완료 명령: ${oneLine(task.doneCommand)}${task.doneService ? ` (서비스 ${task.doneService})` : ''}`] : []),
+      ...(task.maxAttempts ? [`시도 상한: ${task.maxAttempts}번`] : []),
+      ...(task.needsApproval ? ['시작하기 전에 사람이 허락해야 함'] : []),
+      ...(task.backend || task.model ? [`AI: ${[task.backend ? backendLabel(task.backend) : '서버 기본', ...(task.model ? [task.model] : [])].join(' · ')}`] : []),
+    ],
+    told: [
+      ...(task.request ? [`하는 일: ${oneLine(task.request).trim()}`] : []),
+      ...list('먼저 읽을 파일', task.tell?.context),
+      ...(task.tell?.steps.length ? [`차례: ${task.tell.steps.map((step, index) => `${index + 1}) ${oneLine(step)}`).join(' ')}`] : []),
+      ...(task.tell?.avoid.length ? [`하지 말 것: ${task.tell.avoid.map(oneLine).join(' / ')}`] : []),
+    ],
+  };
 }
 
 /**
@@ -246,9 +309,9 @@ function listKey(state: PlansState, key: string, effects: PlansEffect[]): { stat
     effects.push({ type: 'detail', id: current.id });
     return { state: { ...state, mode: 'detail', detail: current, lane: 0, picker: undefined }, effects };
   }
-  if (key === 'n') {
+  if (key === 'n' || key === 'f') {
     effects.push({ type: 'projects' });
-    return { state: { ...state, mode: 'new', form: { step: 'project', projects: [], projectIndex: 0, text: '' } }, effects };
+    return { state: { ...state, mode: 'new', form: { step: 'project', projects: [], projectIndex: 0, text: '', ...(key === 'f' ? { file: true } : {}) } }, effects };
   }
   if (key === 'r') {
     effects.push({ type: 'list' });
@@ -279,8 +342,8 @@ function formKey(state: PlansState, key: string, effects: PlansEffect[]): PlansS
     const request = form.text.trim();
     const project = form.projects[form.projectIndex];
     if (!request || !project) return state;
-    effects.push({ type: 'create', projectId: project.id, request });
-    return { ...state, form: { ...form, sending: true } };
+    effects.push(form.file ? { type: 'create-file', projectId: project.id, planFile: request } : { type: 'create', projectId: project.id, request });
+    return { ...state, form: { ...form, sending: true, problems: undefined } };
   }
   if (BACKSPACE.includes(key)) return { ...state, form: { ...form, text: [...form.text].slice(0, -1).join('') } };
   if (key === '\x15') return { ...state, form: { ...form, text: '' } };
@@ -325,13 +388,16 @@ function detailKey(state: PlansState, key: string, effects: PlansEffect[]): Plan
     if (!state.choices) effects.push({ type: 'lane-choices' });
     return { ...state, picker: { laneId: target.lane.id, index: current } };
   }
+  const waiting = key === 'a' || key === 'x' ? waitingTask(plan, target) : undefined;
+  if (waiting) return { ...state, confirm: { kind: key === 'a' ? 'start-task' : 'refuse-task', planId: plan.id, taskId: waiting.id, title: waiting.title } };
   if (key === 'a' || key === 'x') {
     if (plan.status !== 'awaiting_approval') return { ...state, note: '승인을 기다리는 계획이 아닙니다' };
     return { ...state, confirm: { kind: key === 'a' ? 'approve' : 'reject', planId: plan.id, title: plan.request } };
   }
   if (key === 'e') {
-    if (plan.status !== 'interrupted') return { ...state, note: '재시작으로 멈춘 계획만 통합을 다시 시작합니다' };
-    return { ...state, confirm: { kind: 'resume', planId: plan.id, title: plan.request } };
+    const fromFile = plan.source === 'file';
+    if (!resumable(plan)) return { ...state, note: fromFile ? '멈추거나 실패한 계획만 이어서 돌립니다' : '재시작으로 멈춘 계획만 통합을 다시 시작합니다' };
+    return { ...state, confirm: { kind: 'resume', planId: plan.id, title: plan.request, ...(fromFile ? { fromFile } : {}) } };
   }
   if (key === 'd') return { ...state, confirm: { kind: 'delete', planId: plan.id, title: plan.request } };
   if (key === 'o') {
@@ -341,6 +407,18 @@ function detailKey(state: PlansState, key: string, effects: PlansEffect[]): Plan
     return state;
   }
   return state;
+}
+
+/** 시작하기 전에 사람을 기다리는 작업: 고른 레인의 것, 없으면 계획에서 처음 나오는 것 */
+function waitingTask(plan: DeskPlan, target: LaneTarget | undefined): DeskPlanTask | undefined {
+  if (plan.status !== 'running') return undefined;
+  const chosen = target?.kind === 'lane' ? target.lane.tasks : [];
+  return [...chosen, ...plan.lanes.flatMap((lane) => lane.tasks)].find((task) => task.status === 'waiting_approval');
+}
+
+/** 이어서 돌릴 수 있는가. 명세 파일의 계획은 실패해도 확인되지 않은 작업부터 다시 돈다 */
+function resumable(plan: DeskPlan): boolean {
+  return plan.status === 'interrupted' || (plan.status === 'failed' && plan.source === 'file');
 }
 
 /** 레인의 지금 AI·계정에 맞는 선택지 자리. 없으면 0 */
@@ -374,6 +452,10 @@ function confirmKey(state: PlansState, key: string, effects: PlansEffect[]): Pla
   }
   if (yes) {
     if (confirm.kind === 'approve') return done;
+    if (confirm.kind === 'start-task' || confirm.kind === 'refuse-task') {
+      effects.push({ type: 'answer-task', id: confirm.planId, taskId: confirm.taskId, approve: confirm.kind === 'start-task' });
+      return done;
+    }
     effects.push({ type: confirm.kind, id: confirm.planId });
     // 지운 계획은 보고 있던 곳에서 빼고 목록으로 돌아간다
     if (confirm.kind === 'delete') return { ...done, mode: 'list', detail: undefined, list: (state.list ?? []).filter((plan) => plan.id !== confirm.planId) };
@@ -390,19 +472,24 @@ export function plansHint(state: PlansState): string {
     const title = `‹${confirm.title}›`;
     if (confirm.kind === 'approve') return ` ${title} 계획을 승인할까요? 레인 세션이 뜨고 작업이 시작됩니다 · y 승인 · i 승인하고 이슈로 올리기 · 다른 키 그만두기`;
     if (confirm.kind === 'reject') return ` ${title} 계획을 거부할까요? 세션을 만들지 않고 멈춥니다 · y 거부 · 다른 키 그만두기`;
+    if (confirm.kind === 'start-task') return ` ${title} 작업을 시작하게 할까요? · y 시작 · 다른 키 그만두기`;
+    if (confirm.kind === 'refuse-task') return ` ${title} 작업을 거절할까요? 그 레인은 여기서 멈춥니다(나중에 이어서 돌리면 다시 묻습니다) · y 거절 · 다른 키 그만두기`;
+    if (confirm.kind === 'resume' && confirm.fromFile) return ` ${title} 계획을 이어서 돌릴까요? 확인된 작업은 다시 돌지 않고, 명세는 처음 시작할 때의 내용입니다 · y 이어서 · 다른 키 그만두기`;
     if (confirm.kind === 'resume') return ` ${title} 계획의 통합을 다시 시작할까요? 레인은 다시 돌리지 않습니다 · y 다시 시작 · 다른 키 그만두기`;
     return ` ${title} 계획을 지울까요? 레인·통합 세션의 기록도 함께 지웁니다(되돌릴 수 없습니다) · y 지우기 · 다른 키 그만두기`;
   }
   if (state.mode === 'new') {
+    if (state.form?.file) return state.form.step === 'request' ? ' 명세 파일로 시작 · 프로젝트 폴더 안 경로(예: plans/login.yaml) · Enter 검사하고 보기 · Esc 목록' : ' 명세 파일로 시작 · ↑↓ 프로젝트 고르기 · Enter 다음 · Esc 목록';
     return state.form?.step === 'request' ? ' 새 계획 · Enter 만들기(스튜디오가 레인으로 나눕니다) · Esc 목록' : ' 새 계획 · ↑↓ 프로젝트 고르기 · Enter 다음 · Esc 목록';
   }
   if (state.mode === 'detail') {
     if (state.picker) return ' 레인 AI·계정 · ↑↓ 고르기 · Enter 바꾸기 · Esc 그만두기';
-    const approval = state.detail?.status === 'awaiting_approval' ? ' · b AI·계정 · a 승인 · x 거부' : '';
-    const resume = state.detail?.status === 'interrupted' ? ' · e 통합 다시 시작' : '';
+    const plan = state.detail;
+    const approval = plan?.status === 'awaiting_approval' ? ' · b AI·계정 · a 승인 · x 거부' : plan && waitingTask(plan, undefined) ? ' · a 작업 시작 허락 · x 거절' : '';
+    const resume = plan && resumable(plan) ? (plan.source === 'file' ? ' · e 이어서 돌리기' : ' · e 통합 다시 시작') : '';
     return ` 작업 나누기 · ↑↓ 레인 고르기 · Enter 칸에 열기 · g 칸에 나란히${approval}${resume} · o 이슈 · d 지우기 · Esc 목록`;
   }
-  return ' 작업 나누기 · ↑↓ 고르기 · Enter 보기 · n 새 계획 · r 다시 읽기 · d 지우기 · Esc 닫기';
+  return ' 작업 나누기 · ↑↓ 고르기 · Enter 보기 · n 새 계획 · f 명세 파일로 시작 · r 다시 읽기 · d 지우기 · Esc 닫기';
 }
 
 // ─── 그리기 ───
@@ -441,7 +528,7 @@ function sumUsage(lane: DeskPlanLane): number {
   return lane.tasks.reduce((sum, task) => sum + (task.run?.usage ? totalTokens(task.run.usage) : 0), 0);
 }
 
-function laneCard(lane: DeskPlanLane, item: DeskItem | undefined, width: number, theme: Theme, selected: boolean, accounts?: readonly DeskAccount[]): string[] {
+function laneCard(lane: DeskPlanLane, item: DeskItem | undefined, width: number, theme: Theme, selected: boolean, accounts?: readonly DeskAccount[], fromFile = false): string[] {
   const muted = fg(theme, 'muted');
   const inner = width - 4;
   const status = stepStatus(lane.status);
@@ -451,7 +538,7 @@ function laneCard(lane: DeskPlanLane, item: DeskItem | undefined, width: number,
     ? `${fg(theme, 'red')}${oneLine(lane.error)}${RESET}`
     : lane.waiting
       ? `${fg(theme, 'yellow')}${oneLine(lane.waiting)}${RESET}`
-      : `${muted}작업 ${lane.tasks.length}: ${lane.tasks.map((task) => task.title).join(', ')}${RESET}`;
+      : `${muted}작업 ${lane.tasks.length}: ${lane.tasks.map((task) => (fromFile ? `${task.title} ${planTaskStatus(task, true).label}` : task.title)).join(', ')}${RESET}`;
   const gate = item ? gateStatus(item) : undefined;
   const tokens = item?.tokens ? totalTokens(item.tokens) : sumUsage(lane);
   const facts = [
@@ -461,6 +548,24 @@ function laneCard(lane: DeskPlanLane, item: DeskItem | undefined, width: number,
     lane.sessionId ? '세션 있음' : '세션 없음',
   ];
   return box([head, agent, now, `${muted}${facts.join(' · ')}${RESET}`], width, theme, { focused: selected });
+}
+
+/** 명세 파일의 작업 하나하나: 상태와 시도, 확인하지 못한 까닭, 강제하는 것과 전하기만 하는 것 */
+function taskLines(tasks: readonly DeskPlanTask[], width: number, theme: Theme): string[] {
+  const muted = fg(theme, 'muted');
+  const rows: string[] = [];
+  for (const task of tasks) {
+    const status = planTaskStatus(task, true);
+    const attempts = task.attempts ? ` ${muted}확인 실패 ${task.attempts}${task.maxAttempts ? `/${task.maxAttempts}` : ''}번${RESET}` : '';
+    rows.push(`${statusMark(status, theme)} ${BOLD}${fg(theme, 'text')}${oneLine(task.title)}${RESET} ${statusText(status, theme)}${attempts}${task.needsHuman ? ` ${fg(theme, 'red')}사람이 봐야 함${RESET}` : ''}`);
+    if (task.status === 'waiting_approval') rows.push(`  ${fg(theme, 'yellow')}사람이 허락해야 시작합니다 · a 시작 · x 거절${RESET}`);
+    const reason = task.status === 'done' ? undefined : (task.feedback ?? task.summary);
+    for (const line of reason ? wrapWords(oneLine(reason), width - 6, 3) : []) rows.push(`  ${fg(theme, 'yellow')}${line}${RESET}`);
+    const { enforced, told } = planTaskTerms(task);
+    for (const line of enforced) rows.push(`  ${fg(theme, 'teal')}강제함${RESET}       ${line}`);
+    for (const line of told) rows.push(`  ${muted}전하기만 함  ${line}${RESET}`);
+  }
+  return box(rows, width, theme, { title: '고른 레인의 작업' });
 }
 
 function integrationCard(plan: DeskPlan, integration: DeskPlanIntegration, width: number, theme: Theme, selected: boolean): string[] {
@@ -515,7 +620,7 @@ function listScreen(plans: PlansState, rect: Rect, theme: Theme, now: number): s
 function formScreen(plans: PlansState, rect: Rect, theme: Theme): string[] {
   const muted = fg(theme, 'muted');
   const form = plans.form;
-  const lines: string[] = [fitAnsi(`  ${BOLD}${fg(theme, 'text')}새 계획${RESET}  ${muted}스튜디오가 요청을 레인으로 나누고, 승인하면 레인마다 세션이 뜹니다${RESET}`, rect.w), ' '.repeat(rect.w)];
+  const lines: string[] = [fitAnsi(`  ${BOLD}${fg(theme, 'text')}새 계획${RESET}  ${muted}${form?.file ? '저장소에 둔 작업 명세 파일을 읽어 검사하고, 승인하면 그대로 돌립니다' : '스튜디오가 요청을 레인으로 나누고, 승인하면 레인마다 세션이 뜹니다'}${RESET}`, rect.w), ' '.repeat(rect.w)];
   if (!form) return lines;
   if (form.projects.length === 0) {
     lines.push(fit('  프로젝트를 읽는 중…', rect.w));
@@ -529,10 +634,11 @@ function formScreen(plans: PlansState, rect: Rect, theme: Theme): string[] {
   }
   lines.push(' '.repeat(rect.w));
   if (form.step === 'request') {
-    const head = '  요청> ';
+    const head = form.file ? '  명세 파일> ' : '  요청> ';
     const text = tailFit(form.text, rect.w - 2 - stringWidth(head));
     lines.push(fitAnsi(`${head}${fg(theme, 'text')}${text}${RESET}${form.sending ? '' : `${fg(theme, 'accent')}▏${RESET}`}`, rect.w));
-    if (form.sending) lines.push(fit('  계획을 만드는 중… 스튜디오가 레인을 나누면 이 화면에 보입니다', rect.w));
+    for (const problem of form.problems ?? []) for (const line of wrapWords(problem, rect.w - 4)) lines.push(fitAnsi(`  ${fg(theme, 'red')}${line}${RESET}`, rect.w));
+    if (form.sending) lines.push(fit(form.file ? '  명세 파일을 읽는 중…' : '  계획을 만드는 중… 스튜디오가 레인을 나누면 이 화면에 보입니다', rect.w));
   }
   return lines;
 }
@@ -553,6 +659,10 @@ function detailScreen(state: DeskState, plans: PlansState, rect: Rect, theme: Th
   const problem = plan.error ?? (plan.rejectedReason ? `거부한 까닭: ${plan.rejectedReason}` : undefined) ?? plan.issues?.error;
   if (problem) header.push(fitAnsi(`  ${fg(theme, plan.error ? 'red' : 'yellow')}${oneLine(problem)}${RESET}`, rect.w));
   if (plans.error) header.push(fitAnsi(`  ${fg(theme, 'yellow')}${plans.error}${RESET}`, rect.w));
+  if (plan.planFile) {
+    const contracts = plan.planFile.contracts.map((contract) => contract.path).join(', ');
+    header.push(fitAnsi(`  ${muted}명세 ${plan.planFile.path} (시작할 때의 내용)${contracts ? ` · 어느 작업도 고치지 못하는 계약 파일: ${contracts}` : ''}${RESET}`, rect.w));
+  }
   header.push(' '.repeat(rect.w));
   if (plan.lanes.length === 0) {
     header.push(fit(plan.status === 'planning' ? '  스튜디오가 요청을 레인으로 나누는 중…' : '  레인이 없습니다', rect.w));
@@ -573,7 +683,7 @@ function detailScreen(state: DeskState, plans: PlansState, rect: Rect, theme: Th
     for (let at = 0; at < stage.length; at += perRow) {
       const row = stage.slice(at, at + perRow);
       const width = Math.floor((usable - (perRow - 1)) / perRow);
-      const cards = row.map((lane) => laneCard(lane, lane.sessionId ? items.get(lane.sessionId) : undefined, width, theme, lane.id === selectedLane, plans.accounts));
+      const cards = row.map((lane) => laneCard(lane, lane.sessionId ? items.get(lane.sessionId) : undefined, width, theme, lane.id === selectedLane, plans.accounts, plan.source === 'file'));
       if (row.some((lane) => lane.id === selectedLane)) {
         selectedTop = body.length;
         selectedBottom = body.length + cards[0]!.length;
@@ -589,6 +699,12 @@ function detailScreen(state: DeskState, plans: PlansState, rect: Rect, theme: Th
       selectedBottom = body.length + card.length;
     }
     for (const line of card) body.push(fitAnsi(` ${line}`, rect.w));
+  }
+  const chosen = plan.source === 'file' ? plan.lanes.find((lane) => lane.id === selectedLane) : undefined;
+  if (chosen && !plans.picker) {
+    const tasks = taskLines(chosen.tasks, usable, theme).map((line) => fitAnsi(` ${line}`, rect.w));
+    body.splice(selectedBottom, 0, ...tasks);
+    selectedBottom += tasks.length;
   }
   if (plans.picker) {
     // 고르는 창은 고른 레인 카드 바로 아래에 끼운다
