@@ -49,9 +49,69 @@ pub(super) fn keys_problem(keys: &[String]) -> Option<String> {
     None
 }
 
+/// 터미널 입력이 프로그램의 질의에 터미널이 **저절로 한 답**뿐인가(Node `isTerminalReply`). 이 답은 사람의 키와 같은 길(터미널 입력 라우트)로 온다.
+/// 참이면 사람의 입력으로 세지 않으므로 **여는 쪽(허용 목록)**이다: 아는 꼴로만 이뤄진 글만 참이고, 하나라도 섞이면 사람의 입력이다
+pub(super) fn terminal_reply(data: &str) -> bool {
+    let mut rest = data;
+    while !rest.is_empty() {
+        match after_reply(rest) {
+            Some(next) => rest = next,
+            None => return false,
+        }
+    }
+    !data.is_empty()
+}
+
+/// 앞에 있는 답 하나를 뗀 나머지. 장치 속성, 모드 상태, 상태(`0n`)와 커서 위치, 창 크기, 설정 읽기(DECRQSS)만 안다.
+/// `\x1b[1;2R`~`\x1b[1;8R`은 첫 줄 커서 위치의 답이면서 Shift·Alt·Ctrl을 누른 F3이라 가를 수 없다. 답으로 보지 않는다
+fn after_reply(text: &str) -> Option<&str> {
+    if let Some(body) = text.strip_prefix("\x1bP") {
+        let (body, rest) = body.split_once("\x1b\\")?;
+        let set = |value: &str| ["m", "r", "\"p", "\"q", " q"].iter().any(|end| value.strip_suffix(end).is_some_and(|value| value.bytes().all(|byte| byte.is_ascii_digit() || byte == b';')));
+        return (body == "0$r" || body.strip_prefix("1$r").is_some_and(set)).then_some(rest);
+    }
+    let text = text.strip_prefix("\x1b[")?;
+    let (mark, text) = match text.as_bytes().first()? {
+        mark @ (b'?' | b'>') => (Some(*mark), &text[1..]),
+        _ => (None, text),
+    };
+    let end = text.bytes().position(|byte| !byte.is_ascii_digit() && byte != b';')?;
+    let numbers: Vec<&str> = text[..end].split(';').collect();
+    if numbers.iter().any(|number| number.is_empty()) {
+        return None;
+    }
+    let place = |number: &str| !number.starts_with('0');
+    let (known, last) = match (mark, numbers.as_slice()) {
+        (Some(_), _) if text[end..].starts_with('c') => (true, "c"),
+        (None | Some(b'?'), [_, "0" | "1" | "2" | "3" | "4"]) if text[end..].starts_with("$y") => (true, "$y"),
+        (None, ["0"]) => (true, "n"),
+        (None, ["1", "2" | "3" | "4" | "5" | "6" | "7" | "8"]) => return None,
+        (None | Some(b'?'), [row, column]) => (place(row) && place(column), "R"),
+        (None, ["8", _, _]) => (true, "t"),
+        _ => return None,
+    };
+    text[end..].strip_prefix(last).filter(|_| known)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Node `session-terminal-start-keys.test.ts`와 같은 목록이다
+    #[test]
+    fn 저절로_한_답만으로_이뤄진_입력만_답이다() {
+        let replies = ["\x1b[?1;2c", "\x1b[>0;276;0c", "\x1b[0n", "\x1b[12;40R", "\x1b[1;1R", "\x1b[1;9R", "\x1b[?12;40R", "\x1b[4;2$y", "\x1b[?2026;0$y", "\x1b[8;32;120t", "\x1bP1$r0m\x1b\\", "\x1bP0$r\x1b\\"];
+        for reply in replies {
+            assert!(terminal_reply(reply), "{reply:?}");
+        }
+        assert!(terminal_reply(&replies.concat()));
+        for data in [
+            "", "\r", "\x1b", "\x1b[A", "\x1b[Z", "\x1b[1;2A", "\x1b[1;2R", "\x1b[1;8R", "\x1b[R", "\x1b[;R", "\x1b[1;R", "\x1b[5n", "\x1b[c", "\x1b[?1;2cx", "x\x1b[0n", "\x1b[0n\r", "\x1b[I",
+            "\x1b[200~\x1b[0n\x1b[201~", "\x1b[<0;1;1M", "\x1bP1$r0m", "\x1bP1$rls\r\x1b\\", "\x1bP1$rls\rm\x1b\\", "\x1b[9;1;1t", "\x1b[0;0R", "\x1b[１;40R",
+        ] {
+            assert!(!terminal_reply(data), "{data:?}");
+        }
+    }
 
     #[test]
     fn 글자는_받지_않고_답하는_키는_맨_끝에_하나만_받는다() {
