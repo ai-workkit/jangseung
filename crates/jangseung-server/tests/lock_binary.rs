@@ -160,3 +160,23 @@ fn 잠금_파일이_링크면_판정하지_못한다고_알리고_링크_너머�
     assert!(!out.stderr.is_empty());
     assert_eq!(std::fs::read_to_string(&target).unwrap(), "x");
 }
+
+#[test]
+fn 앞단이_sigkill로_죽으면_node도_스스로_끝난다() {
+    let root = tmp();
+    let lock = root.path().join("studio.lock");
+    let mut a = Front::start(root.path(), "a", &lock);
+    a.wait_up();
+    let pid: i32 = std::fs::read_to_string(&a.node_pid_file).unwrap().trim().parse().unwrap();
+    let alive = || unsafe { libc::kill(pid, 0) } == 0;
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(alive(), "앞단이 살아 있으면 Node도 산다");
+    // kill_hard와 달리 Node는 건드리지 않는다
+    a.child.kill().unwrap();
+    a.child.wait().unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while alive() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(!alive(), "홀로 남은 Node가 데이터 폴더의 세션을 쥐면 새 서버에 세션이 보이지 않는다");
+}

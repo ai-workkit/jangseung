@@ -1203,7 +1203,10 @@ export class DeskApp {
         return;
       case 'reopen':
         // 끝났거나 열지 못한 터미널만 다시 연다. 열려 있으면 크기가 같아 아무것도 보내지 않는다
-        if (this.#closed.delete(effect.id)) this.#sizes.delete(effect.id);
+        if (this.#closed.delete(effect.id)) {
+          this.#sizes.delete(effect.id);
+          this.#renewStream(effect.id);
+        }
         this.#syncPanes();
         return;
       case 'close':
@@ -3599,6 +3602,18 @@ export class DeskApp {
     for (const id of this.#panes.keys()) if (!isShellId(id) && !this.#streams.has(id)) this.#openStream(id);
   }
 
+  /**
+   * 닫힌 터미널을 다시 열 때 통로도 새로 연다. 세션을 멈추면 스튜디오가 그 터미널을 버리고 이어서 열 때 새로 만드는데,
+   * 쥐고 있던 통로는 끊기지 않은 채 버린 터미널에 남아 새 CLI의 출력이 오지 않는다(멈춘 세션에 연 통로는 처음부터 붙지 못했다)
+   */
+  #renewStream(id: string): void {
+    const entry = this.#streams.get(id);
+    if (!entry) return;
+    entry.controller.abort();
+    clearTimeout(entry.timer);
+    this.#openStream(id);
+  }
+
   #openStream(id: string): void {
     // 통로를 새로 열면 스튜디오가 이 세션의 최근 출력부터 다시 보낸다. 앞 내용을 지우고 그것으로 다시 그린다
     this.#panes.get(id)?.restart();
@@ -3809,6 +3824,7 @@ export class DeskApp {
       this.#notes.delete(id);
       this.#closed.delete(id);
       this.#sizes.delete(id);
+      this.#renewStream(id);
       this.#syncPanes();
     }
   }

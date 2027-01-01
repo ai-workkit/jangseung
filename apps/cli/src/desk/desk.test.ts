@@ -624,6 +624,42 @@ describe('desk 작업대: 세션 조작과 알림(#864)', () => {
     expect(ctx.client.of('open', 'a')).toHaveLength(2);
   });
 
+  it('이어서 작업한 세션이 켜지면 터미널 통로도 새로 연다: 옛 통로는 멈춘 터미널에 붙어 있어 새 CLI의 출력이 오지 않는다', async () => {
+    const ctx = setup([item('a')]);
+    await openFirst(ctx);
+    const before = ctx.client.streams.at(-1)!;
+    // 세션을 멈추면 스튜디오가 닫힘을 알리고 그 터미널을 버린다. 통로는 끊기지 않는다
+    before.onMessage('a', { kind: 'status', state: 'closed' });
+    ctx.client.items = [item('a', { state: 'stopped' })];
+    await poll();
+    ctx.io.type('\x02r');
+    await tick();
+    ctx.io.type('y');
+    await tick();
+    const streams = ctx.client.streams.length;
+    ctx.client.items = [item('a', { state: 'idle' })];
+    await poll();
+    expect(ctx.client.streams).toHaveLength(streams + 1);
+    expect(before.signal.aborted).toBe(true);
+    ctx.client.streams.at(-1)!.onMessage('a', { kind: 'data', data: Buffer.from('새 CLI의 화면').toString('base64') });
+    await tick(60);
+    expect(ctx.io.all).toContain('새 CLI의 화면');
+  });
+
+  it('닫힌 터미널을 Ctrl-b Enter로 다시 열면 터미널 통로도 새로 연다', async () => {
+    const ctx = setup([item('a')]);
+    await openFirst(ctx);
+    const before = ctx.client.streams.at(-1)!;
+    before.onMessage('a', { kind: 'status', state: 'closed' });
+    await tick();
+    const streams = ctx.client.streams.length;
+    ctx.io.type('\x02\r');
+    await tick();
+    expect(ctx.client.of('open', 'a')).toHaveLength(2);
+    expect(ctx.client.streams).toHaveLength(streams + 1);
+    expect(before.signal.aborted).toBe(true);
+  });
+
   it('이어서 작업이 켜지지 못하면 웹 화면을 가리키지 않고 까닭과 다시 켜는 키를 칸에 적는다(#943)', async () => {
     const ctx = setup([item('a', { state: 'stopped' })]);
     await openFirst(ctx);

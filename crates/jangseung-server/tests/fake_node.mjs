@@ -26,3 +26,8 @@ process.on('SIGTERM', () => {
   server.close(() => process.exit(0));
   server.closeAllConnections();
 });
+// 진짜 Node 서버(apps/studio/server/main.ts)처럼 앞단이 쥔 표준 입력이 닫히면 끝난다
+if (process.env.JANGSEUNG_FRONT_PIPE === '1') {
+  process.stdin.on('end', () => process.exit(0));
+  process.stdin.resume();
+}

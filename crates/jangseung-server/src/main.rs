@@ -61,6 +61,9 @@ async fn run() -> Result<ExitCode, String> {
 
     // 1. 소켓 준비(Node를 띄우기 전에 모두 확인한다). 경로 길이는 폴더를 만들기 전에 본다
     let mut node: Option<Child> = None;
+    // 이 프로세스가 끝날 때까지 쥐는 Node의 표준 입력. SIGKILL로 죽어도 커널이 닫으므로 Node가 알고 스스로 끝난다(ADR-308 덧붙임).
+    // `Child`에 두면 tokio의 `wait`가 기다리기 전에 닫아 버리므로 따로 쥔다
+    let mut _node_lifeline = None;
     let socket: PathBuf = match &config.upstream_socket {
         Some(socket) => socket.clone(),
         None => {
@@ -69,14 +72,16 @@ async fn run() -> Result<ExitCode, String> {
             runtime::clear_stale_socket(&socket).map_err(|e| e.to_string())?;
             // 2. Node를 띄운다. 같은 프로세스 그룹에 두어 `studio stop`이 그룹에 보낸 신호가 함께 닿는다
             let (program, rest) = config.node_command.split_first().ok_or("Node를 띄울 명령이 없습니다")?;
-            let child = Command::new(program)
+            let mut child = Command::new(program)
                 .args(rest)
                 .arg("--socket")
                 .arg(&socket)
-                .stdin(Stdio::null())
+                .env("JANGSEUNG_FRONT_PIPE", "1")
+                .stdin(Stdio::piped())
                 .kill_on_drop(true)
                 .spawn()
                 .map_err(|error| format!("Node를 띄우지 못했습니다({program}): {error}"))?;
+            _node_lifeline = child.stdin.take();
             node = Some(child);
             socket
         }
