@@ -11,6 +11,8 @@ import { ShellKeeper, type KeeperOptions } from './shell-keeper';
 
 // 진짜 zsh·bash를 진짜로 떼어 띄운 프로세스에 맡긴다. HOME과 소켓 폴더는 시험마다 임시 폴더다
 const SHELLS = ['/bin/zsh', existsSync('/opt/homebrew/bin/bash') ? '/opt/homebrew/bin/bash' : '/bin/bash'].filter((file) => existsSync(file));
+/** macOS의 /bin/bash는 3.2라 셸 통합을 켜지 않는다 */
+const integrated = (file: string) => file !== '/bin/bash' || process.platform !== 'darwin';
 const SIZE = { cols: 100, rows: 30 };
 
 // 진짜 프로세스를 띄운다. 바쁜 컴퓨터에서는 셸 하나가 뜨는 데도 몇 초가 걸린다
@@ -117,7 +119,7 @@ describe.each(SHELLS)('떼어 든 셸(%s)', (file) => {
     expect(back.text()).toContain(`안녕 ${pid}`);
     second.shells[0]!.pty.write('echo "지금 $$"\r');
     await back.shows(`지금 ${pid}`);
-    if (file !== '/bin/bash') expect(second.shells[0]!.nonce).toMatch(/^[0-9a-f]{32}$/);
+    if (integrated(file)) expect(second.shells[0]!.nonce).toMatch(/^[0-9a-f]{32}$/);
   });
 
   it('출력이 많은 명령이 도는 동안 나가도 끝까지 돌고, 지난 줄은 상한까지만 남는다', async () => {
@@ -167,7 +169,8 @@ setInterval(() => {}, 1000);`,
     child.kill('SIGKILL');
     await new Promise((resolve) => child.once('exit', resolve));
     const { view } = await again();
-    await view.shows(/^살아있다/m);
+    // 셸이 뜨기 전에 친 줄이라 dash에서는 프롬프트 바로 뒤에 출력이 온다
+    await view.shows(/^(?:\$ )?살아있다/m);
   });
 
   it('터미널 창이 닫힐 때의 SIGHUP에는 끝나지 않고, SIGTERM에는 셸을 끝내고 소켓을 지운다', async () => {
@@ -258,7 +261,7 @@ setInterval(() => {}, 1000);`,
 });
 
 // 진짜 claude는 부르지 않는다. 가짜를 PATH 맨 앞에 둔다
-describe.each(SHELLS.filter((file) => file !== '/bin/bash'))('떼어 든 셸에서 claude(%s)', (file) => {
+describe.each(SHELLS.filter(integrated))('떼어 든 셸에서 claude(%s)', (file) => {
   beforeEach(() => {
     mkdirSync(path.join(home, 'bin'));
     writeFileSync(path.join(home, 'bin', 'claude'), '#!/bin/sh\necho "fake[$*]"\n', { mode: 0o755 });
@@ -482,7 +485,8 @@ describe('셸을 드는 쪽', () => {
       await new Promise((resolve) => (socket.once('close', resolve), socket.write(line)));
     }
     pty.write('echo still-here\r');
-    await view.shows(/^still-here/m);
+    // 셸이 뜨기 전에 친 줄이라 dash에서는 프롬프트 바로 뒤에 출력이 온다
+    await view.shows(/^(?:\$ )?still-here/m);
   });
 
   it('셸은 모든 desk를 합쳐 16개까지다', async () => {

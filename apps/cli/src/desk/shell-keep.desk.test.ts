@@ -1,7 +1,7 @@
 /**
  * desk를 나갔다 다시 켰을 때의 셸 칸. 진짜 셸(/bin/sh)을 이 프로세스에서 연 든 쪽(ShellKeeper)에 맡긴다
  */
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -61,6 +61,11 @@ const client = (items: DeskItem[]) =>
 
 // 진짜 셸을 띄운다. 바쁜 컴퓨터에서는 몇 초가 걸린다
 vi.setConfig({ testTimeout: 90_000, hookTimeout: 60_000 });
+
+/** 셸 통합이 켜지는 셸. zsh가 없는 Linux에서는 bash로 본다 */
+const SHELL = existsSync('/bin/zsh') ? '/bin/zsh' : '/bin/bash';
+/** 그 셸이 읽는 설정. 프롬프트는 `ready> `다 */
+const writeRc = (head = '') => writeFileSync(path.join(home, SHELL.endsWith('zsh') ? '.zshrc' : '.bash_profile'), `${head}PS1='ready> '\n`);
 
 let home: string;
 let dir: string;
@@ -192,12 +197,13 @@ describe('desk를 나가도 셸이 돈다', () => {
   });
 
   it('출력이 빠진 exec는 끝을 확인하지 못했다고 답하고, 다음 프롬프트부터 다시 된다', async () => {
-    const first = await desk({ shell: '/bin/zsh' });
+    writeRc();
+    const first = await desk({ shell: SHELL });
     first.io.type('\x02c');
-    await first.shows('% ');
+    await first.shows('ready>');
     await first.quit();
-    const second = await desk({ shell: '/bin/zsh', app: { execDir: dir } });
-    await second.shows('% ');
+    const second = await desk({ shell: SHELL, app: { execDir: dir } });
+    await second.shows('ready>');
     const exec = (...argv: string[]) => callDesk(path.join(dir, `exec-${process.pid}.sock`), { v: 1, op: 'exec', pane: 'shell:1', argv, timeoutMs: 10_000, maxBytes: 1000 }, 15_000);
     second.io.type('\x02k');
     await second.shows('스크립트에 열림');
@@ -258,9 +264,8 @@ describe('떼어 든 셸 칸에서 claude', () => {
     // 진짜 claude를 부르지 않는다
     mkdirSync(path.join(home, 'bin'));
     writeFileSync(path.join(home, 'bin', 'claude'), '#!/bin/sh\necho "fake[$*]"\n', { mode: 0o755 });
-    writeFileSync(path.join(home, '.zshrc'), `export PATH="${home}/bin:$PATH"\nPS1='ready> '\n`);
+    writeRc(`export PATH="${home}/bin:$PATH"\n`);
   });
-  const SHELL = '/bin/zsh';
 
   it('다시 붙은 셸에서도 세션으로 바뀌고, 그 셸은 든 쪽에서도 끝난다', async () => {
     const first = await desk({ shell: SHELL, ...studio() });
