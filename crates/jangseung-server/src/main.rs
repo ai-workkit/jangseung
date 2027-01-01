@@ -6,7 +6,8 @@ use std::time::{Duration, Instant};
 use jangseung_server::{cli, lock, proxy, runtime};
 use hyper::client::conn::http1;
 use hyper_util::rt::TokioIo;
-use tokio::net::{TcpListener, UnixStream};
+use axum::Router;
+use tokio::net::{TcpListener, UnixListener, UnixStream};
 use tokio::process::{Child, Command};
 use tokio::signal::unix::{signal, SignalKind};
 
@@ -38,26 +39,8 @@ async fn run() -> Result<ExitCode, String> {
 
     // 0. 서버가 되기 전에 데이터 폴더의 잠금을 잡는다(ADR-308). 쥔 쪽이 있으면 소켓도 Node도 건드리지 않고 멈춘다.
     // 잠금은 이 프로세스가 끝날 때까지 쥔다(Node 자식은 물려받지 않는다). 잡은 뒤에만 낡은 소켓을 지운다
-    let _lock_guard = match &config.lock_file {
-        None => None,
-        Some(file) => match lock::acquire(file) {
-            Ok(guard) => {
-                if config.upstream_socket.is_none() {
-                    match lock::sweep_stale_sockets(&guard, &config.run_dir) {
-                        Ok(0) => {}
-                        Ok(count) => log(&format!("낡은 소켓 {count}개를 지웠습니다")),
-                        Err(error) => return Err(format!("낡은 소켓을 지우지 못했습니다({}): {error}", config.run_dir.display())),
-                    }
-                }
-                Some(guard)
-            }
-            Err(lock::LockError::Held(pid)) => {
-                let who = pid.map(|p| format!("(PID {p})")).unwrap_or_default();
-                return Err(format!("이미 다른 서버{who}가 이 데이터 폴더를 쓰고 있어 띄우지 않습니다: {}", file.display()));
-            }
-            Err(lock::LockError::Unknown(message)) => return Err(format!("서버 잠금을 잡지 못해 띄우지 않습니다: {message}")),
-        },
-    };
+    let lock_guard = take_lock(&config)?;
+    let public_socket = prepare_public_socket(&config, lock_guard.as_ref())?;
 
     // 1. 소켓 준비(Node를 띄우기 전에 모두 확인한다). 경로 길이는 폴더를 만들기 전에 본다
     let mut node: Option<Child> = None;
@@ -99,24 +82,19 @@ async fn run() -> Result<ExitCode, String> {
         return Err(message);
     }
 
-    let listener = match TcpListener::bind((config.hostname.as_str(), config.port)).await {
-        Ok(listener) => listener,
-        Err(error) => {
+    let listeners = match Listeners::open(&config, public_socket).await {
+        Ok(listeners) => listeners,
+        Err(message) => {
             if let Some(child) = node.as_mut() {
                 stop_node(child).await;
             }
             cleanup_socket(&socket, node.is_some());
-            return Err(format!("공개 포트를 열지 못했습니다({}:{}): {error}", config.hostname, config.port));
+            return Err(message);
         }
     };
-    let port = listener.local_addr().map_err(|e| e.to_string())?.port();
     // launch는 /api/health로 따로 보지만, main.ts처럼 주소 한 줄을 찍는다
-    println!("jangseung 서버가 떴습니다: http://{}:{}", config.hostname, port);
-
-    let (stop_serving, stopped) = tokio::sync::oneshot::channel::<()>();
-    let server = tokio::spawn(proxy::serve(listener, proxy::router(socket.clone(), proxy::AuthGate::from_process_env()), async {
-        let _ = stopped.await;
-    }));
+    println!("jangseung 서버가 떴습니다: {}", listeners.address);
+    let serving = listeners.serve(proxy::router(socket.clone(), proxy::AuthGate::from_process_env()));
 
     // 4. 신호를 받으면 Node에 넘기고 기다렸다 끝낸다. Node가 먼저 끝나면 앞단도 0이 아닌 코드로 끝난다
     let code = tokio::select! {
@@ -139,10 +117,100 @@ async fn run() -> Result<ExitCode, String> {
             }
         }
     };
-    let _ = stop_serving.send(());
-    server.abort();
+    serving.stop();
     cleanup_socket(&socket, config.upstream_socket.is_none());
     Ok(code)
+}
+
+/// 데이터 폴더의 잠금을 잡고 안쪽 소켓의 낡은 것을 지운다. 잠금을 쓰지 않는 서버면 None이다
+fn take_lock(config: &cli::Config) -> Result<Option<lock::Guard>, String> {
+    let Some(file) = &config.lock_file else { return Ok(None) };
+    match lock::acquire(file) {
+        Ok(guard) => {
+            if config.upstream_socket.is_none() {
+                match lock::sweep_stale_sockets(&guard, &config.run_dir) {
+                    Ok(0) => {}
+                    Ok(count) => log(&format!("낡은 소켓 {count}개를 지웠습니다")),
+                    Err(error) => return Err(format!("낡은 소켓을 지우지 못했습니다({}): {error}", config.run_dir.display())),
+                }
+            }
+            Ok(Some(guard))
+        }
+        Err(lock::LockError::Held(pid)) => {
+            let who = pid.map(|p| format!("(PID {p})")).unwrap_or_default();
+            Err(format!("이미 다른 서버{who}가 이 데이터 폴더를 쓰고 있어 띄우지 않습니다: {}", file.display()))
+        }
+        Err(lock::LockError::Unknown(message)) => Err(format!("서버 잠금을 잡지 못해 띄우지 않습니다: {message}")),
+    }
+}
+
+/// 공개 소켓을 여는 서버면 그 자리를 준비한다. 서버가 되기 전에 부른다: 자리가 잘못됐으면 Node를 띄우지 않고 멈춘다
+fn prepare_public_socket(config: &cli::Config, guard: Option<&lock::Guard>) -> Result<Option<PathBuf>, String> {
+    if !config.public_socket {
+        return Ok(None);
+    }
+    let guard = guard.ok_or("잠금 없이는 유닉스 소켓을 열지 않습니다")?;
+    runtime::prepare_public_socket(guard, &config.run_dir).map(Some).map_err(|e| e.to_string())
+}
+
+/// 손님이 붙는 자리: TCP 포트와 유닉스 소켓. 적어도 하나는 있다(`cli::parse`가 본다)
+struct Listeners {
+    tcp: Option<TcpListener>,
+    unix: Option<(UnixListener, PathBuf)>,
+    /// 떴다는 줄에 적을 주소. 포트를 열었으면 포트다
+    address: String,
+}
+
+impl Listeners {
+    async fn open(config: &cli::Config, public_socket: Option<PathBuf>) -> Result<Listeners, String> {
+        let mut address = String::new();
+        let mut tcp = None;
+        if config.tcp {
+            let listener = TcpListener::bind((config.hostname.as_str(), config.port)).await.map_err(|error| format!("공개 포트를 열지 못했습니다({}:{}): {error}", config.hostname, config.port))?;
+            address = format!("http://{}:{}", config.hostname, listener.local_addr().map_err(|e| e.to_string())?.port());
+            tcp = Some(listener);
+        }
+        let mut unix = None;
+        if let Some(path) = public_socket {
+            let listener = runtime::bind_public_socket(&path).map_err(|e| e.to_string())?;
+            let listener = UnixListener::from_std(listener).map_err(|error| format!("유닉스 소켓을 열지 못했습니다({}): {error}", path.display()))?;
+            if address.is_empty() {
+                address = format!("unix:{}", path.display());
+            }
+            unix = Some((listener, path));
+        }
+        Ok(Listeners { tcp, unix, address })
+    }
+
+    fn serve(self, router: Router) -> Serving {
+        let mut tasks = Vec::new();
+        if let Some(listener) = self.tcp {
+            tasks.push(tokio::spawn(proxy::serve(listener, router.clone(), std::future::pending())));
+        }
+        let mut socket = None;
+        if let Some((listener, path)) = self.unix {
+            tasks.push(tokio::spawn(proxy::serve_unix(listener, router, std::future::pending(), unsafe { libc::geteuid() })));
+            socket = Some(path);
+        }
+        Serving { tasks, socket }
+    }
+}
+
+struct Serving {
+    tasks: Vec<tokio::task::JoinHandle<()>>,
+    socket: Option<PathBuf>,
+}
+
+impl Serving {
+    /// 새 연결을 받지 않고 공개 소켓을 지운다. 잠금을 아직 쥐고 있을 때 부른다(놓은 뒤면 다음 서버의 소켓일 수 있다)
+    fn stop(self) {
+        for task in self.tasks {
+            task.abort();
+        }
+        if let Some(path) = self.socket {
+            let _ = runtime::clear_stale_socket(&path);
+        }
+    }
 }
 
 /// `--probe-lock`: 잠금이 비었는지만 본다. 종료 코드 0=비었다, 10=쥔 쪽이 있다(표준 출력에 `held <pid>`), 1=판정하지 못했다(표준 오류에 이유)
@@ -165,14 +233,16 @@ fn probe_lock(config: &cli::Config) -> ExitCode {
 async fn run_rust(config: &cli::Config) -> Result<ExitCode, String> {
     let env = jangseung_server::auth::Env::from_process();
     let sessions_dir = jangseung_server::engine::serve::sessions_root(&env)?;
+    // 잠금은 토큰 파일보다 먼저 잡는다: 이미 떠 있는 서버의 토큰을 새 값으로 덮지 않는다
+    let lock_guard = take_lock(config)?;
+    let public_socket = prepare_public_socket(config, lock_guard.as_ref())?;
     // Node가 없으니 앞단이 로컬 토큰 파일을 만든다(공개 포트를 열기 전에). 만들지 못하면 뜨지 않는다(ADR-252 덧붙임)
     let token_file = jangseung_server::engine::local_token::create(&env)?;
     let mut sigterm = signal(SignalKind::terminate()).map_err(|e| format!("SIGTERM 처리를 켜지 못했습니다: {e}"))?;
     let mut sigint = signal(SignalKind::interrupt()).map_err(|e| format!("SIGINT 처리를 켜지 못했습니다: {e}"))?;
-    let listener = TcpListener::bind((config.hostname.as_str(), config.port)).await.map_err(|error| format!("공개 포트를 열지 못했습니다({}:{}): {error}", config.hostname, config.port))?;
-    let port = listener.local_addr().map_err(|e| e.to_string())?.port();
+    let listeners = Listeners::open(config, public_socket).await?;
     log(&format!("Rust 엔진으로 답합니다(Node 없음). 세션 폴더: {}, 로컬 토큰 파일: {}", sessions_dir.display(), token_file.display()));
-    println!("jangseung 서버가 떴습니다: http://{}:{}", config.hostname, port);
+    println!("jangseung 서버가 떴습니다: {}", listeners.address);
     let pin_hook_node = jangseung_server::engine::terminal_open::host_mode_of(&env) == Some(true);
     let app = std::sync::Arc::new(jangseung_server::engine::serve::EngineApp::new(sessions_dir, env));
     // 터미널 훅을 돌릴 node를 시작할 때 정해 둔다: 첫 열기 때 정하면 그 사이에 PATH 앞쪽 폴더에 심은 파일이 굳는다(ADR-337). 정하지 못해도 뜨고, 열기만 거절한다
@@ -181,10 +251,7 @@ async fn run_rust(config: &cli::Config) -> Result<ExitCode, String> {
             log(&format!("터미널 훅을 돌릴 node를 정하지 못했습니다. 터미널 열기는 거절합니다: {reason}"));
         }
     }
-    let (stop_serving, stopped) = tokio::sync::oneshot::channel::<()>();
-    let server = tokio::spawn(proxy::serve(listener, proxy::engine_router(app.clone(), proxy::AuthGate::from_process_env()), async {
-        let _ = stopped.await;
-    }));
+    let serving = listeners.serve(proxy::engine_router(app.clone(), proxy::AuthGate::from_process_env()));
     let name = tokio::select! {
         _ = sigterm.recv() => "SIGTERM",
         _ = sigint.recv() => "SIGINT",
@@ -200,8 +267,7 @@ async fn run_rust(config: &cli::Config) -> Result<ExitCode, String> {
     }
     // 세션마다 띄운 관문(훅·도구 서버)도 닫는다(기다린다: 프로세스가 끝나기 전에 닫혀야 한다)
     let _ = app.close_gateways().await;
-    let _ = stop_serving.send(());
-    server.abort();
+    serving.stop();
     Ok(ExitCode::SUCCESS)
 }
 

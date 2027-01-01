@@ -25,6 +25,10 @@ pub struct Config {
     pub lock_file: Option<PathBuf>,
     /// 잠금이 비었는지만 보고 끝낸다(`jangseung launch`가 서버를 띄울지 정할 때 쓴다). `--lock-file`이 있어야 한다
     pub probe_lock: bool,
+    /// 이 컴퓨터의 desk와 명령이 붙는 유닉스 소켓(`<소켓 폴더>/jangseung.sock`)도 연다. 낡은 소켓은 잠금을 쥔 때만 지우므로 `--lock-file`이 있어야 한다
+    pub public_socket: bool,
+    /// TCP 포트를 여는가. `--no-tcp`면 유닉스 소켓만 연다
+    pub tcp: bool,
 }
 
 /// 인자 → 환경 변수(PORT·HOSTNAME) → 3000·127.0.0.1 차례다(apps/studio/server/main.ts의 serverAddress와 같다).
@@ -42,6 +46,8 @@ pub fn parse(args: &[String], env: &dyn Fn(&str) -> Option<String>) -> Result<Co
     let mut engine_name: Option<String> = None;
     let mut lock_file: Option<PathBuf> = None;
     let mut probe_lock = false;
+    let mut public_socket = false;
+    let mut tcp = true;
     let mut iter = own.iter();
     while let Some(arg) = iter.next() {
         let mut value = |name: &str| iter.next().cloned().ok_or_else(|| format!("{name} 값이 없습니다"));
@@ -54,6 +60,8 @@ pub fn parse(args: &[String], env: &dyn Fn(&str) -> Option<String>) -> Result<Co
             "--engine" => engine_name = Some(value(arg)?),
             "--lock-file" => lock_file = Some(PathBuf::from(value(arg)?)),
             "--probe-lock" => probe_lock = true,
+            "--public-socket" => public_socket = true,
+            "--no-tcp" => tcp = false,
             other => return Err(format!("알 수 없는 인자입니다: {other}")),
         }
     }
@@ -63,10 +71,21 @@ pub fn parse(args: &[String], env: &dyn Fn(&str) -> Option<String>) -> Result<Co
         if lock_file.is_none() {
             return Err("--probe-lock에는 --lock-file이 있어야 합니다".to_string());
         }
-        if engine_name.is_some() || !node_command.is_empty() || upstream_socket.is_some() {
-            return Err("--probe-lock에는 --engine·--upstream-socket·`-- <Node 명령>`을 함께 쓸 수 없습니다".to_string());
+        if engine_name.is_some() || !node_command.is_empty() || upstream_socket.is_some() || public_socket || !tcp {
+            return Err("--probe-lock에는 --engine·--upstream-socket·--public-socket·--no-tcp·`-- <Node 명령>`을 함께 쓸 수 없습니다".to_string());
         }
-        return Ok(Config { engine: EngineKind::Node, port: 0, hostname: String::new(), run_dir: PathBuf::new(), ready_timeout: Duration::ZERO, upstream_socket: None, node_command, lock_file, probe_lock });
+        return Ok(Config { engine: EngineKind::Node, port: 0, hostname: String::new(), run_dir: PathBuf::new(), ready_timeout: Duration::ZERO, upstream_socket: None, node_command, lock_file, probe_lock, public_socket, tcp });
+    }
+    if public_socket && lock_file.is_none() {
+        return Err("--public-socket에는 --lock-file이 있어야 합니다: 잠금 없이는 남은 소켓이 낡은 것인지 알 수 없습니다".to_string());
+    }
+    if !tcp {
+        if !public_socket {
+            return Err("--no-tcp에는 --public-socket이 있어야 합니다: 없으면 아무 데서도 듣지 않습니다".to_string());
+        }
+        if port.is_some() || hostname.is_some() {
+            return Err("--no-tcp에는 --port·--hostname을 함께 쓸 수 없습니다".to_string());
+        }
     }
     let engine = match engine_name.as_deref() {
         None | Some("node") => EngineKind::Node,
@@ -81,11 +100,12 @@ pub fn parse(args: &[String], env: &dyn Fn(&str) -> Option<String>) -> Result<Co
         if upstream_socket.is_some() {
             return Err("--engine rust에는 --upstream-socket을 함께 쓸 수 없습니다: 이 엔진은 Node에 붙지 않습니다".to_string());
         }
-        if lock_file.is_some() {
-            return Err("--engine rust에는 --lock-file을 함께 쓸 수 없습니다: 이 엔진에는 아직 잠금이 없습니다".to_string());
+        // 잠금과 소켓 폴더는 유닉스 소켓을 열 때만 쓴다
+        if !public_socket && (lock_file.is_some() || run_dir.is_some()) {
+            return Err("--engine rust에는 --lock-file·--run-dir를 --public-socket 없이 쓸 수 없습니다".to_string());
         }
-        if run_dir.is_some() || ready_secs.is_some() {
-            return Err("--engine rust에는 --run-dir·--ready-timeout-secs를 함께 쓸 수 없습니다: 소켓도 Node도 없습니다".to_string());
+        if ready_secs.is_some() {
+            return Err("--engine rust에는 --ready-timeout-secs를 함께 쓸 수 없습니다: 기다릴 Node가 없습니다".to_string());
         }
     }
 
@@ -98,13 +118,13 @@ pub fn parse(args: &[String], env: &dyn Fn(&str) -> Option<String>) -> Result<Co
     };
     let run_dir = match run_dir {
         Some(dir) => dir,
-        // rust 엔진은 소켓 폴더를 쓰지 않는다
-        None if engine == EngineKind::Rust => PathBuf::new(),
+        // rust 엔진은 유닉스 소켓을 열 때만 소켓 폴더를 쓴다
+        None if engine == EngineKind::Rust && !public_socket => PathBuf::new(),
         None => {
             match env("HOME").filter(|h| !h.is_empty()) {
                 Some(home) => PathBuf::from(jangseung_guard::data_dir::pick(&format!("{home}/.cache"), "launch", false)).join("run"),
                 // 시험용 붙이기 모드는 소켓 폴더를 쓰지 않는다
-                None if upstream_socket.is_some() => PathBuf::new(),
+                None if upstream_socket.is_some() && !public_socket => PathBuf::new(),
                 None => return Err("소켓 폴더를 정할 수 없습니다: --run-dir도 HOME도 없습니다".to_string()),
             }
         }
@@ -112,7 +132,7 @@ pub fn parse(args: &[String], env: &dyn Fn(&str) -> Option<String>) -> Result<Co
     if engine == EngineKind::Node && node_command.is_empty() && upstream_socket.is_none() {
         return Err("Node를 띄울 명령이 없습니다: `-- <명령> [인자...]`로 적으세요".to_string());
     }
-    Ok(Config { engine, port, hostname, run_dir, ready_timeout, upstream_socket, node_command, lock_file, probe_lock })
+    Ok(Config { engine, port, hostname, run_dir, ready_timeout, upstream_socket, node_command, lock_file, probe_lock, public_socket, tcp })
 }
 
 #[cfg(test)]
@@ -201,5 +221,31 @@ mod tests {
         assert!(parse(&args(&["--probe-lock", "--lock-file", "/l", "--engine", "node"]), &no_env).is_err());
         assert!(parse(&args(&["--engine", "rust", "--lock-file", "/l"]), &no_env).is_err());
         assert!(parse(&args(&["--lock-file"]), &no_env).is_err());
+    }
+
+    #[test]
+    fn 유닉스_소켓은_잠금이_있어야_열고_포트를_닫으려면_소켓이_있어야_한다() {
+        let c = parse(&args(&["--lock-file", "/l", "--run-dir", "/r", "--", "n"]), &no_env).unwrap();
+        assert_eq!((c.public_socket, c.tcp), (false, true), "적지 않으면 지금처럼 포트만 연다");
+        let c = parse(&args(&["--public-socket", "--lock-file", "/l", "--run-dir", "/r", "--", "n"]), &no_env).unwrap();
+        assert_eq!((c.public_socket, c.tcp), (true, true));
+        // 포트를 닫으면 환경 변수의 포트는 보지 않는다
+        let c = parse(&args(&["--public-socket", "--no-tcp", "--lock-file", "/l", "--run-dir", "/r", "--", "n"]), &no_env).unwrap();
+        assert_eq!((c.public_socket, c.tcp), (true, false));
+        let c = parse(&args(&["--engine", "rust", "--public-socket", "--lock-file", "/l"]), &|k| (k == "HOME").then(|| "/h".to_string())).unwrap();
+        assert_eq!((c.public_socket, c.run_dir), (true, PathBuf::from("/h/.cache/jangseung/launch/run")));
+        for wrong in [
+            &["--public-socket", "--run-dir", "/r", "--", "n"][..],
+            &["--no-tcp", "--lock-file", "/l", "--run-dir", "/r", "--", "n"],
+            &["--public-socket", "--no-tcp", "--port", "0", "--lock-file", "/l", "--run-dir", "/r", "--", "n"],
+            &["--public-socket", "--no-tcp", "-H", "127.0.0.1", "--lock-file", "/l", "--run-dir", "/r", "--", "n"],
+            &["--probe-lock", "--lock-file", "/l", "--public-socket"],
+            &["--probe-lock", "--lock-file", "/l", "--no-tcp"],
+            // 소켓 폴더를 정할 수 없다
+            &["--engine", "rust", "--public-socket", "--lock-file", "/l"],
+            &["--public-socket", "--lock-file", "/l", "--upstream-socket", "/s"],
+        ] {
+            assert!(parse(&args(wrong), &no_env).is_err(), "{wrong:?}");
+        }
     }
 }

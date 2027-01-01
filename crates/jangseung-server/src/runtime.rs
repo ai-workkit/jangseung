@@ -84,6 +84,36 @@ pub fn clear_stale_socket(path: &Path) -> Result<(), RuntimeError> {
     }
 }
 
+/// 이 컴퓨터의 desk와 명령이 붙는 소켓의 이름. 데이터 폴더마다 하나이고 이름이 늘 같아, 포트를 몰라도 찾는다.
+/// 같은 폴더의 `studio-<pid>.sock`(앞단이 Node에 넘기는 안쪽 소켓)과 다르다
+pub const PUBLIC_SOCKET: &str = "jangseung.sock";
+
+/// 공개 소켓의 자리를 준비한다: 경로 길이, 폴더의 소유자와 권한을 보고 낡은 소켓을 지운다. 소켓이 아닌 것이나 남의 것이 있으면 멈춘다.
+/// 남은 소켓이 낡은 것인지는 잠금을 쥔 쪽만 안다(ADR-308 결정 5). 그래서 잠금을 받아야 부를 수 있다
+pub fn prepare_public_socket(_guard: &crate::lock::Guard, run_dir: &Path) -> Result<PathBuf, RuntimeError> {
+    use std::os::unix::fs::MetadataExt;
+    let path = socket_path_in(run_dir, PUBLIC_SOCKET)?;
+    prepare_run_dir(run_dir)?;
+    let my_uid = unsafe { libc::geteuid() };
+    if let Ok(meta) = std::fs::symlink_metadata(&path) {
+        if meta.uid() != my_uid {
+            return Err(RuntimeError(format!("소켓 자리에 있는 것의 소유자(uid {})가 내(uid {my_uid})가 아닙니다: {}", meta.uid(), path.display())));
+        }
+    }
+    clear_stale_socket(&path)?;
+    Ok(path)
+}
+
+/// 준비한 자리에서 듣는다(권한 0600). 폴더가 0700이라 권한을 좁히기 전에도 다른 사용자는 닿지 못한다
+pub fn bind_public_socket(path: &Path) -> Result<std::os::unix::net::UnixListener, RuntimeError> {
+    use std::os::unix::fs::PermissionsExt;
+    let fail = |error: std::io::Error| RuntimeError(format!("유닉스 소켓을 열지 못했습니다({}): {error}", path.display()));
+    let listener = std::os::unix::net::UnixListener::bind(path).map_err(fail)?;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).map_err(fail)?;
+    listener.set_nonblocking(true).map_err(fail)?;
+    Ok(listener)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -178,6 +208,41 @@ mod tests {
         std::fs::create_dir(&sub).unwrap();
         assert!(clear_stale_socket(&sub).is_err());
         assert!(sub.exists());
+    }
+
+    #[test]
+    fn 공개_소켓은_0600이고_낡은_소켓은_갈아_끼우며_링크나_파일이면_멈춘다() {
+        let t = tmp();
+        let guard = crate::lock::acquire(&t.path().join("studio.lock")).unwrap();
+        let run = t.path().join("run");
+        let open = || prepare_public_socket(&guard, &run).and_then(|path| bind_public_socket(&path).map(|listener| (path, listener)));
+        let (path, first) = open().unwrap();
+        assert_eq!(path, run.join("jangseung.sock"));
+        assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        // 강제로 죽은 서버가 남긴 소켓 자리
+        drop(first);
+        assert!(path.exists());
+        drop(open().unwrap());
+        std::fs::remove_file(&path).unwrap();
+        let outside = t.path().join("outside");
+        std::fs::write(&outside, "남의 파일").unwrap();
+        std::os::unix::fs::symlink(&outside, &path).unwrap();
+        assert!(open().is_err());
+        assert_eq!(std::fs::read_to_string(&outside).unwrap(), "남의 파일");
+        std::fs::remove_file(&path).unwrap();
+        std::fs::write(&path, "내 파일").unwrap();
+        assert!(open().is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "내 파일");
+    }
+
+    #[test]
+    fn 공개_소켓의_경로가_길면_폴더를_만들기_전에_까닭을_말한다() {
+        let t = tmp();
+        let guard = crate::lock::acquire(&t.path().join("studio.lock")).unwrap();
+        let run = t.path().join("r".repeat(SOCKET_PATH_LIMIT));
+        let error = prepare_public_socket(&guard, &run).unwrap_err().to_string();
+        assert!(error.contains("너무 깁니다") && error.contains(&SOCKET_PATH_LIMIT.to_string()), "{error}");
+        assert!(!run.exists());
     }
 
     #[test]
