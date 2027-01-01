@@ -95,6 +95,7 @@ update:
 
 stop:
   launch가 띄운 스튜디오를 멈춘다. PID 파일의 프로세스 그룹에 SIGTERM을 보낸다(로그는 남는다)
+  desk에서 연 셸이 돌고 있으면 수를 알리고 셸도 끝낼지 묻는다(--json이거나 터미널이 아니면 끝내지 않고 알리기만 한다)
   --json      stdout에 {"stopped":true|false} 한 줄만 쓴다
 
 boot-probe:

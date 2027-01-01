@@ -26,6 +26,8 @@ import { ExecServer, deskExecDir, type ExecHost, type ShellInfo } from './exec-s
 import { planShell } from './shell-integration';
 import { ShellExec, type ExecRequest } from './shell-exec';
 import type { ClaudeAsk } from './osc133';
+import { LOST, ShellKeep, ShellLimitError, type KeptShell, type ShellScreen, type Size } from './shell-keep';
+import { placeShells } from './shell-places';
 import type { DeskPlan, LaneChoice, PlansEffect, PlansState } from './plans';
 import { clipWords, needsYou, spaceItems, spaceScreen, spriteFor } from './cards';
 import { projectHere, worthOpening } from './here';
@@ -355,6 +357,8 @@ export interface DeskAppOptions {
   updateNotice?: string;
   /** 셸 칸을 띄우는 자리(기본은 node-pty, #873) */
   spawnShell?: SpawnShell;
+  /** 셸 칸을 desk와 떼어 드는 곳. 없으면 desk가 직접 들고, 그 셸은 desk와 함께 끝난다 */
+  keep?: ShellKeep;
   /** 셸 칸에 넘길 환경의 바탕(기본은 desk의 환경. JANGSEUNG_로 시작하는 것은 뺀다) */
   shellEnv?: Record<string, string | undefined>;
   /** 셸 칸의 폴더(기본은 desk를 띄운 폴더) */
@@ -550,7 +554,9 @@ export async function desk(options: DeskOptions, env: NodeJS.ProcessEnv = proces
     },
     openUrl: openInBrowser,
   };
+  const keep = await ShellKeep.start(deskExecDir(env));
   const app = new DeskApp(client, first, processIo(), {
+    keep,
     settings,
     openUrl: openInBrowser,
     requirements: { editor: systemEditor(env) },
@@ -599,6 +605,14 @@ interface ShellEntry {
   pty?: ShellPty;
   ended: boolean;
   dir: string;
+  /** desk가 직접 든다: desk와 함께 끝난다 */
+  own: boolean;
+  /** 떼어 든 셸의 이름 */
+  key?: string;
+  /** 떼어 든 셸에 아직 붙지 않았다. 칸이 보일 때 그 크기로 붙는다 */
+  attach?: (size: Size) => void;
+  /** 다른 desk의 크기를 따르는 셸이다 */
+  other?: Size;
   exec?: ShellExec;
   /** 사람이 스크립트에 열어 둔 칸인가. 오직 desk의 키 처리(scriptOpen)만 바꾼다. 디스크에 남기지 않고 셸이 끝나면 닫힌다 */
   scriptOpen?: boolean;
@@ -700,7 +714,7 @@ export class DeskApp {
   #layoutWarned = false;
   /** 나갈 때 배치를 저장하지 못했으면 화면을 되돌린 뒤 보일 글 */
   #exitWarning: string | undefined;
-  /** 셸 칸(#873). desk가 직접 든 로컬 셸이라 스튜디오·관문을 거치지 않고, desk를 나가거나 칸을 비우면 끝난다 */
+  /** 셸 칸(#873). 스튜디오·관문을 거치지 않는 로컬 셸이다. 칸을 비우면 끝난다 */
   readonly #shells = new Map<string, ShellEntry>();
   /** 해석이 밀려 잠시 멈춘 셸 칸 */
   readonly #paused = new Set<string>();
@@ -711,6 +725,7 @@ export class DeskApp {
   #scriptNoticed = false;
   #shellSeq = 0;
   readonly #spawnShell: SpawnShell;
+  readonly #keep: ShellKeep | undefined;
   readonly #catalog: SpriteCatalog | undefined;
   readonly #animate: boolean;
   /** 움짤 시계의 시작 */
@@ -773,6 +788,7 @@ export class DeskApp {
     this.#commentStore = options.commentStore ?? memoryComments();
     this.#noteOptions = options.notes;
     this.#spawnShell = options.spawnShell ?? spawnWithNodePty;
+    this.#keep = options.keep;
     this.#shellEnv = options.shellEnv ?? process.env;
     this.#shellCwd = options.shellCwd ?? process.cwd();
     this.#firstShell = options.firstShell === true;
@@ -816,6 +832,7 @@ export class DeskApp {
     this.#tabSeen.set(this.#shownTab, ++this.#tabClock);
     // 지금 손에 든 탭이 기준이다. 없는 세션이라 비운 것은 이 desk가 바꾼 것으로 치지 않는다
     this.#tabsStore?.remember(this.#snapshot());
+    this.#adoptShells();
     for (const item of items) this.#last.set(item.id, statusOf(item));
     if (this.#draftStore) {
       const loaded = this.#draftStore.load();
@@ -906,7 +923,7 @@ export class DeskApp {
     const tabs: SavedTab[] = allPanes(state).map(({ tab, panes }) => ({
       ...tab,
       grid: panes.grid,
-      // 셸 칸은 남기지 않는다: desk를 나가면 셸이 끝나고, 다음에 같은 자리에 새 셸을 띄우면 전과 다른 셸인데 이어진 것처럼 보인다
+      // 셸 칸은 남기지 않는다: 도는 셸의 자리는 셸을 든 프로세스가 안다. 파일에 적으면 셸이 없어진 뒤에 이어진 것처럼 보인다
       slots: Array.from({ length: leafCount(panes.grid) }, (_, at) => (isShellId(panes.slots[at]) || isPinId(panes.slots[at]) ? undefined : panes.slots[at])),
       focus: panes.focus,
       zoom: panes.zoom,
@@ -924,6 +941,7 @@ export class DeskApp {
   }
 
   #saveLayout(): void {
+    this.#tellPlaces();
     if (!this.#tabsStore && !this.#layoutStore) return;
     try {
       if (this.#tabsStore) this.#tabsStore.save(this.#snapshot());
@@ -1296,8 +1314,8 @@ export class DeskApp {
         this.#copy(effect.id, effect.action, effect.text);
         return;
       case 'quit': {
-        // 셸 칸은 desk와 함께 끝난다. 살아 있는 셸이 있으면 한 번 묻는다
-        const live = [...this.#shells.values()].filter((shell) => !shell.ended).length;
+        // desk가 직접 든 셸은 함께 끝난다. 그런 셸이 살아 있으면 한 번 묻는다
+        const live = [...this.#shells.values()].filter((shell) => shell.own && !shell.ended).length;
         if (live > 0 && !effect.confirmed) {
           this.#state = { ...this.#state, confirm: { action: 'quit', id: '', title: `셸 칸 ${live}개` } };
           return;
@@ -3340,7 +3358,7 @@ export class DeskApp {
 
   /** 지금 칸에 보이는 세션 */
   /**
-   * 고른 칸에 그냥 셸을 연다(#873). desk가 직접 띄우는 로그인 셸이라 스튜디오와 관문을 거치지 않는다.
+   * 고른 칸에 그냥 셸을 연다(#873). 로그인 셸이고 스튜디오와 관문을 거치지 않는다.
    * 칸 해석기·복사 모드·마우스·붙여넣기는 세션 칸과 같다
    */
   async #openShell(slot: number, tab: string, auto = false): Promise<void> {
@@ -3367,22 +3385,49 @@ export class DeskApp {
     }
     const id = `${SHELL_ID}${++this.#shellSeq}`;
     const dir = this.#shellCwd;
-    const entry: ShellEntry = { ended: false, dir };
+    const entry: ShellEntry = { ended: false, dir, own: !this.#keep };
     this.#shells.set(id, entry);
     if (auto) this.#state = { ...this.#state, freshShells: [...(this.#state.freshShells ?? []).filter((shell) => this.#shells.has(shell)), id] };
     const slots = [...this.#state.slots];
     slots[slot] = id;
-    this.#state = { ...this.#state, slots, message: '그냥 셸을 열었습니다. 이 칸은 검증 밖이고, desk를 나가거나 칸을 비우면 끝납니다' };
+    this.#state = { ...this.#state, slots, message: `그냥 셸을 열었습니다. 이 칸은 검증 밖이고, ${this.#keep ? 'desk를 나가도 계속 돕니다. 칸을 비우면 끝납니다' : 'desk를 나가거나 칸을 비우면 끝납니다'}` };
     // 해석기를 먼저 만들어 칸 크기를 안다. 앞서 칸에 있던 셸은 여기서 끝난다
     this.#slotsChanged();
     this.#saveLayout();
     const size = this.#ensurePanes().find((entry) => entry.id === id)?.size ?? { cols: 80, rows: 24 };
     back();
+    if (this.#keep) {
+      try {
+        const kept = await this.#keep.open({ dir, env: shellEnvOf(this.#shellEnv), ...size });
+        // 여는 동안 칸을 비웠다
+        if (!this.#shells.has(id)) return kept.pty.kill();
+        this.#sizes.set(id, `${size.cols}x${size.rows}`);
+        this.#holdKept(id, entry, kept);
+        this.#tellPlaces();
+        this.#scheduleRender();
+        return;
+      } catch (error) {
+        if (this.#restored || !this.#shells.has(id)) return;
+        if (error instanceof ShellLimitError) {
+          entry.ended = true;
+          this.#notes.set(id, error.message);
+          this.#scheduleRender();
+          return;
+        }
+        entry.own = true;
+        this.#say(`이 셸은 desk를 나가면 끝납니다. ${messageOf(error)}`);
+      }
+    }
+    await this.#spawnOwn(id, entry, size);
+  }
+
+  /** desk가 직접 드는 셸 */
+  async #spawnOwn(id: string, entry: ShellEntry, size: Size): Promise<void> {
     // 셸 통합(OSC 133)을 넣을 수 있는 셸(zsh·bash)이면 임시 파일로 넣는다. 사용자의 rc 파일은 고치지 않는다
     const plan = planShell(shellEnvOf(this.#shellEnv).SHELL || '/bin/sh', shellEnvOf(this.#shellEnv), this.#shellTmp ? { tmpRoot: this.#shellTmp } : {});
     entry.cleanup = plan.cleanup;
     try {
-      const pty = await this.#spawnShell(plan.file, plan.args, { name: 'xterm-256color', cols: size.cols, rows: size.rows, cwd: dir, env: plan.env });
+      const pty = await this.#spawnShell(plan.file, plan.args, { name: 'xterm-256color', cols: size.cols, rows: size.rows, cwd: entry.dir, env: plan.env });
       if (!this.#shells.has(id) || this.#restored) {
         // 띄우는 동안 칸을 비웠거나 desk를 나갔다
         pty.kill();
@@ -3464,6 +3509,98 @@ export class DeskApp {
     } catch (error) {
       refuse(`세션을 열지 못했습니다: ${messageOf(error)}`);
     }
+  }
+
+  /** 떼어 든 셸을 칸에 잇는다 */
+  #holdKept(id: string, entry: ShellEntry, { key, pty, nonce }: KeptShell): void {
+    const listen = () => (entry.exec = nonce ? new ShellExec(nonce, (data) => pty.write(data, true)) : undefined);
+    entry.pty = pty;
+    entry.key = key;
+    listen();
+    pty.onData((data) => {
+      entry.exec?.feed(data);
+      this.#feed(id, data);
+    });
+    pty.onScreen((screen) => {
+      // 사이에 빠진 출력이 있다. 명령의 출력과 종료 코드를 이어 읽을 수 없다
+      entry.exec?.end('desk가 셸의 출력을 따라가지 못해 놓쳤습니다. 명령은 셸에서 계속 돕니다');
+      listen();
+      this.#redrawShell(id, entry, pty, screen);
+    });
+    pty.onClaude((ask) => {
+      entry.exec?.asked(ask.q);
+      void this.#claudeTyped(id, entry, ask, (kind, text) => pty.answer(ask.q, kind, text));
+    });
+    pty.onSize(({ cols, rows, other }) => {
+      entry.other = other ? { cols, rows } : undefined;
+      if (other) this.#notes.set(id, `다른 desk의 크기(${cols}x${rows})로 보입니다 · 여기에 입력하면 이 칸에 맞춥니다`);
+      else if (!entry.ended) this.#notes.delete(id);
+      this.#ensurePanes();
+      this.#scheduleRender();
+    });
+    pty.onExit(({ exitCode }) => {
+      entry.ended = true;
+      entry.scriptOpen = false;
+      entry.exec?.end();
+      this.#notes.set(id, `${exitCode === LOST ? '셸을 들던 프로세스가 죽어 셸도 끝났습니다' : `셸이 끝났습니다(${exitCode})`} · Ctrl-b x로 칸을 비웁니다`);
+      this.#scheduleRender();
+    });
+  }
+
+  /** 화면 한 벌을 받았다. 해석기를 새로 만들어 그 크기로 그린 뒤 칸 크기로 돌아온다 */
+  #redrawShell(id: string, entry: ShellEntry, pty: KeptShell['pty'], screen: ShellScreen): void {
+    if (this.#restored) return;
+    if (this.#state.copy && this.#focused() === id) this.#state = { ...this.#state, copy: undefined };
+    const size = this.#sizes.get(id);
+    this.#dropPane(id);
+    if (!this.#visible().includes(id)) {
+      // 가려진 탭의 칸이다. 해석기는 보일 때 만들고 그때 다시 붙는다
+      entry.attach = (next) => pty.attach(next);
+      return;
+    }
+    if (size) this.#sizes.set(id, size);
+    this.#ensurePanes();
+    const pane = this.#panes.get(id)!;
+    pane.resize(screen.cols, screen.rows);
+    void pane.write(screen.data).then(() => {
+      this.#prevFrame = [];
+      this.#ensurePanes();
+      this.#scheduleRender();
+    });
+  }
+
+  /** 켤 때 돌고 있던 셸을 칸에 놓는다. 붙는 것은 칸이 보일 때다 */
+  #adoptShells(): void {
+    const keep = this.#keep;
+    if (!keep) return;
+    const { state, placed } = placeShells(this.#state, keep.shells);
+    this.#state = state;
+    for (const { key, id } of placed) {
+      const shell = keep.shells.find((entry) => entry.key === key)!;
+      const entry: ShellEntry = { ended: false, dir: shell.dir, own: false, attach: (size) => shell.pty.attach(size) };
+      this.#shells.set(id, entry);
+      this.#holdKept(id, entry, shell);
+      this.#shellSeq = Math.max(this.#shellSeq, Number(id.slice(SHELL_ID.length)));
+    }
+    const left = keep.shells.length - placed.length;
+    const news = [placed.length ? `돌고 있던 셸 ${placed.length}개에 다시 붙었습니다` : '', left ? `놓을 칸이 없는 셸 ${left}개는 계속 돕니다. 칸을 비우고 desk를 다시 켜면 보입니다` : '', keep.notice ?? ''];
+    const message = [this.#state.message, ...news].filter(Boolean).join(' / ');
+    if (message) this.#state = { ...this.#state, message };
+    // 저장된 세션이 없어 카드 화면으로 시작했어도 셸이 보이는 칸에 있으면 칸 화면부터 보인다
+    if (this.#state.view === 'space' && this.#visible().some(isShellId)) this.#state = { ...this.#state, view: undefined };
+  }
+
+  /** 떼어 든 쪽에 셸마다의 자리를 알린다. 다음 desk가 그 자리에 놓는다 */
+  #tellPlaces(): void {
+    if (!this.#keep || this.#restored) return;
+    this.#keep.place(
+      allPanes(this.#state).flatMap(({ tab, panes }) =>
+        panes.slots.flatMap((id, slot) => {
+          const key = id === undefined ? undefined : this.#shells.get(id)?.key;
+          return key === undefined ? [] : [{ key, pane: id!, tab: tab.id, slot }];
+        }),
+      ),
+    );
   }
 
   /** 셸 칸 비우기: 끝난 셸은 바로 비우고, 살아 있는 셸은 한 번 묻는다(셸에서 돌던 빌드·서버도 끝난다) */
@@ -3619,7 +3756,10 @@ export class DeskApp {
         const sessionId = id;
         pane.onResponse((data) => {
           if (Date.now() < (this.#quietUntil.get(sessionId) ?? 0)) return;
-          if (isShellId(sessionId)) this.#send(sessionId, data);
+          // 떼어 든 셸에는 든 쪽이 답한다
+          if (isShellId(sessionId)) {
+            if (this.#shells.get(sessionId)?.own) this.#send(sessionId, data);
+          }
           else this.#client.input(sessionId, data).catch(() => {});
         });
         // 칸 안 CLI의 벨은 칸 머리에 보이고 밖 터미널 벨로 잇는다. 다시 받는 옛 출력의 벨은 울리지 않는다
@@ -3635,7 +3775,8 @@ export class DeskApp {
       }
       if (!rect) return;
       const size = terminalSize(rect);
-      pane.resize(size.cols, size.rows);
+      const drawn = this.#shells.get(id)?.other ?? size;
+      pane.resize(drawn.cols, drawn.rows);
       placed.push({ id, size });
     });
     return placed;
@@ -3652,7 +3793,10 @@ export class DeskApp {
         const shell = this.#shells.get(id);
         if (!shell?.pty || shell.ended || this.#sizes.get(id) === key) continue;
         this.#sizes.set(id, key);
-        shell.pty.resize(size.cols, size.rows);
+        if (shell.attach) {
+          shell.attach(size);
+          shell.attach = undefined;
+        } else shell.pty.resize(size.cols, size.rows);
         continue;
       }
       // 끝난 터미널은 창 크기를 바꿨다고 다시 띄우지 않는다(CLI가 새로 뜬다). 사람이 다시 고르면 연다
@@ -4334,10 +4478,11 @@ export class DeskApp {
     this.#execServer?.close();
     this.#execServer = undefined;
     for (const shell of this.#shells.values()) {
-      if (!shell.ended) shell.pty?.kill();
+      if (shell.own && !shell.ended) shell.pty?.kill();
       shell.exec?.end();
       shell.cleanup?.();
     }
+    this.#keep?.close();
     this.#io.setRaw(false);
     // desk가 보낸 Kitty 그림을 지운 뒤 대체 화면을 나간다
     this.#io.write((this.#state.kitty?.clear() ?? '') + (this.#animate ? FOCUS_OFF : '') + (this.#mouseOn ? MOUSE_OFF : '') + LEAVE_SCREEN);

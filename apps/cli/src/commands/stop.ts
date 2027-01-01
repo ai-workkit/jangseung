@@ -3,6 +3,9 @@ import { readFile, rm } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { pickCachePath } from '@jangseung/spec/data-dirs';
 import path from 'node:path';
+import { createInterface } from 'node:readline/promises';
+import { deskExecDir } from '../desk/exec-socket';
+import { runningShells, type RunningShells } from '../desk/shell-keep';
 
 export interface StopDeps {
   platform: NodeJS.Platform;
@@ -120,7 +123,57 @@ export function createStopDeps(env: NodeJS.ProcessEnv = process.env): StopDeps {
   };
 }
 
+export interface StopShellsDeps {
+  /** desk를 나가도 도는 셸. 든 프로세스가 없으면 undefined */
+  running: () => Promise<RunningShells | undefined>;
+  /** 터미널에서 묻는다. 물을 수 없는 자리면 없다 */
+  ask?: (question: string) => Promise<boolean>;
+}
+
+/** desk를 나가도 도는 셸(ADR-380)까지 끝낼지 묻는다. 물을 수 없으면 그대로 두고 수만 알린다 */
+export async function stopShells({ running, ask }: StopShellsDeps): Promise<number> {
+  const shells = await running();
+  if (!shells) return 0;
+  try {
+    return shells.count === 0 ? 0 : await offer(shells, ask);
+  } finally {
+    // 열어 둔 연결이 있으면 이 명령이 끝나지 않는다
+    shells.close();
+  }
+}
+
+async function offer(shells: RunningShells, ask: StopShellsDeps['ask']): Promise<number> {
+  const note = `desk에서 연 셸 ${shells.count}개가 계속 돌고 있습니다`;
+  if (!ask) {
+    console.error(`${note}. 끝내려면 터미널에서 jangseung stop을 치거나 desk에서 Ctrl-b x로 칸을 비우세요`);
+    return 0;
+  }
+  if (!(await ask(`${note}. 셸도 끝낼까요? 셸에서 돌던 것도 함께 끝납니다`))) {
+    console.error('셸은 그대로 두었습니다. 다시 jangseung을 치면 이어집니다');
+    return 0;
+  }
+  if (await shells.stop()) {
+    console.error(`셸 ${shells.count}개를 끝냈습니다`);
+    return 0;
+  }
+  console.error('셸을 끝내지 못했습니다(셸을 든 프로세스가 답하지 않습니다)');
+  return 1;
+}
+
+/** 되돌릴 수 없는 일이라 그냥 Enter는 아니요다 */
+async function askNoYes(question: string): Promise<boolean> {
+  const prompt = createInterface({ input: process.stdin, output: process.stderr });
+  try {
+    return ['y', 'yes', '예', 'ㅛ'].includes((await prompt.question(`${question} [y/N] `)).trim().toLowerCase());
+  } finally {
+    prompt.close();
+  }
+}
+
 /** CLI 진입점 */
-export function stop(options: { json?: boolean } = {}): Promise<number> {
-  return runStop(createStopDeps(), options);
+export async function stop(options: { json?: boolean } = {}): Promise<number> {
+  const code = await runStop(createStopDeps(), options);
+  const canAsk = !options.json && process.stdin.isTTY && process.stderr.isTTY;
+  const shells = await stopShells({ running: () => runningShells(deskExecDir(process.env)), ...(canAsk ? { ask: askNoYes } : {}) });
+  return code || shells;
 }

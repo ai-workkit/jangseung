@@ -114,6 +114,9 @@ export class ShellExec {
   #asking: string | undefined;
   readonly #onClaude: ((ask: ClaudeAsk & { scripted: boolean }) => void) | undefined;
 
+  /** 지금 줄을 사람이 아니라 exec가 넣었다. 다음 프롬프트까지다 */
+  #scripted = false;
+
   /** onClaude: 사람이 인자 없이 claude를 쳤다. scripted는 그 줄을 exec가 넣었다는 뜻이다 */
   constructor(nonce: string | undefined, write: (data: string) => void, onClaude?: (ask: ClaudeAsk & { scripted: boolean }) => void) {
     this.#parser = new Osc133Parser(nonce);
@@ -126,6 +129,21 @@ export class ShellExec {
     return !this.#ended && this.#asking === q;
   }
 
+  /** 셸이 답을 기다리는 물음의 번호 */
+  get question(): string | undefined {
+    return this.#asking;
+  }
+
+  /** 셸을 든 쪽이 물음을 읽어 넘겼다(shell-keeper) */
+  asked(q: string): void {
+    this.#asking = q;
+  }
+
+  /** exec가 넣은 줄이 지나간다. run을 부른 것은 다른 프로세스다(shell-keeper) */
+  typedByScript(): void {
+    this.#scripted = true;
+  }
+
   get phase(): ShellPhase {
     return this.#phase;
   }
@@ -133,9 +151,9 @@ export class ShellExec {
   #inputWaiters: Array<() => void> = [];
 
   /** 셸이 끝났다. 기다리던 명령이 있으면 끝을 확인하지 못했다고 알린다 */
-  end(): void {
+  end(message = '셸이 끝났습니다'): void {
     this.#ended = true;
-    this.#settle({ status: 'lost', message: '셸이 끝났습니다', ...this.#snapshot() });
+    this.#settle({ status: 'lost', message, ...this.#snapshot() });
   }
 
   /** PTY가 낸 글을 먹는다(셸 칸을 그리는 쪽과 같은 글이다) */
@@ -161,7 +179,7 @@ export class ShellExec {
       // 명령이 도는 동안에만 나오는 표지다. 프롬프트에서 온 것은 읽지 않는다
       if (this.#phase !== 'busy') return;
       this.#asking = chunk.q;
-      this.#onClaude?.({ q: chunk.q, jobs: chunk.jobs, cwd: chunk.cwd, scripted: this.#armed !== undefined });
+      this.#onClaude?.({ q: chunk.q, jobs: chunk.jobs, cwd: chunk.cwd, scripted: this.#scripted });
       return;
     }
     if (chunk.type === 'text') {
@@ -195,6 +213,7 @@ export class ShellExec {
     if (chunk.kind === 'A' || chunk.kind === 'D') this.#asking = undefined;
     switch (chunk.kind) {
       case 'A':
+        this.#scripted = false;
         this.#tail = '';
         // 명령이 도는 중에 A가 오면 D를 못 받은 것이다(표지 순서가 어긋났다)
         if (this.#armed?.started) this.#settle({ status: 'lost', message: '명령이 끝났다는 표지(D)를 받지 못한 채 프롬프트가 다시 떴습니다. 종료 코드를 알 수 없습니다', ...this.#snapshot() });
@@ -304,6 +323,7 @@ export class ShellExec {
       }, request.timeoutMs);
       timer.unref?.();
       // 줄 끝은 Enter(\r). 터미널의 줄 편집기는 원시 모드라 \r이 Enter다
+      this.#scripted = true;
       this.#write(`${built.line}\r`);
       // 넣은 뒤에는 입력줄이 비어 있지 않다(셸이 에코한다). 다음 프롬프트까지 새 exec를 막는 것은 #armed와 phase가 한다
       this.#typed = true;
