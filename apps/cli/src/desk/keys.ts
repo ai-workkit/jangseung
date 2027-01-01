@@ -208,6 +208,8 @@ export interface DeskState {
   sidebarHidden?: boolean;
   /** 도움말 화면. ↑↓·j k·PgUp PgDn·Space는 굴리고, 그 밖의 키 하나는 닫기만 한다 */
   help?: boolean;
+  /** 도움말 화면에 도움말 대신 보일 글(새 요청이 실패한 까닭 전체) */
+  helpText?: string;
   /** 도움말을 굴린 줄 수(#945). 화면 크기에 맞춘 최댓값은 그리는 쪽(desk.ts)이 맞춘다 */
   helpOffset?: number;
   /** 세션 멈추기·이어서 작업을 묻는 중. y나 Enter면 하고, 다른 키면 그만둔다 */
@@ -515,7 +517,7 @@ export function handleInput(start: DeskState, chunk: string, final = false): { s
         state = { ...state, helpOffset: Math.max(0, (state.helpOffset ?? 0) + step) };
         continue;
       }
-      state = { ...state, help: false, helpOffset: undefined };
+      state = { ...state, help: false, helpOffset: undefined, helpText: undefined };
       continue;
     }
     if (state.records) {
@@ -1183,10 +1185,13 @@ function commandKey(start: DeskState, key: string, effects: Effect[]): DeskState
     return done;
   }
   if (key === 'p' || key === 'r' || key === ',') {
+    // 멈추기와 이어서는 보고 있는 칸의 세션에 듣는다. 칸에 세션이 없거나 칸 화면이 아니면 사이드바에서 고른 세션이다
+    const slot = key !== ',' && state.view === undefined ? state.slots[state.focus] : undefined;
+    const shown = slot !== undefined && !isShellId(slot) && !isPinId(slot) ? slot : undefined;
     // 지난 세션 줄에 서 있으면 화면에 고른 것으로 보이지 않는 세션을 건드리지 않는다
-    if (sidePastOf(state) !== undefined) return { ...done, message: '세션 줄을 고른 뒤에 누릅니다(지난 세션 줄은 →나 Enter로 폅니다)' };
-    const item = sessions[state.selected];
-    if (!item) return { ...done, message: '사이드바에 고를 세션이 없습니다' };
+    if (shown === undefined && sidePastOf(state) !== undefined) return { ...done, message: '세션 줄을 고른 뒤에 누릅니다(지난 세션 줄은 →나 Enter로 폅니다)' };
+    const item = shown === undefined ? sessions[state.selected] : sessions.find((entry) => entry.id === shown);
+    if (!item) return { ...done, message: shown === undefined ? '사이드바에 고를 세션이 없습니다' : '이 칸의 세션이 목록에 없습니다' };
     if (key === ',') return { ...done, rename: { id: item.id, text: '' } };
     if (key === 'p' && item.state === 'stopped') return { ...done, message: '이미 멈춘 세션입니다(Ctrl-b r로 이어서 작업합니다)' };
     if (key === 'r' && item.state === 'error') return { ...done, confirm: { action: 'retry', id: item.id, title: item.title } };

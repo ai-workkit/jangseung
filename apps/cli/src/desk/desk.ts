@@ -1098,7 +1098,7 @@ export class DeskApp {
   #clampHelp(): void {
     const offset = this.#state.helpOffset;
     if (!this.#state.help || offset === undefined) return;
-    const max = helpMaxOffset(this.#size());
+    const max = helpMaxOffset(this.#size(), this.#state.helpText);
     if (offset > max) this.#state = { ...this.#state, helpOffset: max };
   }
 
@@ -4191,15 +4191,23 @@ export class DeskApp {
           ? `${target}로 보냈습니다`
           : `${target} 세션을 만들었습니다(이 스튜디오는 아직 터미널로 첫 요청을 넣지 않습니다)`;
       this.#discardDraft(`prompt:${projectId}`);
+      if (result.sendError || (result.terminal?.pasteError && !result.terminal.pasted)) this.#showFailure(message);
       this.#state = { ...this.#state, prompt: undefined, message: shellTaken ? `${message} · 고른 칸에 셸이 있어 칸에는 열지 않았습니다(사이드바에서 Ctrl-b Enter로 엽니다)` : message };
       this.#slotsChanged();
       this.#saveLayout();
       void this.#poll();
     } catch (error) {
       const prompt = this.#state.prompt;
-      if (prompt) this.#state = { ...this.#state, prompt: { ...prompt, sending: false, preview: `보내지 못했습니다: ${messageOf(error)}` } };
+      const why = `보내지 못했습니다: ${messageOf(error)}`;
+      this.#showFailure(why);
+      this.#state = { ...this.#state, ...(prompt ? { prompt: { ...prompt, sending: false, preview: why } } : { message: why }) };
     }
     this.#scheduleRender();
+  }
+
+  /** 새 요청이 실패한 까닭을 화면 전체로 보인다(아래 한 줄에서는 잘린다). 그새 새 요청을 닫고 다른 일을 하면 화면을 덮지 않는다 */
+  #showFailure(text: string): void {
+    if (this.#state.prompt) this.#state = { ...this.#state, help: true, helpOffset: undefined, helpText: `새 요청을 처리하지 못했습니다\n\n${text}` };
   }
 
   /**

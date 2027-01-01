@@ -124,8 +124,8 @@ export const HELP: ReadonlyArray<readonly [string, string]> = [
   ['s', '사이드바 숨기고 보이기'],
   ['[', '복사 모드: 지난 출력 올려 보기와 복사'],
   ['x', '칸 비우기(세션과 CLI는 계속 돕니다. 셸 칸은 한 번 묻고 셸을 끝냅니다). 빈 칸에서 한 번 더 누르면 칸을 없애고 옆 칸이 자리를 채웁니다'],
-  ['p', '사이드바에서 고른 세션 멈추기(한 번 묻습니다. 기록과 작업 복사본은 남습니다)'],
-  ['r', '멈춘 세션 이어서 작업, 켜지 못한(오류) 세션은 샌드박스 다시 켜기(한 번 묻습니다)'],
+  ['p', '고른 칸의 세션 멈추기(칸에 세션이 없으면 사이드바에서 고른 세션. 한 번 묻습니다. 기록과 작업 복사본은 남습니다)'],
+  ['r', '멈춘 세션 이어서 작업, 켜지 못한(오류) 세션은 샌드박스 다시 켜기(p와 같은 세션. 한 번 묻습니다)'],
   [',', '고른 세션 이름 바꾸기(비우면 이름을 지웁니다)'],
   ['b', '메모 남기기: 쓰다가 본 문제를 한 줄로 적고 Enter. 그때의 화면 글과 세션 상태를 비밀값·홈 경로를 가려 이 컴퓨터에 남깁니다(올리지 않음, CLI에 보내지 않음). 어느 화면에서든 됩니다. 목록은 jangseung notes'],
   ['q', 'desk 나가기(세션과 CLI, 셸은 계속 돕니다)'],
@@ -219,9 +219,14 @@ function helpLines(width: number): string[] {
   ].flatMap((line) => wrapText(line, width, indentOf(line)).map((part) => fit(part, width)));
 }
 
+/** 도움말 화면의 줄. text가 있으면 그 글이다 */
+function readingLines(width: number, text?: string): string[] {
+  return text === undefined ? helpLines(width) : text.split('\n').flatMap((line) => wrapText(` ${line}`, width, 1)).map((line) => fit(line, width));
+}
+
 /** 도움말을 이 화면에서 굴릴 수 있는 만큼(#945). 머리줄 하나와 아래 안내 줄 하나를 뺀 자리에 다 들어가면 0 */
-export function helpMaxOffset(size: { cols: number; rows: number }): number {
-  return Math.max(0, helpLines(size.cols).length - Math.max(1, size.rows - 2));
+export function helpMaxOffset(size: { cols: number; rows: number }, text?: string): number {
+  return Math.max(0, readingLines(size.cols, text).length - Math.max(1, size.rows - 2));
 }
 
 /**
@@ -331,10 +336,11 @@ function renderBody(state: DeskState, size: { cols: number; rows: number }, pane
   }
 
   if (state.help) {
-    const all = helpLines(cols);
+    const all = readingLines(cols, state.helpText);
     const room = Math.max(0, rows - 2);
-    const offset = Math.min(state.helpOffset ?? 0, helpMaxOffset({ cols, rows }));
-    lines.push(...all.slice(offset, offset + room).map((line) => relabel(state, line)));
+    const offset = Math.min(state.helpOffset ?? 0, helpMaxOffset({ cols, rows }, state.helpText));
+    // 앞글쇠 이름은 도움말에서만 바꾼다(오류 글은 받은 그대로다)
+    lines.push(...all.slice(offset, offset + room).map((line) => (state.helpText === undefined ? relabel(state, line) : line)));
     while (lines.length < rows - 1) lines.push(' '.repeat(cols));
     const more = all.length > room;
     const where = more ? ` ${offset + 1}–${Math.min(all.length, offset + room)}/${all.length}줄 · ↑↓ j k 굴리기 · Space PgDn 다음 쪽 ·` : '';
@@ -501,10 +507,10 @@ function renderBody(state: DeskState, size: { cols: number; rows: number }, pane
           : confirm.action === 'quit'
           ? ` ${confirm.title}이 desk와 함께 끝납니다(세션 칸의 CLI는 계속 돕니다). 나갈까요? · y 나가기 · 다른 키 그만두기`
           : confirm.action === 'stop'
-            ? ` ‹${confirm.title}› 세션을 멈출까요? CLI와 샌드박스를 내립니다(기록과 작업 복사본은 남습니다) · y 멈추기 · 다른 키 그만두기`
+            ? ` ${confirm.id} ‹${confirm.title}› 세션을 멈출까요? CLI와 샌드박스를 내립니다(기록과 작업 복사본은 남습니다) · y 멈추기 · 다른 키 그만두기`
             : confirm.action === 'retry'
-              ? ` ‹${confirm.title}› 샌드박스를 다시 켤까요? 칸의 CLI는 그대로입니다 · y 다시 켜기 · 다른 키 그만두기`
-              : ` ‹${confirm.title}› 세션을 이어서 작업할까요? 샌드박스를 다시 띄웁니다 · y 이어서 작업 · 다른 키 그만두기`,
+              ? ` ${confirm.id} ‹${confirm.title}› 샌드박스를 다시 켤까요? 칸의 CLI는 그대로입니다 · y 다시 켜기 · 다른 키 그만두기`
+              : ` ${confirm.id} ‹${confirm.title}› 세션을 이어서 작업할까요? 샌드박스를 다시 띄웁니다 · y 이어서 작업 · 다른 키 그만두기`,
         cols,
       ),
     );

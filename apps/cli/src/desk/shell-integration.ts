@@ -51,7 +51,8 @@ const CLAUDE = `
   }
   __jgs_claude() {
     if [[ -n \${__jgs_in-} ]]; then command claude "$@"; return; fi
-    if (( $# )) || [[ -z $__jgs_ok || ! -t 0 || ! -t 1 ]]; then __jgs_plain "$@"; return; fi
+    if (( $# )) || [[ ! -t 0 || ! -t 1 ]]; then __jgs_plain "$@"; return; fi
+    if [[ -z $__jgs_ok ]]; then printf '%s\\n' '셸 설정 때문에 desk에 묻지 못해 검사 없이 켭니다' >&2; __jgs_plain; return; fi
     local __q __w __f __k __m __t=0
     __q=$(command od -An -v -N12 -tx1 /dev/urandom | command tr -d ' \\n')
     __w=$(printf '%s' "$PWD" | command od -An -v -tx1 | command tr -d ' \\n')
@@ -95,8 +96,9 @@ if [[ -o interactive && -n $__jgs_aid ]]; then
       if [[ -n $__jgs_eolset ]]; then PROMPT_EOL_MARK=$__jgs_eolv; else unset PROMPT_EOL_MARK; fi
       __jgs_eolactive=
     fi
-    # 우리 후크가 맨 앞이 아니거나 precmd 함수가 있으면 $?가 이미 달라졌을 수 있다: 표지를 내지 않는다
-    if [[ \${precmd_functions[1]} != __jgs_precmd || -n \${functions[precmd]-} ]]; then __jgs_ran=; __jgs_ok=; return $__e; fi
+    # zsh는 precmd_functions의 함수마다 $?를 되돌려 놓으므로 앞에 다른 함수가 있어도 된다(powerlevel10k는 늘 자기 것을 맨 앞에 둔다).
+    # precmd 함수를 따로 둔 셸에서는 표지를 내지 않는다
+    if [[ -n \${functions[precmd]-} ]]; then __jgs_ran=; __jgs_ok=; return $__e; fi
     __jgs_ok=1
     if [[ -n $__jgs_ran ]]; then printf '\\e]133;D;%s;aid=%s\\a' "$__e" "$__jgs_aid"; fi
     __jgs_ran=
@@ -121,6 +123,10 @@ if [[ -o interactive && -n $__jgs_aid ]]; then
       PS1=\${PS1//"$__b"/}
     fi
   }
+  # 프롬프트를 마지막에 다시 만드는 테마(powerlevel10k)는 PS1에 붙인 B를 지운다. 그때는 입력이 시작될 때 직접 낸다
+  __jgs_line_init() {
+    [[ -z $__jgs_ok || $PS1 == *"133;B;aid=$__jgs_aid"* ]] || printf '\\e]133;B;aid=%s\\a' "$__jgs_aid"
+  }
 ${CLAUDE}
   # 명령 치환 안에서도 바깥 셸의 작업을 본다
   __jgs_jobs() { printf '%s' \${#jobstates}; }
@@ -135,6 +141,7 @@ ${CLAUDE}
     __jgs_wrap
     precmd_functions=(__jgs_precmd \${precmd_functions:#__jgs_boot} __jgs_ps1)
     preexec_functions=(\${preexec_functions:#__jgs_preexec} __jgs_preexec)
+    autoload -Uz add-zle-hook-widget && add-zle-hook-widget line-init __jgs_line_init
     __jgs_precmd
     __jgs_ps1
   }
