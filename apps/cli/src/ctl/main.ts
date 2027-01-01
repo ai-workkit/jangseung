@@ -4,7 +4,8 @@
  * 기존 명령의 옵션(--backend의 기본값 api 등)과 뜻이 겹치지 않게
  */
 import { parseArgs } from 'node:util';
-import { connectStudio, CtlError, type ConnectOptions } from './connect';
+import { readEnv } from '@jangseung/spec/env';
+import { connectStudio, CtlError, usedByOther, type ConnectOptions } from './connect';
 import { DEFAULT_TIMING, events, exitFor, keys, ls, newSession, read, send, status, stopSession, studioStatus, wait, type Ctx } from './commands';
 import { finishSendText, readFileText, readStdinText, sendSourceOf, type StdinLike } from './send-input';
 import { EXIT, WAIT_TARGETS, type WaitTarget } from './phase';
@@ -146,6 +147,7 @@ export async function ctlMain(argv: string[], deps: CtlDeps): Promise<number> {
   }
   if (!command) return usageError();
 
+  let local: string | undefined;
   try {
     const port = positiveInt(values.port, '--port', 1);
     if (port instanceof CtlError) throw port;
@@ -250,9 +252,14 @@ export async function ctlMain(argv: string[], deps: CtlDeps): Promise<number> {
     }
 
     const client = await (deps.connect ?? connectStudio)(deps.env, { ...(port === undefined ? {} : { port }), ...(values.url === undefined ? {} : { url: values.url }), ...(values.user === undefined ? {} : { user: values.user }), ...(values.token === undefined ? {} : { token: values.token }) });
+    // 이 컴퓨터의 스튜디오일 때만 포트를 다른 프로그램이 쓰는지 본다
+    if (!deps.connect && !values.url && !readEnv(deps.env, 'JANGSEUNG_URL')) local = client.origin;
     return await run({ client, json: values.json, out: deps.out, err: deps.err, timing: { ...DEFAULT_TIMING, ...deps.timing }, ...(deps.signal ? { signal: deps.signal } : {}) });
   } catch (error) {
-    const { code, message } = exitFor(error);
+    const { code, message } =
+      local !== undefined && !(error instanceof CtlError) && (await usedByOther(local))
+        ? { code: EXIT.unreachable, message: `스튜디오가 꺼져 있습니다. 그 포트(${new URL(local).port})는 다른 프로그램이 쓰고 있습니다. 켭니다: jangseung` }
+        : exitFor(error);
     if (values.json) deps.out(JSON.stringify({ ok: false, code, error: message }));
     else deps.err(message);
     return code;

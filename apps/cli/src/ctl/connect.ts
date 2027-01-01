@@ -2,6 +2,7 @@
  * 스튜디오에 붙는다. 개인 PC는 desk와 같은 로컬 토큰 파일(findStudio)을 쓰고, 인증을 켠 서버(token 방식)는
  * 이름과 접근 토큰(`jangseung auth token`이 내준 것)으로 로그인해 세션 쿠키를 받아 쓴다. 판정은 모두 스튜디오가 한다
  */
+import { HEALTH_PATH, isBStudioHealth } from '../commands/launch';
 import { findStudio, StudioClient } from '../desk/client';
 import { loginRemote, normalizeOrigin, plainHttpWarning, RemoteLoginError } from '../desk/remote';
 import { EXIT } from './phase';
@@ -12,6 +13,25 @@ export class CtlError extends Error {
   constructor(message: string, code: number) {
     super(message);
     this.code = code;
+  }
+}
+
+/** 연결이 거절됐다(그 포트에서 아무도 듣지 않는다) */
+function refused(error: unknown): boolean {
+  return error instanceof Error && (error.cause as { code?: unknown } | undefined)?.code === 'ECONNREFUSED';
+}
+
+/**
+ * 부탁이 실패한 뒤 그 주소를 스튜디오가 아닌 프로그램이 쓰는지 본다. health 표지만 보고 쿠키는 싣지 않는다.
+ * 시간 안에 답하지 않으면 바쁜 스튜디오일 수 있어 아니라고 본다. 주소가 비었으면(포트 없이 붙음) 볼 포트가 없다
+ */
+export async function usedByOther(origin: string, fetchImpl: typeof fetch = fetch): Promise<boolean> {
+  if (!origin) return false;
+  try {
+    const response = await fetchImpl(`${origin}${HEALTH_PATH}`, { redirect: 'manual', signal: AbortSignal.timeout(2_000) });
+    return !isBStudioHealth(await response.text());
+  } catch (failure) {
+    return !refused(failure) && (failure as { name?: unknown }).name !== 'TimeoutError';
   }
 }
 
