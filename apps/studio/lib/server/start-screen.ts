@@ -66,3 +66,16 @@ export function startKeysProblem(keys: readonly string[]): string | undefined {
 export function isStartAnswerKey(key: string): boolean {
   return ANSWER_KEYS.has(key);
 }
+
+/** 저절로 하는 답 하나: 장치 속성, 모드 상태, 상태(`0n`)와 커서 위치, 창 크기, 설정 읽기(DECRQSS). desk 칸의 터미널(@xterm/headless 6.0.0)이 내는 꼴만 적는다 */
+const TERMINAL_REPLY =
+  /^(?:\x1b\[(?:[?>]\d+(?:;\d+)*c|\??\d+;[0-4]\$y|0n|\?[1-9]\d*;[1-9]\d*R|(?!1;[2-8]R)[1-9]\d*;[1-9]\d*R|8;\d+;\d+t)|\x1bP(?:1\$r[\d;]*(?:m|r|"p|"q| q)|0\$r)\x1b\\)+$/;
+
+/**
+ * 터미널 입력이 프로그램의 질의에 터미널이 **저절로 한 답**뿐인가. 이 답은 사람의 키와 같은 길(터미널 입력 라우트)로 온다.
+ * 참이면 사람의 입력으로 세지 않으므로 **여는 쪽(허용 목록)**이다: 아는 꼴로만 이뤄진 글만 참이고, 하나라도 섞이면 사람의 입력이다.
+ * `\x1b[1;2R`~`\x1b[1;8R`은 첫 줄 커서 위치의 답이면서 Shift·Alt·Ctrl을 누른 F3이라 가를 수 없다. 사람의 입력으로 본다
+ */
+export function isTerminalReply(data: string): boolean {
+  return TERMINAL_REPLY.test(data);
+}

@@ -21,6 +21,8 @@ struct Shared {
     asked: AtomicUsize,
     /// 앞 프로세스를 읽는 사이에 일어나는 일
     while_asking: Mutex<Option<Hook>>,
+    /// 다음 쓰기가 PTY에 닿기 직전에 한 번 일어나는 일
+    before_write: Mutex<Option<Hook>>,
     /// 키를 쓴 직후에 일어나는 일
     after_write: Mutex<Option<Hook>>,
     write_fails: Mutex<bool>,
@@ -33,6 +35,10 @@ impl PtyHandle for Term {
     fn write(&self, data: &[u8]) -> std::io::Result<()> {
         if *self.0.write_fails.lock().unwrap() {
             return Err(std::io::Error::other("쓰지 못함"));
+        }
+        let before = self.0.before_write.lock().unwrap().take();
+        if let Some(hook) = before {
+            hook();
         }
         self.0.written.lock().unwrap().push(String::from_utf8(data.to_vec()).unwrap());
         if let Some(hook) = self.0.after_write.lock().unwrap().as_ref() {
@@ -70,7 +76,8 @@ impl TerminalBackend for Backend {
     }
     fn foreground(&self, _place: &str, _handle: &Arc<dyn PtyHandle>) -> Foreground {
         self.0.asked.fetch_add(1, Ordering::SeqCst);
-        if let Some(hook) = self.0.while_asking.lock().unwrap().take() {
+        let asking = self.0.while_asking.lock().unwrap().take();
+        if let Some(hook) = asking {
             hook();
         }
         self.0.foreground.lock().unwrap().unwrap_or(Foreground::Unknown)
@@ -216,6 +223,69 @@ async fn 끝난_터미널의_앞_프로세스는_묻지_않는다() {
     exit(Some(0));
     world.refused(&[ENTER], 409, "열려 있지 않습니다").await;
     assert_eq!(world.shared.asked.load(Ordering::SeqCst), 0);
+}
+
+const HUMAN: &str = "사람이 이 터미널에 직접 입력했습니다";
+
+#[tokio::test]
+async fn 사람이_입력한_시작_창에는_보내지_않고_새로_연_터미널에서는_다시_받는다() {
+    for typed in [ENTER, "2", DOWN, "x", "\x1b", "\x1b[1;2R", "\x1b[0n\r"] {
+        let world = World::new(Foreground::Cli).await;
+        world.at(1_000);
+        world.core.write("s", typed).unwrap();
+        world.at(PENDING);
+        world.refused(&[UP], 409, HUMAN).await;
+        world.refused(&[ENTER], 409, HUMAN).await;
+        assert_eq!(world.written(), [typed]);
+        world.core.close("s");
+        world.open(Some("다시")).await;
+        world.at(PENDING * 2);
+        world.send(&[ENTER]).await.unwrap();
+        assert_eq!(world.written(), [typed, ENTER]);
+    }
+}
+
+#[tokio::test]
+async fn 묶음을_보내는_중에_사람이_입력하면_다음_키부터_멈춘다() {
+    let world = World::new(Foreground::Cli).await;
+    let (core, shared) = (world.core.clone(), world.shared.clone());
+    // 첫 키를 쓴 뒤, 둘째 키의 앞 프로세스를 묻는 사이에 입력한다
+    *world.shared.after_write.lock().unwrap() = Some(Box::new(move || {
+        let core = core.clone();
+        shared.while_asking.lock().unwrap().get_or_insert_with(|| Box::new(move || core.write("s", UP).unwrap()));
+    }));
+    world.refused(&[DOWN, DOWN, ENTER], 409, "(앞의 키 1개는 보냈습니다)").await;
+    world.refused(&[ENTER], 409, HUMAN).await;
+    assert_eq!(world.written(), [DOWN, UP]);
+}
+
+#[tokio::test]
+async fn 사람의_입력은_쓰기에_실패해도_세고_저절로_한_답과_크기는_세지_않는다() {
+    let world = World::new(Foreground::Cli).await;
+    world.core.write("s", "\x1b[?1;2c\x1b[12;40R").unwrap();
+    world.core.resize("s", SizeRequest { cols: Some(100.0), rows: Some(30.0) }).unwrap();
+    world.send(&[DOWN]).await.unwrap();
+    *world.shared.write_fails.lock().unwrap() = true;
+    assert!(world.core.write("s", ENTER).is_err());
+    *world.shared.write_fails.lock().unwrap() = false;
+    world.refused(&[ENTER], 409, HUMAN).await;
+}
+
+/// 마지막 확인과 쓰기 사이에 사람의 입력이 끼면 키가 그 뒤에 들어간다: 둘은 한 줄로 서야 한다
+#[tokio::test]
+async fn 키를_쓰는_동안_온_사람의_입력은_그_키_뒤에_들어간다() {
+    let world = World::new(Foreground::Cli).await;
+    let core = world.core.clone();
+    let typing: Arc<Mutex<Option<std::thread::JoinHandle<()>>>> = Arc::default();
+    let started = typing.clone();
+    *world.shared.before_write.lock().unwrap() = Some(Box::new(move || {
+        let core = core.clone();
+        *started.lock().unwrap() = Some(std::thread::spawn(move || core.write("s", "x").unwrap()));
+        std::thread::sleep(Duration::from_millis(100));
+    }));
+    world.send(&[ENTER]).await.unwrap();
+    typing.lock().unwrap().take().unwrap().join().unwrap();
+    assert_eq!(world.written(), [ENTER, "x"]);
 }
 
 /// Node는 확인과 쓰기가 한 동기 구간이지만 이 엔진은 앞 프로세스를 잠금 밖에서 읽는다: 그 사이에 바뀐 것을 다시 봐야 한다

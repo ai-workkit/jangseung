@@ -1,8 +1,8 @@
 import type { AgentTerminal, HostForeground, TerminalSize } from '@jangseung/sandbox';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { terminalStatusOf } from './agents-overview';
-import { closeSessionTerminal, hostTerminalForeground, noteSessionTerminalCli, openSessionTerminal, sessionTerminalPresence, writeStartScreenKeys, type TerminalBackend } from './session-terminal';
-import { START_PENDING_MS, startKeysProblem } from './start-screen';
+import { closeSessionTerminal, hostTerminalForeground, noteSessionTerminalCli, openSessionTerminal, resizeSessionTerminal, sessionTerminalPresence, writeSessionTerminal, writeStartScreenKeys, type TerminalBackend } from './session-terminal';
+import { isTerminalReply, START_PENDING_MS, startKeysProblem } from './start-screen';
 
 /**
  * CLI 시작 창(폴더 신뢰 등)에 스크립트가 키를 보내는 길(#1873). 여는 쪽(허용 목록)이라 "보낸다"보다 "모르면 보내지 않는다"를 더 많이 본다.
@@ -51,6 +51,11 @@ function fakeBackend(foreground?: () => HostForeground) {
   };
   return { backend, terminals };
 }
+
+/** desk 칸의 터미널(@xterm/headless 6.0.0)이 프로그램의 질의에 저절로 내는 답. Rust `start_screen.rs`의 시험과 같은 목록이다 */
+const TERMINAL_REPLIES = ['\x1b[?1;2c', '\x1b[>0;276;0c', '\x1b[0n', '\x1b[12;40R', '\x1b[1;1R', '\x1b[1;9R', '\x1b[?12;40R', '\x1b[4;2$y', '\x1b[?2026;0$y', '\x1b[8;32;120t', '\x1bP1$r0m\x1b\\', '\x1bP0$r\x1b\\'];
+/** `\x1b[1;2R`부터 `\x1b[1;8R`은 커서 위치의 답이면서 Shift·Alt·Ctrl을 누른 F3이다: 가를 수 없어 사람의 입력으로 본다 */
+const NOT_REPLIES = ['', '\r', '\x1b', '\x1b[A', '\x1b[Z', '\x1b[1;2A', '\x1b[1;2R', '\x1b[1;8R', '\x1b[R', '\x1b[;R', '\x1b[1;R', '\x1b[5n', '\x1b[c', '\x1b[?1;2cx', 'x\x1b[0n', '\x1b[0n\r', '\x1b[I', '\x1b[200~\x1b[0n\x1b[201~', '\x1b[<0;1;1M', '\x1bP1$r0m', '\x1bP1$rls\r\x1b\\', '\x1bP1$rls\rm\x1b\\', '\x1b[9;1;1t', '\x1b[0;0R', '\x1b[１;40R'];
 
 const target = { sandboxId: 'studio-orders-start', root: '/work/orders', projectId: 'orders' };
 const UP = '\x1b[A';
@@ -176,6 +181,64 @@ describe('시작 창에 보내는 키(#1873)', () => {
     await expect(send([ENTER], at(START_PENDING_MS))).rejects.toMatchObject({ status: 409 });
     expect(asked).toBe(0);
     expect(terminal.written).toEqual([]);
+  });
+});
+
+describe('사람이 입력한 시작 창(#1300)', () => {
+  const HUMAN = { status: 409, message: expect.stringContaining('사람이 이 터미널에 직접 입력했습니다') };
+
+  it('사람이 입력한 터미널의 시작 창에는 키를 보내지 않는다(8초가 지나기 전의 입력도 같다). 새로 연 터미널에서는 다시 받는다', async () => {
+    for (const typed of [ENTER, '2', DOWN, 'x', '\x1b', '\x1b[1;2R', `\x1b[?1;2c${ENTER}`, `${ENTER}\x1b[0n`]) {
+      id = `start-${++counter}`;
+      const { terminal, at } = await opened(() => 'cli');
+      writeSessionTerminal(id, typed);
+      await expect(send([UP], at(START_PENDING_MS)), JSON.stringify(typed)).rejects.toMatchObject(HUMAN);
+      await expect(send([ENTER], at(START_PENDING_MS))).rejects.toMatchObject(HUMAN);
+      expect(terminal.written).toEqual([typed]);
+    }
+    closeSessionTerminal(id);
+    const again = await opened(() => 'cli');
+    await send([ENTER], again.at(START_PENDING_MS));
+    expect(again.terminal.written).toEqual([ENTER]);
+  });
+
+  it('묶음을 보내는 중에 사람이 입력하면 다음 키부터 보내지 않고 몇 개를 보냈는지 알린다', async () => {
+    const { terminal, at } = await opened(() => 'cli');
+    const sending = writeStartScreenKeys(id, [DOWN, DOWN, ENTER], { gapMs: 20, now: at(START_PENDING_MS) });
+    expect(terminal.written).toEqual([DOWN]);
+    writeSessionTerminal(id, UP);
+    await expect(sending).rejects.toMatchObject({ status: 409, message: expect.stringContaining('앞의 키 1개는 보냈습니다') });
+    await expect(send([ENTER], at(START_PENDING_MS))).rejects.toMatchObject(HUMAN);
+    expect(terminal.written).toEqual([DOWN, UP]);
+  });
+
+  it('쓰기에 실패해도 사람이 입력한 것으로 센다(쓰기 전에 표시한다)', async () => {
+    const { terminal, at } = await opened(() => 'cli');
+    const original = terminal.write.bind(terminal);
+    terminal.write = () => {
+      throw new Error('쓰지 못함');
+    };
+    expect(() => writeSessionTerminal(id, ENTER)).toThrow('쓰지 못함');
+    terminal.write = original;
+    await expect(send([ENTER], at(START_PENDING_MS))).rejects.toMatchObject(HUMAN);
+    expect(terminal.written).toEqual([]);
+  });
+
+  it('터미널이 저절로 하는 답과 크기 바꾸기는 사람의 입력이 아니다', async () => {
+    const { terminal, at } = await opened(() => 'cli');
+    for (const reply of TERMINAL_REPLIES) {
+      expect(isTerminalReply(reply), JSON.stringify(reply)).toBe(true);
+      writeSessionTerminal(id, reply);
+    }
+    writeSessionTerminal(id, TERMINAL_REPLIES.join(''));
+    await resizeSessionTerminal(id, { cols: 100, rows: 30 });
+    terminal.written = [];
+    await send([DOWN, ENTER], at(START_PENDING_MS));
+    expect(terminal.written).toEqual([DOWN, ENTER]);
+  });
+
+  it('답의 꼴에서 조금이라도 벗어나면 사람의 입력이다', () => {
+    for (const data of NOT_REPLIES) expect(isTerminalReply(data), JSON.stringify(data)).toBe(false);
   });
 });
 

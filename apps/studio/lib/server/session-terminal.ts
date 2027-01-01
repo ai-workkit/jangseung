@@ -59,7 +59,7 @@ import { DraftKeeper, readDraftFile, settleDraftStops, writeDraftFile } from './
 import { draftSealFor } from './session-terminal-draft-key';
 import { loadScrollbackReplay, ScrollbackKeeper, settleScrollbackStops, type TerminalScrollbackConfig } from './session-terminal-scrollback';
 import { armModClock, disarmModClock } from './session-terminal-mod';
-import { isStartAnswerKey, startKeysProblem, startScreenPending } from './start-screen';
+import { isStartAnswerKey, isTerminalReply, startKeysProblem, startScreenPending } from './start-screen';
 import { newWatchState, registerWatch, unregisterWatch, watchRound, watchView, type WatchControl, type WatchFileCheck, type WatchPsCheck } from './session-terminal-watch';
 
 /**
@@ -167,6 +167,8 @@ interface TerminalState {
    * 터미널을 새로 열 때 지운다
    */
   startAnswered?: boolean;
+  /** 이 터미널에 사람이 입력했는가(터미널이 저절로 한 답은 빼고). 사람이 답하는 시작 창에는 스크립트가 키를 보내지 않는다. 터미널을 새로 열 때 지운다 */
+  humanTyped?: boolean;
   /** 지금 터미널의 앞(전경) 프로세스가 무엇인가(백엔드가 foreground를 줄 때만, #1873). 터미널이 끝나거나 닫히면 지운다 */
   foreground?: () => HostForeground;
   /** 열려 있는 터미널의 감시를 멈추는 함수(백엔드가 watch를 줄 때만). 터미널이 끝나거나 닫히면 부른다 */
@@ -839,6 +841,7 @@ export async function openSessionTerminal(
       else delete current.startPendingSince;
       // 새 터미널의 시작 창에는 아직 답하지 않았다. 앞 프로세스는 이 터미널의 것을 읽는다(#1873)
       delete current.startAnswered;
+      delete current.humanTyped;
       current.foreground = backend.foreground ? () => backend.foreground!(place, terminal) : undefined;
       current.size = wanted;
       current.chunks = [];
@@ -1038,9 +1041,11 @@ function unsubscribe(sessionId: string, state: TerminalState, listener: Listener
 
 export function writeSessionTerminal(sessionId: string, data: string): void {
   if (Buffer.byteLength(data, 'utf8') > MAX_TERMINAL_INPUT) throw new StudioError(413, '터미널 입력이 너무 깁니다');
-  const terminal = terminals.get(sessionId)?.terminal;
-  if (!terminal) throw new StudioError(409, '터미널이 열려 있지 않습니다');
-  terminal.write(data);
+  const state = terminals.get(sessionId);
+  if (!state?.terminal) throw new StudioError(409, '터미널이 열려 있지 않습니다');
+  // 쓰기 전에 표시한다. 이 길의 다른 호출(정체 재촉, 작업 분해의 레인)은 CLI가 뜬 뒤에만 써서 시작 창과 겹치지 않는다
+  if (!isTerminalReply(data)) state.humanTyped = true;
+  state.terminal.write(data);
 }
 
 /** 시작 창 키 사이의 간격(스크립트 keys와 같다). 테스트가 줄인다 */
@@ -1058,8 +1063,9 @@ function startKeyRefusal(reason: string, sent: number): StudioError {
  *  1. 키 묶음: 옮기는 키와 답하는 키 하나(맨 끝)만(startKeysProblem). 글은 받지 않는다
  *  2. 상태와 같은 시작 창 판정(startScreenPending): 첫 요청을 넘겨 연 터미널에서 CLI가 시작 훅을 보내지 않은 채 정해진 시간이 지났다
  *  3. 이 시작 창에 아직 답하지 않았다(startAnswered). 답한 뒤 CLI가 끝나는 동안 보낸 키가 셸에 쌓이지 않게 한다
- *  4. 터미널의 앞(전경) 프로세스가 우리 설정으로 뜬 CLI다(backend.foreground가 cli). 2만으로는 CLI가 끝나 셸로 떨어진 것을 가르지 못한다
- * 2~4는 키마다 다시 보고, 확인과 쓰기 사이에 기다리지 않는다(같은 동기 구간). 그래도 확인한 순간과 CLI가 키를 읽는 순간 사이에
+ *  4. 사람이 이 터미널에 입력하지 않았다(humanTyped). 사람이 답해 CLI가 끝나는 동안 스크립트의 키가 뒤따르지 않게 한다
+ *  5. 터미널의 앞(전경) 프로세스가 우리 설정으로 뜬 CLI다(backend.foreground가 cli). 2만으로는 CLI가 끝나 셸로 떨어진 것을 가르지 못한다
+ * 2~5는 키마다 다시 보고, 확인과 쓰기 사이에 기다리지 않는다(같은 동기 구간). 그래도 확인한 순간과 CLI가 키를 읽는 순간 사이에
  * CLI가 끝나면 그 키는 셸이 읽는다 — 이 틈은 막지 못한다(답하는 키는 하나뿐이라 셸에서 명령을 실행하지는 못한다, ADR에 적었다)
  */
 export async function writeStartScreenKeys(sessionId: string, keys: readonly string[], options: { gapMs?: number; now?: () => number } = {}): Promise<{ sent: number }> {
@@ -1077,6 +1083,7 @@ export async function writeStartScreenKeys(sessionId: string, keys: readonly str
       throw startKeyRefusal('CLI 시작 창을 기다리는 터미널이 아닙니다(첫 요청으로 연 터미널이 아니거나, 아직 CLI가 뜨는 중입니다)', at);
     }
     if (state.startAnswered) throw startKeyRefusal('이 시작 창에는 이미 답하는 키를 보냈습니다. 다음 창은 그 칸에서 직접 답하세요', at);
+    if (state.humanTyped) throw startKeyRefusal('사람이 이 터미널에 직접 입력했습니다. 이 시작 창은 그 칸에서 마저 답하세요', at);
     const foreground = state.foreground?.() ?? 'unknown';
     if (foreground !== 'cli') {
       throw startKeyRefusal(

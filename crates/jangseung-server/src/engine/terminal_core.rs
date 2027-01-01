@@ -9,6 +9,7 @@
 //! - 잠금을 쥔 채 부르는 바깥 코드는 구독자 콜백뿐이다. 이 콜백은 코어를 다시 부르면 안 된다(채널로 넘기기만 한다). (`resume_conversation`·`alive`·`gateway`는 여는 작업 안에서 잠금 없이 부른다.)
 //! - 표에서 칸을 지우는 쪽(`unsubscribe`·`dispose`)은 표 잠금 안에서 칸의 `removed`를 세운다. 칸을 찾은 쪽(`with_cell`)은 칸을 잠근 뒤 `removed`를 보고 처음부터 다시 한다.
 //!   PTY 쓰기·크기·닫기, 감시 멈춤, 입력창 갈고리는 잠금을 놓은 뒤에 부른다(`Effects`).
+//! - 터미널 입력의 순서(`Cell::input`): 사람이 입력했다는 표시와, 시작 창 키의 마지막 확인과 쓰기가 이 잠금 하나로 줄을 선다. 칸의 상태보다 먼저 쥔다. PTY 쓰기를 하며 쥐는 잠금은 이것뿐이다.
 //! - 잠금은 오염(panic)돼도 그대로 쓴다. 패닉한 콜백 하나가 `dispose_all`을 막지 않게 한다.
 //!
 //! 이 Future가 버려지면: 열기 작업은 `tokio::spawn`한 별도 작업이라 부른 쪽이 Future를 버려도 끝까지 간다. 정리(`dispose`)도 같다.
@@ -402,6 +403,8 @@ struct State {
     start_pending_since: Option<u64>,
     /// 이 터미널의 시작 창에 답하는 키를 보냈다(Node `startAnswered`). 새로 열면 지운다
     start_answered: bool,
+    /// 이 터미널에 사람이 입력했다(터미널이 저절로 한 답은 빼고, Node `humanTyped`). 새로 열면 지운다
+    human_typed: bool,
     opened: bool,
     /// 입력창에 되살리지 못해 desk에 보이는 "쓰다 만 글"(Node `draftLeftover`). 터미널이 닫혀도 남는다
     draft_leftover: Option<String>,
@@ -426,6 +429,7 @@ impl State {
             cli: false,
             start_pending_since: None,
             start_answered: false,
+            human_typed: false,
             opened: false,
             draft_leftover: None,
             draft_place: None,
@@ -469,11 +473,17 @@ impl State {
 
 struct Cell {
     state: Mutex<State>,
+    /// 입력의 순서(모듈 머리말의 잠금 규칙)
+    input: Mutex<()>,
 }
 
 impl Cell {
     fn lock(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn input_turn(&self) -> MutexGuard<'_, ()> {
+        self.input.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 }
 
@@ -620,7 +630,7 @@ impl TerminalCore {
 
     /// 세션마다 상태는 하나다. 구독이 먼저 오든 열기가 먼저 오든 같은 것을 쓴다
     fn state_for(&self, session: &str) -> Arc<Cell> {
-        self.map().entry(session.to_string()).or_insert_with(|| Arc::new(Cell { state: Mutex::new(State::new()) })).clone()
+        self.map().entry(session.to_string()).or_insert_with(|| Arc::new(Cell { state: Mutex::new(State::new()), input: Mutex::new(()) })).clone()
     }
 
     /// 시험 전용: 순서가 갈리는 자리(`after_lookup`: 칸을 찾은 직후, `dispose_after_wait`: 정리가 여는 일을 기다린 직후)에서 불리는 갈고리를 건다
@@ -848,8 +858,16 @@ impl TerminalCore {
         if data.len() > MAX_TERMINAL_INPUT {
             return Err(TerminalError::new(413, "터미널 입력이 너무 깁니다"));
         }
-        let handle = self.get(session).and_then(|cell| cell.lock().live.as_ref().map(|live| live.handle.clone()));
-        let Some(handle) = handle else { return Err(TerminalError::new(409, "터미널이 열려 있지 않습니다")) };
+        let closed = || TerminalError::new(409, "터미널이 열려 있지 않습니다");
+        let cell = self.get(session).ok_or_else(closed)?;
+        let handle = {
+            let _turn = cell.input_turn();
+            let mut state = cell.lock();
+            let handle = state.live.as_ref().map(|live| live.handle.clone()).ok_or_else(closed)?;
+            // 쓰기 전에 표시한다. 이 길의 다른 호출(정체 재촉, 작업 분해의 레인)은 CLI가 뜬 뒤에만 써서 시작 창과 겹치지 않는다
+            state.human_typed |= !start_screen::terminal_reply(data);
+            handle
+        };
         handle.write(data.as_bytes()).map_err(|error| TerminalError::new(500, error.to_string()))
     }
 
@@ -857,9 +875,10 @@ impl TerminalCore {
     ///  1. 키 묶음: 옮기는 키와 맨 끝의 답하는 키 하나만(`start_screen::keys_problem`). 글은 받지 않는다
     ///  2. 상태와 같은 시작 창 판정(`start_screen::pending`)
     ///  3. 이 터미널의 시작 창에 아직 답하지 않았다(`start_answered`)
-    ///  4. 터미널의 앞(전경) 프로세스가 우리 설정으로 뜬 CLI다. 2만으로는 CLI가 끝나 셸로 떨어진 것을 가르지 못한다
+    ///  4. 사람이 이 터미널에 입력하지 않았다(`human_typed`). 사람이 답해 CLI가 끝나는 동안 스크립트의 키가 뒤따르지 않게 한다
+    ///  5. 터미널의 앞(전경) 프로세스가 우리 설정으로 뜬 CLI다. 2만으로는 CLI가 끝나 셸로 떨어진 것을 가르지 못한다
     ///
-    /// 2~4는 키마다 다시 본다. 앞 프로세스를 읽는 일은 잠금 밖이라 그 사이에 바뀔 수 있으므로, 읽은 뒤 **같은 터미널인지와 2~3을 한 번 더** 본다.
+    /// 2~5는 키마다 다시 본다. 앞 프로세스를 읽는 일은 잠금 밖이라 그 사이에 바뀔 수 있으므로, 읽은 뒤 **같은 터미널인지와 2~4를 한 번 더** 보고 입력의 순서를 쥔 채 쓴다.
     /// 남은 한계는 ADR-352와 같다
     pub async fn write_start_keys(&self, session: &str, keys: &[String], gap: Duration) -> Result<usize, TerminalError> {
         if let Some(problem) = start_screen::keys_problem(keys) {
@@ -894,6 +913,9 @@ impl TerminalCore {
             if state.start_answered {
                 return refuse("이 시작 창에는 이미 답하는 키를 보냈습니다. 다음 창은 그 칸에서 직접 답하세요");
             }
+            if state.human_typed {
+                return refuse("사람이 이 터미널에 직접 입력했습니다. 이 시작 창은 그 칸에서 마저 답하세요");
+            }
             Ok(live.gen)
         };
         let Some(cell) = self.get(session) else { return refuse("터미널이 열려 있지 않습니다") };
@@ -903,6 +925,7 @@ impl TerminalCore {
             Foreground::Shell => return refuse("터미널 앞에 셸이 있습니다(CLI가 끝났거나 셸이 CLI를 작업으로 띄우지 않았습니다). 키가 명령으로 실행될 수 있어 보내지 않습니다"),
             Foreground::Other | Foreground::Unknown => return refuse("터미널 앞에 무엇이 떠 있는지 확인하지 못했습니다. 키가 셸에 들어갈 수 있어 보내지 않습니다"),
         }
+        let _turn = cell.input_turn();
         let handle = {
             let mut state = cell.lock();
             // 묻는 사이에 닫고 다시 연 터미널이면 앞 프로세스는 옛 터미널의 것이다
@@ -1370,6 +1393,7 @@ impl OpenWork {
             state.draft_place = draft_keeper.as_ref().and(target.draft.clone());
             state.start_pending_since = if prompt.is_some() && !state.cli { Some((core.inner.clock)()) } else { None };
             state.start_answered = false;
+            state.human_typed = false;
             state.size = wanted;
             state.chunks.clear();
             state.bytes = 0;
