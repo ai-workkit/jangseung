@@ -133,9 +133,9 @@ export class ShellExec {
   #inputWaiters: Array<() => void> = [];
 
   /** 셸이 끝났다. 기다리던 명령이 있으면 끝을 확인하지 못했다고 알린다 */
-  end(): void {
+  end(message = '셸이 끝났습니다'): void {
     this.#ended = true;
-    this.#settle({ status: 'lost', message: '셸이 끝났습니다', ...this.#snapshot() });
+    this.#settle({ status: 'lost', message, ...this.#snapshot() });
   }
 
   /** PTY가 낸 글을 먹는다(셸 칸을 그리는 쪽과 같은 글이다) */

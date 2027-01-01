@@ -2,7 +2,7 @@ import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { isFrontCommand, runStop, type StopDeps } from './stop';
+import { isFrontCommand, runStop, stopShells, type StopDeps } from './stop';
 
 let dir: string;
 let pidPath: string;
@@ -158,5 +158,44 @@ describe('runStop --json', () => {
 
     expect(await runStop(deps, { json: true })).toBe(1);
     expect(out.mock.calls).toEqual([['{"stopped":false}']]);
+  });
+});
+
+describe('stopShells', () => {
+  function shells(count: number, done = true) {
+    const stop = vi.fn(async () => done);
+    const close = vi.fn();
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    return { stop, close, running: async () => ({ count, stop, close }), said: () => err.mock.calls.flat().join('\n') };
+  }
+
+  it('도는 셸이 없으면 묻지 않는다', async () => {
+    const ask = vi.fn(async () => true);
+    expect(await stopShells({ running: async () => undefined, ask })).toBe(0);
+    expect(await stopShells({ running: shells(0).running, ask })).toBe(0);
+    expect(ask).not.toHaveBeenCalled();
+  });
+
+  it('수를 알리고 물어, 그러자고 할 때만 끝낸다', async () => {
+    const some = shells(2);
+    const ask = vi.fn(async () => false);
+    expect(await stopShells({ running: some.running, ask })).toBe(0);
+    expect(ask.mock.calls.flat().join()).toContain('셸 2개');
+    expect(some.stop).not.toHaveBeenCalled();
+    // 연결을 닫지 않으면 명령이 끝나지 않는다
+    expect(some.close).toHaveBeenCalledOnce();
+    expect(await stopShells({ running: some.running, ask: async () => true })).toBe(0);
+    expect(some.stop).toHaveBeenCalledOnce();
+  });
+
+  it('물을 수 없으면 끝내지 않고 수만 알린다', async () => {
+    const some = shells(3);
+    expect(await stopShells({ running: some.running })).toBe(0);
+    expect(some.stop).not.toHaveBeenCalled();
+    expect(some.said()).toContain('셸 3개');
+  });
+
+  it('끝내지 못했으면 1이다', async () => {
+    expect(await stopShells({ running: shells(1, false).running, ask: async () => true })).toBe(1);
   });
 });

@@ -4,7 +4,7 @@
  */
 import { createRequire } from 'node:module';
 import type { Unicode11Addon as Unicode11AddonType } from '@xterm/addon-unicode11';
-import type { IBufferCell, IBufferLine, IMarker, Terminal as HeadlessTerminal } from '@xterm/headless';
+import type { IBuffer, IBufferCell, IBufferLine, IMarker, Terminal as HeadlessTerminal } from '@xterm/headless';
 import { stringWidth } from './screen';
 import { rgbTo256 } from './theme';
 
@@ -291,6 +291,50 @@ export class PaneTerminal {
     }
     if (current.fg || current.bg || current.flags) text += RESET;
     return `${text}${' '.repeat(Math.max(0, this.#term.cols - used))}${RESET}`;
+  }
+
+  /**
+   * 앞서 넣은 출력을 모두 해석한 때의 화면 한 벌을 준다. 새 해석기(같은 크기)에 그대로 쓰면 지난 줄, 화면, 커서 자리, 켜 둔 모드가 같아진다.
+   * 되살리지 않는 것: 다음 글자에 쓸 색, 스크롤 영역, 저장해 둔 커서. 프로그램이 다시 그리면 맞는다
+   */
+  capture(done: (data: string) => void): void {
+    this.#term.write('', () => done(this.#serialize()));
+  }
+
+  #serialize(): string {
+    const { normal, active } = this.#term.buffer;
+    let out = FULL_RESET + this.#bufferText(normal);
+    // 대체 화면은 들어갈 때 일반 화면의 커서를 저장한다. 일반 화면을 다 그린 뒤에 들어가야 나갈 때 제자리로 온다
+    if (active.type === 'alternate') out += `\x1b[?1049h\x1b[H${this.#bufferText(active)}`;
+    const modes = this.#term.modes;
+    const mouse = { none: '', x10: '9', vt200: '1000', drag: '1002', any: '1003' }[modes.mouseTrackingMode];
+    const on = [modes.applicationCursorKeysMode && '1', modes.applicationKeypadMode && '66', modes.bracketedPasteMode && '2004', modes.sendFocusMode && '1004', mouse, this.#sgrMouse && '1006'].filter(Boolean);
+    out += on.map((mode) => `\x1b[?${mode}h`).join('');
+    if (modes.insertMode) out += '\x1b[4h';
+    if (!modes.wraparoundMode) out += '\x1b[?7l';
+    if (this.#cursorHidden) out += '\x1b[?25l';
+    return out;
+  }
+
+  #bufferText(buffer: IBuffer): string {
+    const parts: string[] = [];
+    // 화면 아래의 빈 줄까지 적어야 지난 줄과 화면의 경계가 같다
+    const end = buffer.baseY + this.#term.rows;
+    for (let y = 0; y < end; y++) {
+      const line = buffer.getLine(y);
+      const next = y + 1 < end ? buffer.getLine(y + 1) : undefined;
+      const wrapped = next?.isWrapped === true;
+      // 이어진 줄은 끝까지 채워 저절로 넘어가게 한다. 그래야 폭을 바꿀 때 한 줄로 다시 흐른다
+      const text = this.#styled(line);
+      // 두 칸 글자가 들어가지 못해 빈 끝 칸은 채우지 않는다. 그 글자가 다시 넘어가며 비운다
+      const short = wrapped && next.getCell(0)?.getWidth() === 2 && line?.getCell(this.#term.cols - 1)?.getChars() === '';
+      if (short) parts.push(text.replace(/ ((?:\x1b\[0m)+)$/, '$1'));
+      else parts.push(wrapped ? text : text.replace(/ +(\x1b\[0m)$/, '$1'));
+      if (!wrapped && y + 1 < end) parts.push('\r\n');
+    }
+    const { cursorX, cursorY } = buffer;
+    parts.push(`\x1b[${cursorY + 1};${Math.min(cursorX, this.#term.cols - 1) + 1}H`);
+    return parts.join('');
   }
 
   get inCopy(): boolean {
