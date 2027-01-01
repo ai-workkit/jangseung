@@ -1,4 +1,4 @@
-import type { AgentUsage, BoardStats, Effort, NoteKind, PlanBackend, RequestMismatch, RunMetrics, Topology } from '@jangseung/agent';
+import type { AgentUsage, BoardStats, Effort, NoteKind, PlanBackend, PlanContract, PlanFileTell, RequestMismatch, RunMetrics, Topology } from '@jangseung/agent';
 import type { TaskPlanMetrics } from './task-plan-metrics';
 
 /** 로컬 CLI 계획의 기록용 모델 id 접두어(task-plans.ts와 같은 값). 여기 둬 화면 쪽도 서버 파일을 몰라도 쓸 수 있게 한다 */
@@ -16,7 +16,11 @@ export function planModelAlias(modelId: string): string {
 }
 
 export type TaskPlanStatus = 'planning' | 'awaiting_approval' | 'running' | 'integrating' | 'interrupted' | 'done' | 'failed' | 'rejected';
-export type TaskPlanStepStatus = 'queued' | 'booting' | 'running' | 'done' | 'failed' | 'skipped';
+/**
+ * `waiting_approval`과 `claimed`는 명세 파일의 작업에만 나온다(#2047).
+ * `claimed`는 에이전트가 끝났다고 했고 아직 확인하는 중이고, `done`은 확인된 것이다
+ */
+export type TaskPlanStepStatus = 'queued' | 'waiting_approval' | 'booting' | 'running' | 'claimed' | 'done' | 'failed' | 'skipped';
 
 /** 레인 간 조율 전략. S0·S1은 공유 없음(기존)이라 여기 없다 */
 export type TaskPlanStrategy = 'S2' | 'S3' | 'S4' | 'S5' | 'S6' | 'S7';
@@ -93,6 +97,21 @@ export interface TaskPlanTaskView {
   doneCommand?: string;
   /** 완료 조건을 돌릴 서비스 이름 */
   doneService?: string;
+  /** 명세 파일의 작업: 끝났을 때 있어야 하는 파일 */
+  expectedFiles?: string[];
+  /** 명세 파일의 작업: 확인하지 못하고 돌려보낼 수 있는 횟수 */
+  maxAttempts?: number;
+  /** 명세 파일의 작업: 시작하기 전에 사람의 승인을 기다린다 */
+  needsApproval?: true;
+  approvedAt?: string;
+  /** 명세 파일의 작업: 모델에게 전하기만 하는 것. 실행기가 지키게 하지 못한다 */
+  tell?: PlanFileTell;
+  /** 끝났다고 했지만 확인하지 못한 횟수 */
+  attempts?: number;
+  /** 마지막으로 확인하지 못한 까닭 */
+  feedback?: string;
+  /** 시도 상한에 닿았거나 스스로 더 나아갈 수 없어 사람이 봐야 한다 */
+  needsHuman?: true;
   status: TaskPlanStepStatus;
   summary?: string;
   checkpoint?: TaskPlanCheckpointView;
@@ -106,6 +125,8 @@ export interface TaskPlanLaneView {
   id: string;
   /** 레인이 쓰는 세션. 세션을 만들기 전이면 없다 */
   sessionId?: string;
+  /** 이어서 돌리기 전에 이 레인이 쓰던 세션들. 계획을 지울 때 함께 지운다 */
+  previousSessionIds?: string[];
   /** 이 레인 세션의 백엔드·모델(레인 작업들이 공유한다). 없으면 서버 모드(세션과 같음 — 상속, 기존 동작) */
   backend?: PlanBackend;
   model?: string;
@@ -211,8 +232,10 @@ export interface TaskPlanView {
   contracts?: TaskPlanContractsView;
   /** 모델에게 계획을 받지 않고 서버 안에서 고정했다(벤치마크·테스트). 이때는 planning이 없다 */
   preset?: true;
-  /** 사람이 쓴 작업 카드로 만든 계획이면 'cards' */
-  source?: 'cards';
+  /** 사람이 쓴 계획이면 그 출처: 작업 카드('cards') 또는 저장소의 명세 파일('file') */
+  source?: 'cards' | 'file';
+  /** 명세 파일로 만든 계획: 시작할 때 읽은 파일과 계약 파일. 그 뒤 파일이 바뀌어도 이 기록으로 돈다 */
+  planFile?: { id: string; path: string; sha256: string; contracts: PlanContract[] };
   /** 레인을 돌리는 방식. 'terminal'이면 레인마다 세션 터미널을 열어 그 안의 CLI에 요청을 붙여 넣는다 */
   runner?: 'terminal';
   /** 계획 전체 합계 지표 */

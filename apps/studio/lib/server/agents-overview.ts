@@ -362,9 +362,11 @@ export function buildAgentOverview(input: AgentOverviewInput): { items: AgentIte
   const consumed = new Set<string>();
   const rows: AgentRow[] = [];
 
-  // 작업 분해: 승인 대기 중이면 레인 세션이 아직 없다. 계획 하나를 항목으로 올려 승인을 기다린다고 알린다
+  // 작업 분해: 승인 대기 중이면 레인 세션이 아직 없다. 계획 하나를 항목으로 올려 승인을 기다린다고 알린다.
+  // 명세 파일의 작업이 시작 전 승인을 기다릴 때도 같다(도는 중인 계획이라 레인 세션도 함께 올린다, #2047)
   for (const plan of input.plans) {
-    if (plan.status === 'awaiting_approval') {
+    const awaiting = plan.status === 'awaiting_approval';
+    if (awaiting || (plan.status === 'running' && plan.lanes.some((lane) => lane.tasks.some((task) => task.status === 'waiting_approval')))) {
       rows.push({
         kind: 'lane',
         id: `plan:${plan.id}`,
@@ -378,8 +380,8 @@ export function buildAgentOverview(input: AgentOverviewInput): { items: AgentIte
         tokens: plan.planning?.usage,
         group: planGroup(plan.id),
       });
-      continue;
     }
+    if (awaiting) continue;
     for (const lane of plan.lanes) {
       if (!lane.sessionId) continue;
       const source = byId.get(lane.sessionId);

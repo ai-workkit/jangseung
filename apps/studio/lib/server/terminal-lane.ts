@@ -2,7 +2,8 @@ import type { AgentUsage, RunMetrics } from '@jangseung/agent';
 import type { StudioEvent } from '@/lib/studio-events';
 import { terminalPasteText } from '@/lib/terminal';
 import { openSessionTerminal, sessionTerminalCliAlive, writeSessionTerminal } from './session-terminal';
-import { cancelRun, getSnapshot, openTerminalRunId, sessionFolderTrustFailure, sessionHistory, sessionTerminalTarget, setTerminalTaskContext, subscribe } from './sessions';
+import { cancelRun, getSnapshot, openTerminalRunId, sessionFolderTrustFailure, sessionHistory, sessionTerminalTarget, setTerminalTaskContext, subscribe, type TerminalTaskContext } from './sessions';
+import type { PlanTaskChecks } from './plan-task-checks';
 import type { TaskCardDone } from './task-cards';
 
 /**
@@ -30,6 +31,8 @@ export interface TerminalTaskOptions {
   writableScope: readonly string[] | undefined;
   /** 이 카드의 완료 검사. 이 실행 동안만 게이트의 test 단계에 더한다 */
   doneTests: readonly TaskCardDone[];
+  /** 명세 파일의 작업에만 더 거는 확인(계약 파일, 나와야 하는 파일, 시도 상한). 쓰기 범위가 있을 때만 걸린다 */
+  plan?: PlanTaskChecks;
   /** 우리가 붙여 넣은 요청의 run_started를 잡은 순간 한 번 부른다(그 실행의 runId). 이후 이벤트를 runId로 받으려는 쪽이 쓴다 */
   onStarted?: (runId: string) => void;
   /** 지금 무엇을 기다리는지 화면에 알린다(없으면 undefined). CLI를 기다리는 동안만 값이 있다 */
@@ -40,7 +43,7 @@ export interface TerminalTaskDeps {
   driver: TerminalLaneDriver;
   subscribe: (sessionId: string, listener: (event: StudioEvent) => void) => () => void;
   readEvents: (sessionId: string) => StudioEvent[];
-  setTaskContext: (sessionId: string, context: { writableScope: readonly string[]; doneTests: readonly TaskCardDone[] } | undefined) => void;
+  setTaskContext: (sessionId: string, context: TerminalTaskContext | undefined) => void;
   /** 세션이 아직 살아 있는가를 알기 위한 상태 읽기 */
   status: (sessionId: string) => string | undefined;
   /**
@@ -143,7 +146,7 @@ export async function runTerminalTask(
   overrides?: Partial<TerminalTaskDeps>,
 ): Promise<TerminalTaskResult> {
   const deps: TerminalTaskDeps = { ...defaultDeps, ...overrides };
-  if (options.writableScope !== undefined) deps.setTaskContext(sessionId, { writableScope: options.writableScope, doneTests: options.doneTests });
+  if (options.writableScope !== undefined) deps.setTaskContext(sessionId, { writableScope: options.writableScope, doneTests: options.doneTests, ...(options.plan ? { plan: options.plan } : {}) });
   let unsubscribe: (() => void) | undefined;
   /** 붙여 넣은 뒤인가. 이 뒤로는 터미널의 실행이 열려 있을 수 있다 */
   let pasted = false;
