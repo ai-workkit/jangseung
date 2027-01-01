@@ -519,7 +519,7 @@ export async function desk(options: DeskOptions, env: NodeJS.ProcessEnv = proces
     try {
       first = (await client.agents()).items;
     } catch (error) {
-      console.error(`스튜디오(${found.origin})에 닿지 못했습니다: ${error instanceof Error ? error.message : String(error)}`);
+      console.error(`스튜디오(${client.address})에 닿지 못했습니다: ${error instanceof Error ? error.message : String(error)}`);
       console.error('`jangseung launch`로 띄운 뒤 다시 실행하세요. 다른 포트면 --port를 주세요');
       return 1;
     }
@@ -1753,12 +1753,12 @@ export class DeskApp {
           return;
         }
         case 'qa-artifact': {
-          const artifactUrl = this.#client.artifactUrl;
+          const artifactUrl = this.#client.artifactUrl?.call(this.#client, id, effect.artifact);
           if (!artifactUrl) {
             note('이 스튜디오는 사진 주소를 주지 않습니다');
             return;
           }
-          this.#runtimeOpenUrl(id, artifactUrl.call(this.#client, id, effect.artifact));
+          this.#runtimeOpenUrl(id, artifactUrl);
           return;
         }
         case 'load-repo': {

@@ -6,18 +6,19 @@ import path from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { deskExecDir } from '../desk/exec-socket';
 import { runningShells, type RunningShells } from '../desk/shell-keep';
+import { isOwnSocket, socketFetch, studioSocketPath } from '../studio-socket';
 
 export interface StopDeps {
   platform: NodeJS.Platform;
-  paths: { pid: string };
+  paths: { pid: string; /** 앞단이 듣는 유닉스 소켓(ADR-380) */ socket: string };
   /** 프로세스가 살아 있는지 */
   isAlive: (pid: number) => boolean;
   /** 분리해 띄운 프로세스 그룹에 신호를 보낸다 */
   killGroup: (pid: number, signal: NodeJS.Signals) => void;
   /** 프로세스 명령줄(ps). 읽지 못하면 빈 문자열 */
   commandLine: (pid: number) => Promise<string>;
-  /** http 확인 */
-  probe: (url: string) => Promise<{ reachable: boolean }>;
+  /** http 확인. socket을 주면 그 유닉스 소켓으로 묻는다 */
+  probe: (url: string, socket?: string) => Promise<{ reachable: boolean }>;
 }
 
 interface PidInfo {
@@ -70,8 +71,8 @@ export async function runStop(deps: StopDeps, options: { json?: boolean } = {}):
     return finish(false);
   }
 
-  // 다른 프로세스를 죽이지 않도록 스튜디오인지 확인한다: 그 포트가 응답하거나 명령줄이 앞단(jangseung-server) 실행 파일이어야 한다
-  const responding = info.port !== undefined && (await deps.probe(`http://127.0.0.1:${info.port}/`)).reachable;
+  // 다른 프로세스를 죽이지 않도록 스튜디오인지 확인한다: 그 포트(포트를 열지 않은 서버면 소켓)가 응답하거나 명령줄이 앞단(jangseung-server) 실행 파일이어야 한다
+  const responding = info.port ? (await deps.probe(`http://127.0.0.1:${info.port}/`)).reachable : info.port === 0 && (await deps.probe('http://localhost/', deps.paths.socket)).reachable;
   const command = await deps.commandLine(pid);
   if (!responding && !isFrontCommand(command)) {
     await rm(deps.paths.pid, { force: true });
@@ -96,7 +97,7 @@ export function createStopDeps(env: NodeJS.ProcessEnv = process.env): StopDeps {
   const launchDir = pickCachePath(env.HOME ?? homedir(), 'launch');
   return {
     platform: process.platform,
-    paths: { pid: path.join(launchDir, 'studio.pid') },
+    paths: { pid: path.join(launchDir, 'studio.pid'), socket: studioSocketPath(path.join(launchDir, 'run')) },
     isAlive: (pid) => {
       try {
         process.kill(pid, 0);
@@ -112,9 +113,12 @@ export function createStopDeps(env: NodeJS.ProcessEnv = process.env): StopDeps {
       new Promise((resolve) => {
         execFile('ps', ['-o', 'command=', '-p', String(pid)], { maxBuffer: 1024 * 1024 }, (_error, stdout) => resolve(stdout ?? ''));
       }),
-    probe: async (url) => {
+    probe: async (url, socket) => {
       try {
-        await fetch(url, { redirect: 'manual', signal: AbortSignal.timeout(5_000) });
+        const signal = AbortSignal.timeout(5_000);
+        if (socket === undefined) await fetch(url, { redirect: 'manual', signal });
+        else if (isOwnSocket(socket)) await (await socketFetch(socket, new URL(url).pathname, { signal })).body?.cancel();
+        else return { reachable: false };
         return { reachable: true };
       } catch {
         return { reachable: false };

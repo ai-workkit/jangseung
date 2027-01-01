@@ -3,7 +3,8 @@
  * 서버를 띄우고 기다리는 일은 launch가, 화면은 desk가 한다. 여기서는 둘을 잇고, 기다리는 동안 한 줄 진행 표시를 보인다
  */
 import { desk, type DeskOptions } from '../desk/desk';
-import { createLaunchDeps, DEFAULT_PORT, HEALTH_PATH, runLaunch, studioOrigin, type LaunchMode, type LaunchOptions, type ProbeResult } from './launch';
+import { studioSocketPath } from '../studio-socket';
+import { createLaunchDeps, HEALTH_PATH, runLaunch, SOCKET_ORIGIN, studioOrigin, type LaunchMode, type LaunchOptions, type ProbeResult } from './launch';
 
 /**
  * 새로 띄우는 서버에 채울 환경. desk의 칸은 세션 터미널이라 개인 PC 모드가 필요하다(이 컴퓨터 방식은 지원 경로라 실험 기능 없이 열린다, ADR-200).
@@ -31,8 +32,11 @@ export interface StudioOptions {
 
 export interface StudioDeps {
   launch: (options: LaunchOptions) => Promise<number>;
-  probe: (url: string) => Promise<ProbeResult>;
-  desk: (options: DeskOptions & { port: number }) => Promise<number>;
+  probe: (url: string, socket?: string) => Promise<ProbeResult>;
+  /** 앞단이 듣는 유닉스 소켓 */
+  socket: string;
+  /** 포트를 주지 않으면 소켓을 찾아 붙는다 */
+  desk: (options: DeskOptions) => Promise<number>;
   /** 진행 표시를 쓸 곳. 터미널이 아니면(파이프·로그) 쓰지 않는다 */
   progress: { isTTY: boolean; write: (text: string) => void };
 }
@@ -49,7 +53,7 @@ function terminalOff(health: ProbeResult): boolean {
 export async function runStudio(options: StudioOptions, deps: StudioDeps): Promise<number> {
   const spinning = deps.progress.isTTY;
   let drew = false;
-  let port = options.port ?? DEFAULT_PORT;
+  let port = options.port;
   const code = await deps.launch({
     mode: options.mode,
     ...(options.port === undefined ? {} : { port: options.port }),
@@ -67,14 +71,14 @@ export async function runStudio(options: StudioOptions, deps: StudioDeps): Promi
   if (code !== 0) return code;
 
   // 떠 있던 서버를 재사용했으면 세션 터미널이 꺼진 채일 수 있다. 그러면 desk의 칸이 열리지 않으니 먼저 알린다
-  if (terminalOff(await deps.probe(`${studioOrigin(port)}${HEALTH_PATH}`))) {
+  if (terminalOff(await (port === undefined ? deps.probe(`${SOCKET_ORIGIN}${HEALTH_PATH}`, deps.socket) : deps.probe(`${studioOrigin(port)}${HEALTH_PATH}`)))) {
     console.error('떠 있는 스튜디오는 세션 터미널을 쓸 수 없게 떠 있습니다(개인 PC 모드가 아니거나, 컨테이너 방식인데 실험 기능이 꺼짐).');
     console.error('jangseung stop으로 끈 뒤 jangseung을 다시 실행하세요.');
     return 1;
   }
 
   const deskCode = await deps.desk({
-    port,
+    ...(port === undefined ? {} : { port }),
     ...(options.notify === undefined ? {} : { notify: options.notify }),
     ...(options.mouse === undefined ? {} : { mouse: options.mouse }),
   });
@@ -88,6 +92,7 @@ export function studio(options: StudioOptions): Promise<number> {
   return runStudio(options, {
     launch: (launchOptions) => runLaunch(launchOptions, launchDeps),
     probe: launchDeps.probe,
+    socket: studioSocketPath(launchDeps.paths.run),
     desk,
     progress: { isTTY: process.stderr.isTTY === true, write: (text) => process.stderr.write(text) },
   });

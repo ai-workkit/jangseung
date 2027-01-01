@@ -2,7 +2,8 @@
  * desk가 스튜디오에 붙는 손님. 터미널·관문·게이트는 모두 스튜디오가 하고, desk는 API만 부른다(ADR-183).
  *
  * 인증: 개인 PC 모드의 터미널 통로는 `jangseung launch`로 띄운 서버가 만든 로컬 토큰 쿠키를 요구한다(ADR-173 덧붙임).
- * desk는 같은 사용자로 돌므로 그 파일(0600)을 읽어 쿠키로 싣는다. 주소는 이 컴퓨터 주소(127.0.0.1)만 쓴다 —
+ * desk는 같은 사용자로 돌므로 그 파일(0600)을 읽어 쿠키로 싣는다. 이 컴퓨터의 스튜디오에는 유닉스 소켓으로 붙고(ADR-380),
+ * 소켓이 없으면(옛 판, `--port`) 이 컴퓨터 주소(127.0.0.1)만 쓴다 —
  * 스튜디오가 터미널 통로를 이 컴퓨터 주소로 온 요청에만 열기 때문이다. Origin은 싣지 않는다(같은 출처 검사는 Origin이 없으면 지난다)
  */
 import { readFile } from 'node:fs/promises';
@@ -14,6 +15,7 @@ import type { FolderListingView, FolderProposalView } from './folder';
 import type { DeskPlan } from './plans';
 import type { DeskAccount, DeskAccountLimits, DeskItem, DeskAccountStatus, DeskDocEntry, DeskFleet, DeskFleetCandidate, DeskLoginProgress, DeskLoginStart, DeskOverview, DeskPhonePairing, DeskPhoneView, DeskPreview, DeskProject, DeskProjectStatus, DeskRequirements, DeskRequirementsDraft, DeskRules, DeskRulesView, DeskSpend, DeskStartResult, DeskTerminalMessage, DeskTests } from './types';
 import { isSessionCookiePair } from './remote';
+import { isOwnSocket, socketFetch, studioSocketPath, type SocketRequest } from '../studio-socket';
 import { cleanText } from './screen';
 import type { RecordsReport, RecordsStats } from './records';
 import type { DetailExportPreview, DetailExportResult, DetailSnapshot } from './session-detail';
@@ -34,7 +36,10 @@ export class StudioRequestError extends Error {
 }
 
 export interface StudioConnection {
+  /** 브라우저로도 열 수 있는 주소. 소켓으로만 듣는 서버면 빈 글이다 */
   origin: string;
+  /** 있으면 모든 요청을 이 유닉스 소켓으로 보낸다 */
+  socket?: string;
   token: string;
   /** 인증을 켠 서버에 로그인해 받은 세션 쿠키(`이름=값`). 있으면 로컬 토큰 쿠키 대신 싣는다 */
   cookie?: string;
@@ -46,7 +51,9 @@ function launchDir(env: Record<string, string | undefined>): string {
   return pickCachePath(env.HOME ?? homedir(), 'launch');
 }
 
-/** 띄워 둔 스튜디오를 찾는다: 포트는 인자 → launch의 PID 파일 → 3000, 토큰은 스튜디오와 같은 자리(JANGSEUNG_LOCAL_TOKEN_FILE) */
+/**
+ * 띄워 둔 스튜디오를 찾는다: 포트를 적었으면 그 포트, 아니면 유닉스 소켓, 소켓에 듣는 서버가 없으면(옛 판) launch의 PID 파일 → 3000. 토큰은 스튜디오와 같은 자리(JANGSEUNG_LOCAL_TOKEN_FILE)
+ */
 export async function findStudio(env: Record<string, string | undefined>, options: { port?: number }): Promise<StudioConnection | { error: string }> {
   let port = options.port;
   if (port === undefined) {
@@ -61,7 +68,21 @@ export async function findStudio(env: Record<string, string | undefined>, option
   const tokenFile = readEnv(env, 'JANGSEUNG_LOCAL_TOKEN_FILE')?.trim() || path.join(launchDir(env), 'local-token');
   const token = (await readFile(tokenFile, 'utf8').catch(() => ''))?.trim();
   if (!token) return { error: '스튜디오의 로컬 토큰이 없습니다. 먼저 `jangseung launch`로 스튜디오를 띄우세요' };
+  const socket = studioSocketPath(path.join(launchDir(env), 'run'));
+  if (options.port === undefined && (await answers(socket))) return { origin: port ? `http://127.0.0.1:${port}` : '', socket, token };
   return { origin: `http://127.0.0.1:${port ?? 3000}`, token };
+}
+
+/** 이 소켓에서 듣는 서버가 있는가. 토큰은 싣지 않는다 */
+async function answers(socket: string): Promise<boolean> {
+  if (!isOwnSocket(socket)) return false;
+  try {
+    const response = await socketFetch(socket, '/api/health', { signal: AbortSignal.timeout(5_000) });
+    await response.body?.cancel();
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** SSE 조각을 이어 붙여 `data:` 값만 꺼낸다. 주석 줄(`: ping`)은 버린다. rest는 다음 조각과 이을 남은 글이다 */
@@ -133,6 +154,11 @@ function sessionPath(id: string): string {
   return `/api/sessions/${encodeURIComponent(id)}`;
 }
 
+/** 붙은 곳: 포트를 열었으면 그 주소, 아니면 소켓의 자리 */
+export function studioAddress({ origin, socket }: StudioConnection): string {
+  return origin || `unix:${socket ?? ''}`;
+}
+
 export class StudioClient {
   readonly #connection: StudioConnection;
   /** 세션마다 입력을 차례대로 보낸다(앞 입력이 끝나기 전에 뒤 입력이 먼저 닿지 않게) */
@@ -148,7 +174,8 @@ export class StudioClient {
    * 요청을 보낸다. 로그인한 서버(쿠키가 있는 연결)에는 리다이렉트를 따라가지 않는다 — 쿠키가 서버가 가리킨 다른 곳으로 가면 안 된다.
    * 그 서버가 3xx로 답하면 오류이고, 401이면 로그인이 끝난 것이다. 이 컴퓨터의 로컬 토큰 연결은 예전 그대로다
    */
-  async #fetch(pathname: string, init: RequestInit): Promise<Response> {
+  async #fetch(pathname: string, init: SocketRequest): Promise<Response> {
+    if (this.#connection.socket !== undefined) return socketFetch(this.#connection.socket, pathname, init);
     const remote = this.#connection.cookie !== undefined;
     const response = await fetch(`${this.#connection.origin}${pathname}`, { ...init, ...(remote ? { redirect: 'manual' as const } : {}) });
     if (!remote) return response;
@@ -166,6 +193,11 @@ export class StudioClient {
 
   get origin(): string {
     return this.#connection.origin;
+  }
+
+  /** 붙은 곳을 사람에게 보일 때 쓴다 */
+  get address(): string {
+    return studioAddress(this.#connection);
   }
 
   /** 요청에 싣는 쿠키. 로그인한 세션 쿠키가 있으면 그것, 없으면 이 컴퓨터의 로컬 토큰이다 */
@@ -769,8 +801,9 @@ export class StudioClient {
     return this.#request('POST', `/api/sessions/${encodeURIComponent(id)}/explore-qa`, { action: 'save', service });
   }
 
-  /** 산출물(QA 화면 사진 등)을 받는 주소 */
-  artifactUrl(id: string, artifact: string): string {
+  /** 산출물(QA 화면 사진 등)을 받는 주소. 포트를 열지 않은 서버면 브라우저로 열 주소가 없다 */
+  artifactUrl(id: string, artifact: string): string | undefined {
+    if (!this.origin) return undefined;
     const segments = artifact.split('/').filter(Boolean).map(encodeURIComponent);
     return `${this.origin}/api/sessions/${encodeURIComponent(id)}/artifacts/${segments.join('/')}`;
   }

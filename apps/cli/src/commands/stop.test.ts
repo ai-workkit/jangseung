@@ -16,7 +16,7 @@ function harness(over: Partial<StopDeps> = {}) {
   const killed: Array<{ pid: number; signal: NodeJS.Signals }> = [];
   const deps: StopDeps = {
     platform: 'darwin',
-    paths: { pid: pidPath },
+    paths: { pid: pidPath, socket: path.join(dir, 'run', 'jangseung.sock') },
     isAlive: () => true,
     killGroup: (pid, signal) => {
       killed.push({ pid, signal });
@@ -65,6 +65,22 @@ describe('runStop', () => {
 
     expect(await runStop(deps)).toBe(0);
     expect(killed).toEqual([{ pid: 333, signal: 'SIGTERM' }]);
+  });
+
+  it('포트를 열지 않은 서버는 어느 포트에도 묻지 않고 소켓이 답하면 멈춘다', async () => {
+    await writeFile(pidPath, JSON.stringify({ pid: 222, port: 0, mode: 'local' }));
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    const asked: unknown[] = [];
+    const { deps, killed } = harness({
+      probe: async (...args) => {
+        asked.push(args);
+        return { reachable: true };
+      },
+    });
+
+    expect(await runStop(deps)).toBe(0);
+    expect(asked).toEqual([['http://localhost/', path.join(dir, 'run', 'jangseung.sock')]]);
+    expect(killed).toEqual([{ pid: 222, signal: 'SIGTERM' }]);
   });
 
   it('스튜디오가 아닌 것 같으면 죽이지 않고 파일만 지운다', async () => {
