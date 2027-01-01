@@ -3655,7 +3655,7 @@ E4가 남긴 두 원인을 규칙으로 겨냥합니다. **둘 다 선택이고 
 
 ## ADR-091 CLI 백엔드 자동 모델 선택
 
-> **지금 상태(2026-12-02): 일부 바뀜.** 자동 모델 선택의 승격 대상(`claudeCodeAutoEscalation`)과 단계 기억 갱신(`nextAutoTier`)이 지워짐(#1555). 단계 이름·다음 단계·더 높은 단계 도우미(`tierLabel`·`nextCliTier`·`higherCliTier`)의 TS·napi 노출도 지워짐. 단계 고르기(`routeCliTier`)는 남음. 구독 한도를 보고 fable까지 고르는 판정(`routeCliTierWithQuota`)은 [ADR-343](#adr-343-자동-모델-고르기가-구독-한도5시간·주간와-초기화까지-남은-시간을-보고-opus·fable-단계를-정한다). [ADR 지도](adr-map.md#바뀌었거나-지나간-adr)
+> **지금 상태(2026-12-02): 일부 바뀜.** 자동 모델 선택의 승격 대상(`claudeCodeAutoEscalation`)과 단계 기억 갱신(`nextAutoTier`)이 지워짐(#1555). 단계 이름·다음 단계·더 높은 단계 도우미(`tierLabel`·`nextCliTier`·`higherCliTier`)의 TS·napi 노출도 지워짐. 단계 고르기(`routeCliTier`)는 남음. 구독 한도를 보고 fable까지 고르는 판정(`routeCliTierWithQuota`)은 [ADR-343](#adr-343-자동-모델-고르기가-구독-한도5시간주간와-초기화까지-남은-시간을-보고-opusfable-단계를-정한다). [ADR 지도](adr-map.md#바뀌었거나-지나간-adr)
 
 상태: 채택(1단계, 같은 세션 안에서만)
 관련: ADR-047, ADR-075, [E8](experiments.md#2026-09-30-e8-계획-실행-분리), [E9](experiments.md#2026-10-01-e9-좁힌-계획의-분리-실행), [E10](experiments.md#2026-10-07-e10-자동-모델-선택)
