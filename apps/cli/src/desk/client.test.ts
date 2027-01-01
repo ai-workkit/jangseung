@@ -285,6 +285,19 @@ describe('스튜디오 손님', () => {
     expect(JSON.parse(seen[0]!.body)).toEqual({ projectId: 'shop', request: '검색 추가', runner: 'terminal' });
   });
 
+  it('명세 파일은 경로만 보내고, 작업의 시작 승인은 그 작업의 주소로 보낸다(#2047)', async () => {
+    handler = (_req, res) => res.end('{}');
+    const client = new StudioClient({ origin, token: 't' });
+    await client.createFilePlan('shop', 'plans/a.yaml', true);
+    await client.answerPlanTask('p 1', 'api', false, '내일');
+    await client.answerPlanTask('p1', 'api', true);
+    expect(seen.map((call) => [call.method, call.url, JSON.parse(call.body)])).toEqual([
+      ['POST', '/api/task-plans', { projectId: 'shop', planFile: 'plans/a.yaml', start: true, runner: 'terminal' }],
+      ['POST', '/api/task-plans/p%201/tasks/api/approval', { approve: false, reason: '내일' }],
+      ['POST', '/api/task-plans/p1/tasks/api/approval', { approve: true }],
+    ]);
+  });
+
   it('요구사항·문서 화면이 세션의 요구사항·테스트·문서·현황 API를 부른다(#894)', async () => {
     handler = (req, res) => {
       if (req.url?.includes('/docs/content') && req.method === 'GET') res.end(JSON.stringify({ path: 'docs/a b.md', content: '# 제목' }));

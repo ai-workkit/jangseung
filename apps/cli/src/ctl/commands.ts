@@ -6,7 +6,7 @@ import { StudioRequestError, type StudioClient } from '../desk/client';
 import { concurrentUsage, concurrentUsageOf, concurrentUsageText, type ConcurrentUsage } from '../desk/concurrent-usage';
 import { cleanText } from '../desk/screen';
 import { markOf, pasteText, PASTE_START, PASTE_END, reacted, typeBlock, type Mark } from '@jangseung/phone-client/shared';
-import type { DeskAccountLimits, DeskItem } from '../desk/types';
+import type { DeskAccountLimits, DeskItem, DeskProject } from '../desk/types';
 import { CtlError } from './connect';
 import { keyBytes, KEY_HELP } from './keys';
 import { EXIT, gateOf, GATE_LABEL, judgeWait, matchSession, PHASE_LABEL, phaseOf, type Phase, type WaitTarget } from './phase';
@@ -25,10 +25,12 @@ export interface Timing {
   keyGapMs: number;
   /** read */
   readSettleMs: number;
+  /** plan run·resume: 계획을 다시 읽는 간격 */
+  planPollMs: number;
   watch: WatchOptions;
 }
 
-export const DEFAULT_TIMING: Timing = { enterGapMs: 150, confirmPollMs: 250, confirmMs: 5_000, settleMs: 1_500, keyGapMs: 80, readSettleMs: 200, watch: {} };
+export const DEFAULT_TIMING: Timing = { enterGapMs: 150, confirmPollMs: 250, confirmMs: 5_000, settleMs: 1_500, keyGapMs: 80, readSettleMs: 200, planPollMs: 1_000, watch: {} };
 
 export interface Ctx {
   client: StudioClient;
@@ -149,15 +151,21 @@ export async function studioStatus(ctx: Ctx): Promise<number> {
 
 // ─── new ───
 
-export async function newSession(ctx: Ctx, options: { project: string; request: string; backend?: string; account?: string; model?: string }): Promise<number> {
+/** 프로젝트 id나 이름(하나에만 맞을 때)으로 고른다 */
+export async function findProject(ctx: Ctx, ref: string): Promise<DeskProject> {
   const projects = await ctx.client.projects();
-  const byId = projects.find((project) => project.id === options.project);
-  const byName = projects.filter((project) => project.name === options.project);
+  const byId = projects.find((project) => project.id === ref);
+  const byName = projects.filter((project) => project.name === ref);
   const project = byId ?? (byName.length === 1 ? byName[0] : undefined);
   if (!project) {
-    const reason = byName.length > 1 ? `프로젝트 이름 ${options.project}이(가) 여럿입니다. id로 주세요` : `프로젝트 ${options.project}을(를) 찾을 수 없습니다`;
+    const reason = byName.length > 1 ? `프로젝트 이름 ${ref}이(가) 여럿입니다. id로 주세요` : `프로젝트 ${ref}을(를) 찾을 수 없습니다`;
     throw new CtlError(`${reason}${projects.length ? ` (있는 프로젝트: ${projects.map((entry) => `${entry.id}(${entry.name})`).join(', ')})` : ''}`, EXIT.notFound);
   }
+  return project;
+}
+
+export async function newSession(ctx: Ctx, options: { project: string; request: string; backend?: string; account?: string; model?: string }): Promise<number> {
+  const project = await findProject(ctx, options.project);
   if (project.error) throw new CtlError(`프로젝트 ${project.name}을(를) 쓸 수 없습니다: ${project.error}`, EXIT.failed);
   if ((options.account || options.model) && !options.backend) throw new CtlError('--account·--model은 --backend와 함께 줍니다(규칙으로 고를 때는 스튜디오가 AI·모델을 정합니다)', EXIT.usage);
   const choice = options.backend ? (options.account ? `${options.backend}@${options.account}` : options.backend) : 'rules';
