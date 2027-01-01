@@ -9,6 +9,8 @@ const fake = vi.hoisted(() => ({
   /** CLI 로그인 확인에 넘기는 프로젝트 루트 */
   root: '/tmp/orders-project',
   listeners: new Map<string, (event: StudioEvent) => void>(),
+  /** 구독할 때 이미 실패해 있는 세션 */
+  failedAtSubscribe: new Set<string>(),
   createSession: vi.fn(async (...args: [string, string, 'copy', { modelId?: string; backend?: string; accountId?: string }]) => {
     const projectId = args[0];
     return { id: `session-${++fake.counter}`, projectName: projectId === 'orders' ? 'Orders' : projectId, status: 'ready' };
@@ -70,7 +72,7 @@ vi.mock('./sessions', async (importOriginal) => {
     stopAndDeleteSession: fake.stopAndDeleteSession,
     subscribe: (id: string, listener: (event: StudioEvent) => void) => {
       fake.listeners.set(id, listener);
-      listener({ type: 'snapshot', snapshot: { status: 'ready' } as never });
+      listener({ type: 'snapshot', snapshot: { status: fake.failedAtSubscribe.has(id) ? 'failed' : 'ready' } as never });
       return () => fake.listeners.delete(id);
     },
   };
@@ -93,6 +95,7 @@ vi.mock('./ai-accounts', async (importOriginal) => {
 
 import { StudioError } from './errors';
 import { chooseFleetWinner, createFleet, defaultFleetCandidates, deleteFleet, getFleet, listFleets, setFleetTerminalDepsForTest } from './fleets';
+import { setFirstResponseTimeoutForTest } from './staggered-start';
 import type { TerminalTaskDeps } from './terminal-lane';
 
 const directory = mkdtempSync(path.join(tmpdir(), 'b-studio-fleets-'));
@@ -106,6 +109,7 @@ const saved = {
 
 beforeEach(() => {
   fake.listeners.clear();
+  fake.failedAtSubscribe.clear();
   fake.createSession.mockClear();
   fake.stopAndDeleteSession.mockClear();
   fake.stopAndDeleted = [];
@@ -113,6 +117,7 @@ beforeEach(() => {
   fake.setTerminalCheckChanges.mockClear();
   // Fleet은 늘 세션 터미널에서 돈다. 진짜 터미널(PTY)을 열지 않게 모든 시험이 가짜 터미널로 시작한다(필요한 시험이 harness를 다시 만든다)
   terminalHarness();
+  setFirstResponseTimeoutForTest(undefined);
   delete process.env.JANGSEUNG_TERMINAL;
   delete process.env.JANGSEUNG_EXPERIMENTAL;
   process.env.JANGSEUNG_MODE = 'api';
@@ -659,5 +664,126 @@ describe('터미널 Fleet', () => {
       process.env.JANGSEUNG_FLEETS_DIR = previousDir;
       rmSync(restartDir, { recursive: true, force: true });
     }
+  });
+});
+
+describe('Fleet의 시작 순서(#1317)', () => {
+  /** 같은 백엔드·모델·계정의 후보 count개 */
+  async function sameFleetOf(count: number, owner: string) {
+    process.env.JANGSEUNG_BACKENDS = 'claude-code';
+    const fleet = await createFleet({
+      projectId: 'orders',
+      request: '검색을 추가해줘',
+      candidates: Array.from({ length: count }, () => ({ backend: 'claude-code' as const })),
+      owner,
+      preflights: { claudeCode: async () => ({ ok: true as const }) },
+    });
+    return { fleet, ids: fleet.members.map((member) => member.sessionId) };
+  }
+  const opened = () => fake.calls.filter((call) => call.startsWith('open:')).map((call) => call.slice('open:'.length));
+  const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  it('하나를 먼저 띄우고 그 첫 응답 뒤에 나머지를 띄운다', async () => {
+    const harness = terminalHarness();
+    const { fleet, ids } = await sameFleetOf(3, 'ord');
+    await until(() => getFleet(fleet.id, 'ord').members[0]!.status === 'running', '첫 멤버가 뜨지 않았습니다');
+    await pause(50);
+    expect(opened()).toEqual([ids[0]]);
+    expect(getFleet(fleet.id, 'ord').members.map((member) => [member.status, member.waiting])).toEqual([
+      ['running', undefined],
+      ['booting', '먼저 띄운 세션의 첫 응답을 기다립니다.'],
+      ['booting', '먼저 띄운 세션의 첫 응답을 기다립니다.'],
+    ]);
+
+    harness.emit(ids[0]!, { type: 'run_usage', runId: `trun-${ids[0]}`, model: 'm', usage: USAGE });
+    await until(() => getFleet(fleet.id, 'ord').members.every((member) => member.status === 'running'), '나머지가 뜨지 않았습니다');
+    expect(opened()).toEqual(ids);
+    expect(getFleet(fleet.id, 'ord').members.every((member) => member.waiting === undefined)).toBe(true);
+  });
+
+  it('사용량을 알리지 않는 CLI는 첫 도구 호출을 응답으로 본다', async () => {
+    const harness = terminalHarness();
+    const { fleet, ids } = await sameFleetOf(2, 'tool');
+    await until(() => getFleet(fleet.id, 'tool').members[0]!.status === 'running', '첫 멤버가 뜨지 않았습니다');
+    harness.emit(ids[0]!, { type: 'agent', runId: `trun-${ids[0]}`, event: { type: 'tool_call', name: 'Read', input: {} } });
+    // 첫 실행이 시간 상한으로 끝나 풀린 것과 구분하려고 첫 멤버가 아직 도는지도 본다
+    await until(() => getFleet(fleet.id, 'tool').members.every((member) => member.status === 'running'), '나머지가 뜨지 않았습니다');
+  });
+
+  it('모델이 다른 후보는 캐시를 나눠 쓰지 않으므로 서로 기다리지 않는다', async () => {
+    const fleet = await createFleet({ projectId: 'orders', request: '요청', modelIds: ['model-a', 'model-b'], owner: 'mix' });
+    await until(() => getFleet(fleet.id, 'mix').members.every((member) => member.status === 'running'), '멤버가 뜨지 않았습니다');
+  });
+
+  it.each([
+    ['터미널을 열지 못함', { openFirstFails: true }],
+    ['응답 전에 실패로 끝남', { finish: 'failed' as const }],
+    ['사람이 취소하지 않았는데 CLI가 끝남', { finish: 'cancelled' as const }],
+  ])('첫 세션이 실패하면(%s) 나머지를 띄운다', async (_name, { openFirstFails, finish }: { openFirstFails?: boolean; finish?: 'failed' | 'cancelled' }) => {
+    let first: string | undefined;
+    const harness = terminalHarness({ openFails: (id) => openFirstFails === true && id === (first ??= id) });
+    const { fleet, ids } = await sameFleetOf(2, 'fail');
+    if (finish) {
+      await until(() => getFleet(fleet.id, 'fail').members[0]!.status === 'running', '첫 멤버가 뜨지 않았습니다');
+      harness.emit(ids[0]!, { type: 'run_finished', runId: `trun-${ids[0]}`, status: finish, summary: '끝' });
+    }
+    await until(() => getFleet(fleet.id, 'fail').members[1]!.status === 'running', '나머지가 뜨지 않았습니다');
+    expect(opened()).toEqual(ids);
+  });
+
+  it('첫 세션이 구독할 때 이미 실패해 있으면 기다리지 않고 나머지를 띄운다', async () => {
+    fake.failedAtSubscribe.add(`session-${fake.counter + 1}`);
+    const { fleet, ids } = await sameFleetOf(2, 'snap');
+    expect(getFleet(fleet.id, 'snap').members[0]!.status).toBe('error');
+    await until(() => getFleet(fleet.id, 'snap').members[1]!.status === 'running', '나머지가 뜨지 않았습니다');
+    expect(opened()).toEqual([ids[1]]);
+  });
+
+  it('첫 세션을 만들지 못하면 다음 후보가 먼저 뜬다', async () => {
+    fake.createSession.mockRejectedValueOnce(new Error('자리가 없습니다'));
+    const { fleet } = await sameFleetOf(2, 'nosession');
+    await until(() => getFleet(fleet.id, 'nosession').members[1]!.status === 'running', '다음 후보가 뜨지 않았습니다');
+    expect(getFleet(fleet.id, 'nosession').members[0]!.status).toBe('error');
+  });
+
+  it('첫 응답이 없으면 정해진 시간 뒤에 나머지를 띄운다', async () => {
+    setFirstResponseTimeoutForTest(150);
+    const { fleet, ids } = await sameFleetOf(2, 'silent');
+    await until(() => getFleet(fleet.id, 'silent').members[0]!.status === 'running', '첫 멤버가 뜨지 않았습니다');
+    await pause(50);
+    expect(opened()).toEqual([ids[0]]);
+    await until(() => getFleet(fleet.id, 'silent').members[1]!.status === 'running', '상한이 지나도 뜨지 않았습니다');
+  });
+
+  it.each([
+    ['실행 취소', { type: 'run_cancelling', runId: 'any' }],
+    ['세션 멈춤', { type: 'status', status: 'stopped' }],
+  ] as const)('기다리는 동안 첫 세션을 사람이 취소하면(%s) 나머지를 띄우지 않는다', async (_name, event) => {
+    setFirstResponseTimeoutForTest(150);
+    const harness = terminalHarness();
+    const { fleet, ids } = await sameFleetOf(3, 'cancel');
+    await until(() => getFleet(fleet.id, 'cancel').members[0]!.status === 'running', '첫 멤버가 뜨지 않았습니다');
+    harness.emit(ids[0]!, event);
+    harness.emit(ids[0]!, { type: 'run_finished', runId: `trun-${ids[0]}`, status: 'cancelled', summary: '취소' });
+    await until(() => getFleet(fleet.id, 'cancel').members.every((member) => member.finishedAt !== undefined), '멤버가 닫히지 않았습니다');
+    // 상한이 지난 뒤에도 뜨지 않는다
+    await pause(200);
+    expect(opened()).toEqual([ids[0]]);
+    expect(getFleet(fleet.id, 'cancel').members.slice(1).map((member) => [member.status, member.summary, member.waiting])).toEqual([
+      ['cancelled', '먼저 띄운 세션이 취소돼 시작하지 않았습니다.', undefined],
+      ['cancelled', '먼저 띄운 세션이 취소돼 시작하지 않았습니다.', undefined],
+    ]);
+  });
+
+  it('기다리는 세션을 멈추면 그 세션만 띄우지 않는다', async () => {
+    const harness = terminalHarness();
+    const { fleet, ids } = await sameFleetOf(3, 'one');
+    await until(() => getFleet(fleet.id, 'one').members[0]!.status === 'running', '첫 멤버가 뜨지 않았습니다');
+    harness.emit(ids[1]!, { type: 'status', status: 'stopped' });
+    expect(getFleet(fleet.id, 'one').members[1]).toMatchObject({ status: 'error' });
+    expect(getFleet(fleet.id, 'one').members[1]!.waiting).toBeUndefined();
+    harness.emit(ids[0]!, { type: 'run_usage', runId: `trun-${ids[0]}`, model: 'm', usage: USAGE });
+    await until(() => getFleet(fleet.id, 'one').members[2]!.status === 'running', '나머지가 뜨지 않았습니다');
+    expect(opened()).toEqual([ids[0], ids[2]]);
   });
 });
