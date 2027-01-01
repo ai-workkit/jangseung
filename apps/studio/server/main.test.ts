@@ -130,4 +130,37 @@ describe('Node 서버: --socket(앞단이 붙는 방식, ADR-195)', () => {
       await rm(dir, { recursive: true, force: true });
     }
   }, 90_000);
+
+  it('앞단이 쥔 표준 입력이 닫히면 스스로 끝난다(앞단이 SIGKILL로 죽어도 세션을 쥔 채 남지 않는다)', async () => {
+    const dir = await mkdtemp(path.join('/tmp', 'bs-'));
+    const socketPath = path.join(dir, 's.sock');
+    const node = spawn(path.join(repoRoot, 'node_modules/.bin/tsx'), ['--tsconfig', 'apps/studio/tsconfig.json', 'apps/studio/server/main.ts', '--socket', socketPath], {
+      cwd: repoRoot,
+      env: { NODE_ENV: 'test', PATH: process.env.PATH, HOME: dir, JANGSEUNG_MODE: 'demo', JANGSEUNG_SESSIONS_DIR: path.join(dir, 'sessions'), JANGSEUNG_LOCAL_TOKEN_FILE: path.join(dir, 'local-token'), JANGSEUNG_FRONT_PIPE: '1' },
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
+    const exited = new Promise<number | null>((resolve) => node.once('exit', resolve));
+    try {
+      let output = '';
+      await new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error(`소켓 서버가 뜨지 않았습니다:\n${output}`)), 60_000);
+        node.stdout!.on('data', (chunk: Buffer) => {
+          output += chunk.toString();
+          if (!output.includes(socketPath)) return;
+          clearTimeout(timer);
+          resolve();
+        });
+        node.stderr!.on('data', (chunk: Buffer) => (output += chunk.toString()));
+        void exited.then((code) => reject(new Error(`서버가 끝났습니다(${code}):\n${output}`)));
+      });
+      // 쥐고 있는 동안에는 산다
+      expect(await Promise.race([exited, new Promise((resolve) => setTimeout(() => resolve('산다'), 500))])).toBe('산다');
+      node.stdin!.end();
+      expect(await Promise.race([exited, new Promise((resolve) => setTimeout(() => resolve('10초 안에 끝나지 않음'), 10_000))])).toBe(0);
+    } finally {
+      node.kill('SIGTERM');
+      await exited;
+      await rm(dir, { recursive: true, force: true });
+    }
+  }, 90_000);
 });

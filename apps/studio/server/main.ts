@@ -4,7 +4,8 @@
  * 포트·주소는 인자 → PORT·HOSTNAME 환경 변수 → 3000·127.0.0.1 차례다. 준비되면 주소 한 줄을 찍는다(launch는 /api/health로 따로 본다)
  *
  * `--socket <경로>`가 있으면 TCP 대신 그 유닉스 소켓에서만 듣는다. Rust 앞단(crates/jangseung-server, ADR-195)이 자식으로 띄울 때 쓴다.
- * 앞단이 공개 포트를 열고 이 소켓으로 요청을 넘기므로 주소 줄은 앞단이 찍는다. 소켓 폴더의 권한(0700)과 옛 소켓 정리도 앞단이 한다
+ * 앞단이 공개 포트를 열고 이 소켓으로 요청을 넘기므로 주소 줄은 앞단이 찍는다. 소켓 폴더의 권한(0700)과 옛 소켓 정리도 앞단이 한다.
+ * 앞단은 `JANGSEUNG_FRONT_PIPE=1`과 함께 표준 입력을 쥐고 있는다. 그것이 닫히면 앞단이 (SIGKILL로라도) 죽은 것이므로 스스로 끝난다(ADR-308 덧붙임)
  */
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -30,6 +31,9 @@ async function main(): Promise<void> {
   // 서버 코드는 apps/studio를 작업 폴더로 여긴다(예제 폴더·저장소 루트를 여기서 찾는다)
   process.chdir(path.resolve(import.meta.dirname, '..'));
   const socketPath = argValue(process.argv.slice(2), '--socket');
+  const frontPipe = socketPath !== undefined && process.env.JANGSEUNG_FRONT_PIPE === '1';
+  // 세션의 터미널과 명령이 물려받지 않게 한다
+  delete process.env.JANGSEUNG_FRONT_PIPE;
   // 소켓으로 들을 때는 포트·주소를 쓰지 않는다(값이 잘못돼도 막지 않는다)
   const { port, hostname } = socketPath === undefined ? serverAddress(process.argv.slice(2), process.env) : { port: 0, hostname: '' };
 
@@ -67,18 +71,23 @@ async function main(): Promise<void> {
   }
 
   let closing = false;
-  const shutdown = (signal: string) => {
+  const shutdown = (reason: string) => {
     if (closing) return;
     closing = true;
-    console.log(`[b-studio] ${signal} 신호를 받아 서버를 닫습니다`);
+    console.log(`[b-studio] ${reason} 서버를 닫습니다`);
     void import('@/lib/server/phone/listener').then((phone) => phone.stopPhoneListener()).catch(() => undefined);
     server.close(() => process.exit(0));
     // 열린 SSE 연결이 닫기를 붙잡지 않게 남은 연결을 끊는다
     server.closeAllConnections();
     setTimeout(() => process.exit(0), 3_000).unref();
   };
-  process.on('SIGTERM', () => shutdown('SIGTERM'));
-  process.on('SIGINT', () => shutdown('SIGINT'));
+  process.on('SIGTERM', () => shutdown('SIGTERM 신호를 받아'));
+  process.on('SIGINT', () => shutdown('SIGINT 신호를 받아'));
+  if (frontPipe) {
+    // 홀로 남으면 세션의 주인으로 살아 있어, 새로 띄운 스튜디오가 그 세션들을 목록에서 뺀다
+    process.stdin.on('close', () => shutdown('앞단이 끝나'));
+    process.stdin.resume();
+  }
 }
 
 if (isDirectRun(import.meta.filename, process.argv[1])) {
