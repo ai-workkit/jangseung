@@ -192,6 +192,37 @@ describe('셸 통합이 없는 경우', () => {
     expect(h.seen()).not.toContain('echo x');
   });
 
+  it('zsh: 프롬프트 테마가 후크의 맨 앞과 맨 뒤를 차지하고 PS1을 다시 만들어도(powerlevel10k) 명령과 claude 물음이 된다', async () => {
+    if (!SHELLS.some((shell) => shell.name === 'zsh')) return;
+    const theme = [
+      '__theme_first() { false; }',
+      '__theme_last() {',
+      "  PS1='테마> '",
+      '  precmd_functions=(__theme_first ${precmd_functions:#__theme_first})',
+      '  precmd_functions=(${precmd_functions:#__theme_last} __theme_last)',
+      '}',
+      'precmd_functions=(__theme_first $precmd_functions __theme_last)',
+    ];
+    const h = await start('/bin/zsh', { '.zshrc': `${theme.join('\n')}\n` });
+    await h.ready();
+    for (const code of [3, 0]) expect(await h.exec.run(request(['sh', '-c', `echo 출력; exit ${code}`]))).toMatchObject({ status: 'done', output: '출력\n', exitCode: code });
+    h.proc.write('claude\r');
+    await h.until(() => h.asks.length === 1);
+  });
+
+  it('zsh: 물을 수 없는 셸에서 claude를 치면 검사 없이 켠다고 알린다', async () => {
+    if (!SHELLS.some((shell) => shell.name === 'zsh')) return;
+    const bin = path.join(home, 'bin');
+    mkdirSync(bin);
+    writeFileSync(path.join(bin, 'claude'), '#!/bin/sh\necho "진짜[$*]"\n');
+    chmodSync(path.join(bin, 'claude'), 0o755);
+    const h = await start('/bin/zsh', { '.zshrc': `export PATH="${bin}:$PATH"\nprecmd() { :; }\n` });
+    h.proc.write('claude\r');
+    await h.until(() => h.seen().includes('진짜[]'));
+    expect(h.seen()).toContain('검사 없이 켭니다');
+    expect(h.asks).toEqual([]);
+  });
+
   it('bash: 사용자가 PROMPT_COMMAND 앞에 자기 명령을 붙이면 표지를 내지 않아 거절한다', async () => {
     const bash = SHELLS.find((shell) => shell.name === 'bash');
     if (!bash) return;
