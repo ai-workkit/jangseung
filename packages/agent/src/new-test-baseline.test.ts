@@ -8,7 +8,7 @@ import { checkNewTests, judgeFile } from './new-test-baseline';
 import { BASELINE_READY_MARK, LOCATE_SCRIPT, type BaselineFile } from './test-baseline';
 import type { ParsedTestCase } from './test-results';
 
-/** 명령 조립·보고서 판정만 본다. 컨테이너 안 스크립트를 실제로 돌리는 시험은 `gate-new-test-baseline.test.ts`다 */
+/** 명령 조립·보고서 판정만 본다. 컨테이너 안 스크립트를 실제로 돌리는 시험은 `gate-new-test-baseline.test.ts`(로컬 `sh`)와 `new-test-baseline-container.test.ts`(busybox)다 */
 
 let root: string;
 beforeEach(async () => {
@@ -93,5 +93,62 @@ describe('새 시험의 변경 전 실행: 명령과 판정', () => {
       expect(judgeFile([failed(message)]), message).toEqual({ verdict: 'unknown', reason: 'not-assertion' });
     }
     expect(judgeFile([{ classOrFile: 'f', name: 'n', result: { status: 'skip' } }])).toEqual({ verdict: 'unknown', reason: 'no-test-ran' });
+  });
+
+  // 아래 보고서는 Jest 30.5.2, pytest 9.2.0, Gradle 9.8.1(JUnit 5.13.4), Maven 3.10.0(Surefire 3.5.4)을 실제로 돌려 얻은 것을 줄인 것이다
+  const report = (body: string) => `@@@b-studio-test-report@@@r\n${body}\n`;
+  const jest = (failureMessage: string) => report(JSON.stringify({ testResults: [{ name: '/tmp/b-studio-baseline.x/order.test.js', status: 'failed', message: '', assertionResults: [{ title: 't', status: 'failed', failureMessages: [failureMessage] }] }] }));
+  const junit = (classname: string, body: string) => report(`<?xml version="1.0" encoding="UTF-8"?>\n<testsuite name="s">\n  <testcase name="doubles" classname="${classname}" time="0.021">\n${body}\n  </testcase>\n</testsuite>`);
+  const runners = {
+    jest: { template: 'node', test: 'api/order.test.js', command: ['npx', 'jest'], code: 'api/order.js' },
+    pytest: { template: 'fastapi', test: 'api/tests/test_order.py', command: ['pytest'], code: 'api/order.py' },
+    gradle: { ...gradle, code: 'api/src/main/java/com/x/Order.java' },
+    maven: { ...gradle, command: ['mvn', 'test'], code: 'api/src/main/java/com/x/Order.java' },
+  };
+  const real = async (runner: keyof typeof runners, text: string) => {
+    const { code, ...rest } = runners[runner];
+    await mkdir(path.join(root, 'api'), { recursive: true });
+    if (runner === 'jest') await writeFile(path.join(root, 'api/package.json'), JSON.stringify({ devDependencies: { jest: '30' } }));
+    if (runner === 'maven') await writeFile(path.join(root, 'api/pom.xml'), '<project/>');
+    return check({ ...rest, pwd: '/workspace/api', reverted: [code], report: text, exitCode: 1 });
+  };
+
+  it.each([
+    ['jest', 'expect', jest('Error: expect(received).toBe(expected) // Object.is equality\n\nExpected: 4\nReceived: 2\n    at Object.toBe (/w/order.test.js:1:76)')],
+    ['jest', 'node:assert', jest('assert.strictEqual(received, expected)\n\nExpected value to strictly be equal to:\n  4\nReceived:\n  2')],
+    ['pytest', 'assert', junit('tests.test_order', '<failure message="assert 2 == 4&#10; +  where 2 = total(2)">def test_double():\n&gt;       assert total(2) == 4\nE       assert 2 == 4</failure>')],
+    ['pytest', 'raises', junit('tests.test_order', '<failure message="Failed: DID NOT RAISE ValueError">def test_raises():</failure>')],
+    ['gradle', 'assertEquals', junit('com.x.OrderTest', '    <failure message="org.opentest4j.AssertionFailedError: expected: &lt;4&gt; but was: &lt;2&gt;" type="org.opentest4j.AssertionFailedError">org.opentest4j.AssertionFailedError: expected: &lt;4&gt; but was: &lt;2&gt;\n\tat com.x.OrderTest.doubles(OrderTest.java:4)</failure>')],
+    ['maven', 'assertEquals(CDATA)', junit('com.x.OrderTest', '    <failure message="expected: &lt;4&gt; but was: &lt;2&gt;" type="org.opentest4j.AssertionFailedError"><![CDATA[org.opentest4j.AssertionFailedError: expected: <4> but was: <2>\n\tat com.x.OrderTest.doubles(OrderTest.java:4)\n]]></failure>')],
+  ] as const)('실제 보고서의 단언 실패를 읽는다: %s %s', async (runner, _name, text) => {
+    expect((await real(runner, text)).files).toEqual([{ path: runners[runner].test, service: 'api', verdict: 'fails_before' }]);
+  });
+
+  it.each([
+    ['jest', '없는 함수를 부름', jest('TypeError: o.missing is not a function\n    at Object.missing (/w/order.test.js:1:55)')],
+    ['jest', '없는 함수에 toThrow', jest('Error: expect(received).toThrow()\n\nMatcher error: received value must be a function\n\nReceived has value: undefined')],
+    ['jest', '없는 함수에 toHaveBeenCalled', jest('Error: expect(received).toHaveBeenCalled()\n\nMatcher error: received value must be a mock or spy function\n\nReceived has value: undefined')],
+    ['jest', '시간 초과', jest('Error: thrown: "Exceeded timeout of 200 ms for a test.\nAdd a timeout value to this test to increase the timeout')],
+    ['pytest', '픽스처 준비 실패', junit('tests.test_order', '<error message="failed on setup with &quot;assert 2 == 4&quot;">@pytest.fixture</error>')],
+    ['gradle', 'NullPointerException', junit('com.x.OrderTest', '    <failure message="java.lang.NullPointerException: x" type="java.lang.NullPointerException">java.lang.NullPointerException: x</failure>')],
+    ['maven', 'NullPointerException(CDATA)', junit('com.x.OrderTest', '    <error message="x" type="java.lang.NullPointerException"><![CDATA[java.lang.NullPointerException: x\n]]></error>')],
+  ] as const)('실제 보고서의 단언이 아닌 실패는 판단 못 함이다: %s %s', async (runner, _name, text) => {
+    expect((await real(runner, text)).files).toEqual([{ path: runners[runner].test, service: 'api', verdict: 'unknown', reason: 'not-assertion' }]);
+  });
+
+  it('Vitest가 단언 오류로 적는 matcher 잘못 쓰기도 확인하는 시험으로 세지 않는다', () => {
+    // Vitest 5.0.3에서 `expect(undefined)`에 toThrow·toHaveLength·toContain을 부른 결과
+    for (const message of [
+      'AssertionError: expected undefined to be a function',
+      'AssertionError: Target cannot be null or undefined.',
+      'AssertionError: the given combination of arguments (undefined and number) is invalid for this assertion.',
+    ]) {
+      expect(judgeFile([{ classOrFile: 'f', name: 'n', result: { status: 'fail', failureMessage: message } }]), message).toEqual({ verdict: 'unknown', reason: 'not-assertion' });
+    }
+  });
+
+  it('pytest는 읽지 못한 시험 파일이 섞여도 나머지를 돌린다', async () => {
+    const { calls } = await real('pytest', '');
+    expect(calls[0]!.command.slice(-3)).toEqual(['pytest', '--continue-on-collection-errors', 'tests/test_order.py']);
   });
 });

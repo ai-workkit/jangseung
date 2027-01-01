@@ -19652,7 +19652,16 @@ desk(지원 경로)의 새 요청은 첫 요청(`request`)과 `terminal: true`�
 ### 결과
 - 시험: `gate-new-test-baseline.test.ts`(게이트 연결, 컨테이너 스크립트를 로컬 `sh`로 실행, 가짜 실행기), `new-test-baseline.test.ts`(붙인 자리별 명령·경로, 판정).
 - 손으로 한 번: 임시 프로젝트에서 진짜 Vitest 5로 시험 파일 5개(단언 실패·통과·import 실패·`TypeError`·skip)를 돌려 차례로 `fails_before`·`passes_before`·`unknown` 셋이 나왔다(로컬 `sh`, 766ms).
-- 재지 않은 것: 도커 컨테이너(busybox 포함) 안에서의 스크립트와 `timeout`, 진짜 Jest·pytest·Gradle·Maven 보고서, 큰 `node_modules` 복사 시간, 실제 세션, 실제 프로젝트에서의 오탐 비율.
+- 재지 않은 것: 도커 컨테이너(busybox 포함) 안에서의 스크립트와 `timeout`, 진짜 Jest·pytest·Gradle·Maven 보고서, 큰 `node_modules` 복사 시간, 실제 세션, 실제 프로젝트에서의 오탐 비율. 앞의 셋은 뒤에 쟀다(아래 덧붙임).
+
+### 덧붙임(2026-12-31, [#1992](https://github.com/dj258255/jangseung/issues/1992)): 실제 컨테이너와 여러 실행기에서 돌려 고친 것
+- **돌린 것**: `busybox:1.37` 컨테이너(가짜 실행기), `node:24-bookworm-slim` 컨테이너에서 진짜 게이트와 Jest 30.5.2(`fails_before`와 `passes_before` 알림을 한 번씩, 26.6초), 로컬 `sh`에서 진짜 Jest 30.5.2·pytest 9.2.0·Gradle 9.8.1·Maven 3.10.0(Surefire 3.5.4). 세션을 만드는 길(compose, 앞단)은 거치지 않았다.
+- **"확인한다"가 틀리던 것**: 변경 전에 없던 함수를 `expect(없음).toThrow()`에 넘기면 Jest는 `Error: expect(`로, Vitest는 `AssertionError`로 시작하는 글을 낸다. 견주지 못한 것이라 `unknown`(`not-assertion`)으로 센다.
+- **판단하지 못하던 것**: Surefire는 스택을 CDATA로 싸고 메시지에 예외 이름을 넣지 않아 Maven의 단언 실패가 모두 `not-assertion`이었다. pytest는 import하지 못한 파일이 하나라도 있으면 나머지도 돌리지 않아 `--continue-on-collection-errors`를 붙였다. Jest에서 `node:assert`를 쓴 실패(`assert.strictEqual(`)도 읽는다.
+- **프로세스를 남기지 않는다**: busybox `timeout`은 직접 띄운 하나만 끊고, 둘 다 `TERM`을 무시하는 시험을 끝내지 못했다. `KILL`로 끊고, 끝난 뒤에는 어떻게 끝났든 시험에 물려준 환경 변수가 있는 프로세스를 `/proc`에서 찾아 끝낸다(새 세션으로 옮긴 것 포함).
+- **상한에 복사 시간을 넣는다**: 전에는 복사가 길면 부른 쪽이 떠난 뒤에 시험이 시작됐다. 컨테이너 안에서 복사 시간을 빼고, 남은 시간이 없으면 시작하지 않는다.
+- **복사 시간**(바쁜 맥 한 대의 Colima, 부하 40 안팎): 컨테이너 안의 722MB·74,740개는 44초·54초·73초. 호스트 폴더를 붙인 자리의 51MB·5,647개는 30초·35초, 같은 것을 컨테이너 안에서 복사하면 7~12초. 붙인 자리에 큰 `node_modules`가 있으면 2분 안에 복사하지 못해 `timeout`이 될 수 있다(파일 수로 늘려 어림한 것이고 재지 않았다).
+- **남은 것**: 복사 자체는 끊지 않는다. 상한이 지나도 복사가 끝나야 복사본을 지운다. 환경 변수를 지우고 띄운 프로세스, 다른 사용자로 띄운 프로세스, `/proc`이 없는 곳의 프로세스는 찾지 못한다. `assertAll`처럼 여러 실패를 묶은 것과 pytest 픽스처 안의 단언은 `unknown`이다. JVM은 시험 파일 하나가 컴파일되지 않으면 함께 돌린 것이 모두 `unknown`이다. 실패한 선언 시험의 변경 전 실행(ADR-235)은 컨테이너 안에 상한이 없어 시간이 넘으면 프로세스가 남을 수 있고, 이번에 고치지 않았다. 실제 프로젝트에서의 오탐 비율은 아직 세지 않았다.
 
 ## ADR-373 desk에서 본 문제는 이 컴퓨터의 파일로만 남기고, 화면 글은 그린 줄이 아니라 자르기 전의 글을 가려 다시 그린다
 
