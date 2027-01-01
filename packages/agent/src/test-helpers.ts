@@ -5,6 +5,12 @@ import type { ContainerState, LogLine, Sandbox, ServiceEndpoint } from '@jangseu
 import type { LoadedProject } from '@jangseung/spec';
 import type { OpenApiDocument } from './contract-diff';
 
+/**
+ * 연결하면 늘 거절되는 127.0.0.1의 포트. 서버를 띄웠다 닫아 얻은 번호는 빈 포트라, 나란히 도는 다른 시험의 서버가 포트 0으로 받아 대신 응답한다.
+ * 1024 아래는 OS가 포트 0에 내주지 않는다. 그중 4번은 IANA가 배정하지 않았고, Chromium이 막는 포트(1, 7, 9 등은 `ERR_UNSAFE_PORT`)도 아니다.
+ */
+export const CLOSED_PORT = 4;
+
 /** 단위 테스트 전용. 서비스 하나(api)짜리 주문 프로젝트를 임시 폴더에 만든다 */
 export async function createOrdersProject(prefix: string): Promise<LoadedProject> {
   const root = await mkdtemp(path.join(tmpdir(), prefix));
