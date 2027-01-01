@@ -4,7 +4,7 @@
  * 막는 쪽/여는 쪽: 이 모듈의 거절은 모두 "넣지 않는" 쪽이다. 프롬프트에서 입력을 기다리는 것이 표지로 확인될 때만 넣는다.
  * 모르는 상태(표지가 안 왔다, 표지 순서가 어긋났다, 입력줄에 글이 있다)는 전부 거절이다.
  */
-import { Osc133Parser, type Chunk } from './osc133';
+import { Osc133Parser, type Chunk, type ClaudeAsk } from './osc133';
 
 export type ShellPhase =
   /** 표지를 한 번도 못 받았다: 셸 통합이 없거나(다른 셸·중첩 셸·rc가 덮어씀) 첫 프롬프트가 아직 안 떴다 */
@@ -110,10 +110,20 @@ export class ShellExec {
   #tail = '';
   #armed: Armed | undefined;
   #ended = false;
+  /** 답을 기다리는 claude 물음의 번호. 명령이 끝나면(Ctrl-C 포함) 지운다 */
+  #asking: string | undefined;
+  readonly #onClaude: ((ask: ClaudeAsk & { scripted: boolean }) => void) | undefined;
 
-  constructor(nonce: string | undefined, write: (data: string) => void) {
+  /** onClaude: 사람이 인자 없이 claude를 쳤다. scripted는 그 줄을 exec가 넣었다는 뜻이다 */
+  constructor(nonce: string | undefined, write: (data: string) => void, onClaude?: (ask: ClaudeAsk & { scripted: boolean }) => void) {
     this.#parser = new Osc133Parser(nonce);
     this.#write = write;
+    this.#onClaude = onClaude;
+  }
+
+  /** 이 물음의 답을 셸이 아직 기다리는가 */
+  asking(q: string): boolean {
+    return !this.#ended && this.#asking === q;
   }
 
   get phase(): ShellPhase {
@@ -147,6 +157,13 @@ export class ShellExec {
   }
 
   #on(chunk: Chunk): void {
+    if (chunk.type === 'claude') {
+      // 명령이 도는 동안에만 나오는 표지다. 프롬프트에서 온 것은 읽지 않는다
+      if (this.#phase !== 'busy') return;
+      this.#asking = chunk.q;
+      this.#onClaude?.({ q: chunk.q, jobs: chunk.jobs, cwd: chunk.cwd, scripted: this.#armed !== undefined });
+      return;
+    }
     if (chunk.type === 'text') {
       const armed = this.#armed;
       if (armed?.collecting) {
@@ -175,6 +192,7 @@ export class ShellExec {
       }
       return;
     }
+    if (chunk.kind === 'A' || chunk.kind === 'D') this.#asking = undefined;
     switch (chunk.kind) {
       case 'A':
         this.#tail = '';

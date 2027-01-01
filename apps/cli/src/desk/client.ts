@@ -376,6 +376,11 @@ export class StudioClient {
     });
   }
 
+  /** 첫 요청 없이 세션만 만든다(셸 칸에서 claude를 쳤을 때). 작업 복사본에서 일하고 샌드박스는 첫 요청 때 켜진다 */
+  createSession(projectId: string, backend: string): Promise<{ id: string }> {
+    return this.#request('POST', '/api/sessions', { projectId, backend, workspace: 'copy' });
+  }
+
   /** 세션을 멈춘다(샌드박스·터미널을 내린다. 기록과 작업 복사본은 남는다) */
   async stop(id: string): Promise<void> {
     await this.#request('DELETE', `/api/sessions/${encodeURIComponent(id)}`);

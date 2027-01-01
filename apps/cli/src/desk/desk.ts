@@ -25,6 +25,7 @@ import { PaneTerminal } from './pane';
 import { ExecServer, deskExecDir, type ExecHost, type ShellInfo } from './exec-socket';
 import { planShell } from './shell-integration';
 import { ShellExec, type ExecRequest } from './shell-exec';
+import type { ClaudeAsk } from './osc133';
 import type { DeskPlan, LaneChoice, PlansEffect, PlansState } from './plans';
 import { clipWords, needsYou, spaceItems, spaceScreen, spriteFor } from './cards';
 import { projectHere, worthOpening } from './here';
@@ -33,7 +34,7 @@ import { recordsScrollLimit, statsLoad, type RecordsLoad } from './records';
 import { gridFor, leafCount, placePanes, PRESET_GRIDS, tabBarShown, terminalSize, type GridPath, type PaneLayout } from './screen';
 import { AT_LIMIT, gatherShells, moveDivider, splitSpots, TOO_MANY_SHELLS } from './splits';
 import { CLOSE_TAB, paneScreen, TAB_NAME_WIDTH, tabBarLayout } from './tab-bar';
-import { adoptOrphanTabs, allPanes, allSlots, closeTab, currentPanes, currentTab, dropTab, emptyPanes, newTabId, openSession, placeQuietly, removeSessions, showTab, SLOT_COUNT, spaceTabs, type SavedTab, type TabsSnapshot } from './tabs';
+import { adoptOrphanTabs, allPanes, allSlots, closeTab, currentPanes, currentTab, dropTab, emptyPanes, newTabId, openSession, placeQuietly, removeSessions, replacePane, showTab, SLOT_COUNT, spaceTabs, type SavedTab, type TabsSnapshot } from './tabs';
 import { createTabsStore, mirrorOf, type DeskTabsStore } from './tabs-store';
 import { parsePatch, type DetailAction, type DetailState, type EvidenceLoad } from './session-detail';
 import { agentStatus, backendLabel, byUrgency, deskSessions, deskSpaces, endedLongAgo, gateStatus, keepOrder, sideTargets, urgencyRank } from './sidebar';
@@ -358,7 +359,7 @@ export interface DeskAppOptions {
   shellEnv?: Record<string, string | undefined>;
   /** 셸 칸의 폴더(기본은 desk를 띄운 폴더) */
   shellCwd?: string;
-  /** 되살릴 칸이 없으면 첫 칸에 지금 폴더(shellCwd)의 셸을 연다 */
+  /** 되살릴 칸이 없으면 첫 칸에 지금 폴더(shellCwd)의 셸을 연다. 새 탭과 새 칸도 셸로 시작한다 */
   firstShell?: boolean;
   /** 새 요청이 지금 폴더(shellCwd)를 먼저 본다. 원격 스튜디오면 그 컴퓨터의 폴더가 아니라서 끈다 */
   openHere?: boolean;
@@ -380,6 +381,8 @@ export interface DeskAppOptions {
 
 /** desk가 부르는 스튜디오 API(테스트에서는 가짜를 넣는다) */
 export type DeskClient = Pick<StudioClient, 'agents' | 'projects' | 'accounts' | 'rules' | 'preview' | 'start' | 'open' | 'resize' | 'input' | 'stream' | 'stop' | 'resume' | 'rename'> &
+  /** 셸 칸에서 claude를 쳤을 때 세션을 만든다. 없으면 만들 수 없다고 알린다 */
+  { createSession?: StudioClient['createSession'] } &
   /** 사용량(#889). 없으면 사용량을 묻지 않는다 */
   { limits?: StudioClient['limits'] } &
   /** 서버의 실험 기능 스위치(ADR-200). 없으면 모르는 것으로 보고 실험 화면을 숨기지 않는다 */
@@ -806,7 +809,7 @@ export class DeskApp {
       const found = [inSlot(restored.state.slots?.[restored.state.focus ?? 0]), ...(restored.state.slots ?? []).map(inSlot), listed.findIndex((item) => item.projectName === space && !endedLongAgo(item, Date.now(), kept))].find((at) => at >= 0);
       if (found !== undefined) selected = found;
     }
-    this.#state = { ...initialState(), items: ordered, selected, ...(options.experimental === false ? { experimental: false } : {}), theme, sprites: options.sprites ?? {}, ...kitty, ...prefix, ...warnings, ...restored.state, ...(open ? {} : { view: 'space' as const }) };
+    this.#state = { ...initialState(), items: ordered, selected, ...(options.experimental === false ? { experimental: false } : {}), theme, sprites: options.sprites ?? {}, ...(options.firstShell ? { shellFirst: true } : {}), ...kitty, ...prefix, ...warnings, ...restored.state, ...(open ? {} : { view: 'space' as const }) };
     if (restored.notices.length) this.#state = { ...this.#state, message: [this.#state.message, ...restored.notices].filter(Boolean).join(' / ') };
     this.#state = { ...this.#state, size: this.#size() };
     this.#shownTab = this.#state.tab;
@@ -981,7 +984,7 @@ export class DeskApp {
   #openFirstShell(): void {
     const started = this.#state.message;
     this.#state = { ...this.#state, view: undefined };
-    void this.#openShell(this.#state.focus, this.#state.tab);
+    void this.#openShell(this.#state.focus, this.#state.tab, true);
     const waiting = needsYou(this.#state, Date.now()).length;
     const message = [started, waiting ? `확인할 세션 ${waiting}개 · ${this.#state.prefixLabel ?? 'Ctrl-b'} j로 봅니다` : ''].filter(Boolean).join(' / ');
     this.#state = { ...this.#state, message: message || undefined };
@@ -1033,6 +1036,7 @@ export class DeskApp {
     if (shell.ended || !shell.pty) return { status: 'not-shell' as const, message: '그 셸은 끝났거나 아직 뜨지 않았습니다' };
     if (shell.scriptOpen !== true) return { status: 'refused' as const, reason: 'closed' as const, message: `${pane} 칸은 스크립트에 열려 있지 않습니다. 사람이 desk에서 그 칸을 골라 Ctrl-b k로 열어야 합니다. 아무것도 넣지 않았습니다` };
     if (!shell.exec) return { status: 'refused' as const, reason: 'no-integration' as const, message: '이 셸 칸은 셸 통합이 없는 셸입니다(지원: zsh, bash 4.4 이상). 아무것도 넣지 않았습니다' };
+    this.#used(pane);
     return shell.exec.run(request);
   }
 
@@ -1220,10 +1224,16 @@ export class DeskApp {
     this.#client.input(id, data).catch((error: unknown) => this.#say(`입력을 보내지 못했습니다: ${messageOf(error)}`));
   }
 
+  /** 글쇠가 간 셸은 다른 것으로 바꾸지 않는다 */
+  #used(id: string): void {
+    if (this.#state.freshShells?.includes(id)) this.#state = { ...this.#state, freshShells: this.#state.freshShells.filter((shell) => shell !== id) };
+  }
+
   #apply(effect: Effect): void {
     switch (effect.type) {
       case 'input': {
         this.#clearSelection();
+        this.#used(effect.id);
         // 안쪽 CLI가 응용 커서 키 모드면 방향키를 그 꼴로 바꾼다(밖 터미널은 늘 보통 꼴로 보낸다)
         const modes = this.#panes.get(effect.id)?.modes();
         this.#send(effect.id, modes ? toInnerKeys(effect.data, modes) : effect.data);
@@ -1231,6 +1241,7 @@ export class DeskApp {
       }
       case 'paste':
         this.#clearSelection();
+        this.#used(effect.id);
         this.#send(effect.id, pasteFor(effect, this.#panes.get(effect.id)?.modes().bracketedPaste ?? false));
         return;
       case 'reopen':
@@ -1295,7 +1306,7 @@ export class DeskApp {
         return;
       }
       case 'shell':
-        void this.#openShell(effect.slot, effect.tab);
+        void this.#openShell(effect.slot, effect.tab, effect.auto);
         return;
       case 'scriptOpen': {
         const shell = this.#shells.get(effect.id);
@@ -3332,7 +3343,7 @@ export class DeskApp {
    * 고른 칸에 그냥 셸을 연다(#873). desk가 직접 띄우는 로그인 셸이라 스튜디오와 관문을 거치지 않는다.
    * 칸 해석기·복사 모드·마우스·붙여넣기는 세션 칸과 같다
    */
-  async #openShell(slot: number, tab: string): Promise<void> {
+  async #openShell(slot: number, tab: string, auto = false): Promise<void> {
     if (this.#shells.size >= MAX_SHELLS) {
       this.#say(`셸 칸은 모든 탭을 합쳐 ${MAX_SHELLS}개까지입니다. 쓰지 않는 셸을 Ctrl-b x로 끝낸 뒤 다시 엽니다`);
       return;
@@ -3358,6 +3369,7 @@ export class DeskApp {
     const dir = this.#shellCwd;
     const entry: ShellEntry = { ended: false, dir };
     this.#shells.set(id, entry);
+    if (auto) this.#state = { ...this.#state, freshShells: [...(this.#state.freshShells ?? []).filter((shell) => this.#shells.has(shell)), id] };
     const slots = [...this.#state.slots];
     slots[slot] = id;
     this.#state = { ...this.#state, slots, message: '그냥 셸을 열었습니다. 이 칸은 검증 밖이고, desk를 나가거나 칸을 비우면 끝납니다' };
@@ -3378,7 +3390,12 @@ export class DeskApp {
         return;
       }
       entry.pty = pty;
-      if (plan.nonce) entry.exec = new ShellExec(plan.nonce, (data) => pty.write(data));
+      if (plan.nonce)
+        entry.exec = new ShellExec(
+          plan.nonce,
+          (data) => pty.write(data),
+          (ask) => void this.#claudeTyped(id, entry, ask, (kind, text) => plan.answer?.(ask.q, kind, text)),
+        );
       this.#sizes.set(id, `${size.cols}x${size.rows}`);
       pty.onData((data) => {
         entry.exec?.feed(data);
@@ -3398,6 +3415,55 @@ export class DeskApp {
       this.#notes.set(id, `셸을 띄우지 못했습니다: ${messageOf(error)}`);
     }
     this.#scheduleRender();
+  }
+
+  /**
+   * 셸 칸에서 인자 없이 claude를 쳤다(ADR-379). 그 폴더가 등록한 프로젝트면 칸을 검증 있는 세션으로 바꾸고, 아니면 평소의 claude를 켜게 한다.
+   * 등록했는지 모르거나 세션을 열지 못하면 까닭만 말한다. 검사 없는 claude로 바꾸지 않는다
+   */
+  async #claudeTyped(id: string, entry: ShellEntry, ask: ClaudeAsk & { scripted: boolean }, answer: (kind: 'plain' | 'refuse', text: string) => void): Promise<void> {
+    const prefix = this.#state.prefixLabel ?? 'Ctrl-b';
+    let opening: string | undefined;
+    const refuse = (why: string, left?: string) => {
+      answer('refuse', `${why} 검사 없이 켜려면 command claude`);
+      // 여는 중이라고 적어 둔 줄을 거둔다
+      if (opening && this.#state.message === opening) this.#state = { ...this.#state, message: left };
+      this.#scheduleRender();
+    };
+    try {
+      entry.dir = ask.cwd;
+      if (!this.#openHere) return answer('plain', '검사 없이 켭니다. 이 desk는 다른 컴퓨터의 스튜디오에 붙어 있습니다');
+      const project = projectHere(ask.cwd, await this.#client.projects());
+      if (!project) return answer('plain', `검사 없이 켭니다. ${worthOpening(ask.cwd, this.#shellEnv.HOME) ? `이 폴더에 검사를 붙이려면 ${prefix} n` : '프로젝트 폴더에서 치면 검사를 붙일 수 있습니다'}`);
+      if (project.error) return refuse(`프로젝트 설정을 읽지 못해 세션을 열지 못했습니다: ${project.error}`);
+      if (ask.scripted) return refuse('스크립트가 친 claude로는 세션을 열지 않습니다. jangseung new를 씁니다.');
+      if (ask.jobs > 0) return refuse(`이 셸에서 도는 작업 ${ask.jobs}개가 끝나게 되어 세션으로 바꾸지 않았습니다. ${prefix} c로 연 셸에서 칩니다.`);
+      if (this.#dockerReady && !(await this.#dockerReady())) return refuse('Docker가 꺼져 있어 세션을 열지 못했습니다. 켠 뒤 다시 칩니다.');
+      if (!this.#client.createSession) return refuse('이 스튜디오에서는 세션을 만들 수 없습니다.');
+      if (!entry.exec?.asking(ask.q)) return;
+      opening = `${project.name} 세션을 여는 중입니다 · Ctrl-c로 그만둡니다`;
+      this.#say(opening);
+      const session = await this.#client.createSession(project.id, 'claude-code');
+      void this.#poll();
+      const [cols, rows] = (this.#sizes.get(id) ?? '80x24').split('x').map(Number);
+      try {
+        // 칸을 바꾸기 전에 연다. 열지 못하면 셸이 그대로 남아 까닭을 보인다
+        await this.#client.open(session.id, cols!, rows!);
+      } catch (error) {
+        return refuse(`세션의 터미널을 열지 못했습니다: ${messageOf(error)}`, '만든 세션은 사이드바에 있습니다');
+      }
+      // 기다리다 Ctrl-C를 눌렀거나 칸을 비웠으면 그 자리를 빼앗지 않는다
+      if (this.#restored || this.#shells.get(id) !== entry || !entry.exec.asking(ask.q)) {
+        this.#say('칸은 그대로 두었습니다. 만든 세션은 사이드바에 있습니다');
+        return;
+      }
+      this.#state = { ...replacePane(this.#state, id, session.id, project.name), message: `검사 있는 세션 · 원본이 아닌 복사본에서 일함 · 결과는 ${prefix} i 올리기(PR)` };
+      this.#slotsChanged();
+      this.#saveLayout();
+      this.#scheduleRender();
+    } catch (error) {
+      refuse(`세션을 열지 못했습니다: ${messageOf(error)}`);
+    }
   }
 
   /** 셸 칸 비우기: 끝난 셸은 바로 비우고, 살아 있는 셸은 한 번 묻는다(셸에서 돌던 빌드·서버도 끝난다) */
@@ -3865,6 +3931,8 @@ export class DeskApp {
 
   /** 새 요청을 연다. projectId를 주면 그 프로젝트를 골라 요청 쓰기로 바로 간다(폴더를 등록한 뒤, #916) */
   async #openPrompt(projectId?: string, note?: string, here = this.#openHere && this.#outsideSession()): Promise<void> {
+    // 셸에서 cd한 뒤 claude를 쳤으면 그 폴더다
+    const folder = this.#shells.get(this.#state.slots[this.#state.focus] ?? '')?.dir ?? this.#shellCwd;
     try {
       const [projects, rules, accounts] = await Promise.all([
         this.#client.projects(),
@@ -3882,10 +3950,10 @@ export class DeskApp {
         this.#state.selected,
       );
       const choices = listed.projects;
-      const local = here && projectId === undefined ? projectHere(this.#shellCwd, choices) : undefined;
-      if (here && projectId === undefined && !local && worthOpening(this.#shellCwd, this.#shellEnv.HOME)) {
+      const local = here && projectId === undefined ? projectHere(folder, choices) : undefined;
+      if (here && projectId === undefined && !local && worthOpening(folder, this.#shellEnv.HOME)) {
         const effects: Effect[] = [];
-        this.#state = { ...openFolderScreen(this.#state, effects, 'prompt', undefined, this.#shellCwd), message: note };
+        this.#state = { ...openFolderScreen(this.#state, effects, 'prompt', undefined, folder), message: note };
         for (const effect of effects) this.#apply(effect);
         this.#scheduleRender();
         return;

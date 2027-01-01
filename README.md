@@ -173,10 +173,11 @@ legend line ctrl "운영 전"
 ```bash
 brew install --cask ai-workkit/jangseung/jangseung   # macOS 13 이상
 cd <내 프로젝트>
-jangseung
+jangseung    # 그 폴더의 터미널이 열린다
+claude       # 등록한 폴더면 검사가 붙은 세션으로 바뀐다
 ```
 
-그 폴더의 터미널이 바로 열립니다. AI에게 맡기려면 `Ctrl-b n`을 누르고 요청을 씁니다. 처음 쓰는 폴더면 만들 파일을 먼저 보이고, `y`를 눌러야 등록합니다.
+처음 쓰는 폴더는 `Ctrl-b n`으로 등록합니다. 만들 파일을 먼저 보이고 `y`를 눌러야 등록하며, 등록하기 전의 `claude`는 검사 없이 켜집니다.
 AI 작업에는 Docker(Docker Desktop 또는 Colima)와 로그인된 Claude Code CLI가 필요합니다. 나가기는 `Ctrl-b q`, 모든 키는 `Ctrl-b ?`, 뒤에서 도는 서버 끄기는 `jangseung stop`입니다.
 소스에서 실행하기, 업데이트, 스크립트로 쓰기는 [시작하기](docs/getting-started.md)에 있습니다.
 

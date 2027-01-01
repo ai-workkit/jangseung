@@ -19,6 +19,11 @@ export function isShellId(id: string | undefined): id is string {
   return id?.startsWith(SHELL_ID) === true;
 }
 
+/** 이 칸을 다른 것으로 바꿔도 되지 않는가. desk가 열어 두기만 하고 아무 글쇠도 가지 않은 셸은 비워도 잃을 것이 없다 */
+function heldByShell(state: DeskState, id: string | undefined): boolean {
+  return isShellId(id) && !state.freshShells?.includes(id);
+}
+
 export const MAX_TABS_PER_SPACE = 12;
 export const MAX_TAB_NAME = 64;
 
@@ -233,7 +238,7 @@ function leafSlot(panes: TabPanes, id: string): number {
 }
 
 function free(state: DeskState): number {
-  const notShell = (at: number) => at < state.layout && !isShellId(state.slots[at]);
+  const notShell = (at: number) => at < state.layout && !heldByShell(state, state.slots[at]);
   const empty = state.slots.findIndex((id, at) => at < state.layout && id === undefined);
   if (empty >= 0) return empty;
   if (notShell(state.focus)) return state.focus;
@@ -274,9 +279,9 @@ export function openSession(state: DeskState, id: string, options: { how: OpenHo
       const empty = base.zoom || base.slots[base.focus] === undefined ? -1 : base.slots.findIndex((value, at) => value === undefined && at < base.layout);
       if (empty >= 0) slot = empty;
     }
-    if (isShellId(base.slots[slot])) {
+    if (heldByShell(base, base.slots[slot])) {
       if (options.how !== 'non-shell') return { state, result: 'shell-taken' };
-      slot = base.slots.findIndex((value, at) => at < base.layout && !isShellId(value));
+      slot = base.slots.findIndex((value, at) => at < base.layout && !heldByShell(base, value));
       if (slot < 0) return { state, result: 'full' };
     }
     return { state: put(base, slot, id), result: 'opened' };
@@ -290,6 +295,15 @@ export function openSession(state: DeskState, id: string, options: { how: OpenHo
   const made = createTab(state, space);
   if ('error' in made) return { state, result: 'full' };
   return { state: put(showTab(made.state, made.id), 0, id), result: 'opened' };
+}
+
+/** 칸에 든 것을 그 자리에서 바꾼다(셸 칸이 세션이 될 때). 어느 탭에 있든 화면은 옮기지 않는다. space는 그 탭의 스페이스가 비어 있을 때만 쓴다 */
+export function replacePane(state: DeskState, from: string, to: string, space: string): DeskState {
+  const found = allPanes(state).find(({ panes }) => leafSlot(panes, from) >= 0);
+  if (!found) return state;
+  const swap = (slots: ReadonlyArray<string | undefined>) => slots.map((id) => (id === from ? to : id));
+  const named = found.tab.space === '' ? { tabs: state.tabs.map((tab) => (tab.id === found.tab.id ? { ...tab, space } : tab)), lastTab: remember(state.lastTab, space, found.tab.id) } : {};
+  return { ...state, ...named, slots: swap(state.slots), parked: state.parked.map((entry) => ({ id: entry.id, panes: { ...entry.panes, slots: swap(entry.panes.slots) } })) };
 }
 
 /** 앞글쇠 O: 고른 세션을 다른 탭에서 빼 지금 탭에 가져온다 */

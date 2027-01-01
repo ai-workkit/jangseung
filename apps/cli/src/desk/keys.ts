@@ -233,6 +233,10 @@ export interface DeskState {
   /** 설정한 앞글쇠(없으면 Ctrl-b)와 화면에 보일 이름(#874) */
   prefixKey?: string;
   prefixLabel?: string;
+  /** 새 탭과 새 칸을 셸로 시작한다(desk가 켠다) */
+  shellFirst?: boolean;
+  /** desk가 저절로 연 뒤 아무 글쇠도 가지 않은 셸(첫 화면, 새 탭, 새 칸) */
+  freshShells?: readonly string[];
   /** 본문에 칸 대신 스페이스 화면(고른 세션이 든 스페이스의 카드, #887)이나 사용량 화면(계정 카드, #889)을 보인다 */
   view?: 'space' | 'usage';
   /** 사용량 화면을 닫으면 돌아갈 화면(연 곳) */
@@ -306,7 +310,8 @@ export type Effect =
   /** confirmed: 셸 칸이 남은 채 나가도 된다고 답했다 */
   | { type: 'quit'; confirmed?: boolean }
   /** 고른 칸에 그냥 셸 칸을 연다(#873) */
-  | { type: 'shell'; slot: number; tab: string }
+  /** auto: 사람이 셸을 고른 것이 아니라 새 탭·새 칸이라 연다 */
+  | { type: 'shell'; slot: number; tab: string; auto?: true }
   /** 고른 셸 칸을 스크립트(jangseung exec)에 열고 닫는다. 사람의 키로만 만들어진다 */
   | { type: 'scriptOpen'; slot: number; id: string }
   | { type: 'prompt' }
@@ -990,6 +995,7 @@ function commandKey(start: DeskState, key: string, effects: Effect[]): DeskState
     const made = createTab(state, currentTab(state).space);
     if ('error' in made) return { ...done, message: made.error };
     effects.push({ type: 'layout' });
+    if (state.shellFirst) effects.push({ type: 'shell', slot: 0, tab: made.id, auto: true });
     return showTab({ ...made.state, prefix: false, browsing: false, message: done.message }, made.id);
   }
   if (key === '\t' || key === SHIFT_TAB || key === '<' || key === '>') {
@@ -1028,6 +1034,8 @@ function commandKey(start: DeskState, key: string, effects: Effect[]): DeskState
     const split = splitPane(done, key === '|' ? 'row' : 'col');
     if ('error' in split) return { ...done, message: narrowNow(state) ? `${NARROW} 보이는 중이라 나누지 않았습니다` : split.error };
     effects.push({ type: 'layout' });
+    // 가려 둔 셸이 새 칸에 나왔으면 그것을 쓴다
+    if (state.shellFirst && split.state.slots[split.state.focus] === undefined) effects.push({ type: 'shell', slot: split.state.focus, tab: state.tab, auto: true });
     return split.state;
   }
   if (key === 'R') {
@@ -1163,7 +1171,8 @@ function commandKey(start: DeskState, key: string, effects: Effect[]): DeskState
     return done;
   }
   if (key === 'c') {
-    if (isShellId(state.slots[state.focus])) return { ...done, message: SHELL_TAKEN };
+    // 셸 칸에서 누르면 새 탭의 셸이다
+    if (isShellId(state.slots[state.focus])) return state.shellFirst ? commandKey(state, 'T', effects) : { ...done, message: SHELL_TAKEN };
     effects.push({ type: 'shell', slot: state.focus, tab: state.tab });
     return done;
   }

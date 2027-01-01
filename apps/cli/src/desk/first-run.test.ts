@@ -1,7 +1,7 @@
 /**
  * 처음 켰을 때: 지금 폴더의 셸이 바로 열리고, 아래 줄은 할 일 셋만 보이며, 새 요청은 지금 폴더부터 본다
  */
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -51,6 +51,7 @@ class FakeClient implements DeskClient {
     return { items: this.items };
   }
   async projects() {
+    if (this.failProjects) throw new Error('스튜디오에 닿지 못했습니다');
     return this.projectList;
   }
   async accounts() {
@@ -62,10 +63,20 @@ class FakeClient implements DeskClient {
   async preview() {
     return { backend: 'claude-code', rule: 'default' as const, matched: '' };
   }
+  created: string[] = [];
+  failOpen: string | undefined;
+  failProjects = false;
+  async createSession(projectId: string, backend: string) {
+    this.created.push(`${projectId} ${backend}`);
+    this.items.push(item('made', { projectName: '내 앱' }));
+    return { id: 'made' };
+  }
   async start(): Promise<never> {
     throw new Error('쓰지 않는다');
   }
-  async open() {}
+  async open(_id: string) {
+    if (this.failOpen) throw new Error(this.failOpen);
+  }
   async resize() {}
   async input() {}
   async stop() {}
@@ -243,5 +254,172 @@ describe('지금 폴더의 프로젝트 찾기', () => {
     expect(worthOpening(root, home)).toBe(false);
     expect(worthOpening('/', undefined)).toBe(false);
     expect(worthOpening(here, home)).toBe(true);
+  });
+});
+
+describe('셸 칸에서 claude', () => {
+  const Q = '0123456789abcdef01234567';
+  // 진짜 셸이 표지를 내는지는 shell-integration.real.test.ts가 본다. 여기서는 그 표지를 받은 desk를 본다
+  async function withShell(options: DeskAppOptions = {}) {
+    let data: (text: string) => void = () => {};
+    let aid = '';
+    let dir = '';
+    let killed = 0;
+    const ctx = setup([], {
+      shellEnv: { SHELL: '/bin/zsh', HOME: home, PATH: '/usr/bin' },
+      dockerReady: async () => true,
+      spawnShell: async (_file, _args, spawned) => {
+        if (!aid) [aid, dir] = [spawned.env.JANGSEUNG_AID!, spawned.env.ZDOTDIR!];
+        return { write() {}, resize() {}, kill: () => (killed += 1), onData: (listener: typeof data) => (data = listener), onExit() {}, pause() {}, resume() {} } as never;
+      },
+      ...options,
+    });
+    await tick();
+    const mark = (body: string, sign = aid) => data(`\x1b]133;${body};aid=${sign}\x07`);
+    const type = async (cwd = here, jobs = 0, sign = aid) => {
+      for (const kind of ['A', 'B', 'C']) mark(kind);
+      mark(`claude;${Q};${jobs};${Buffer.from(cwd).toString('hex')}`, sign);
+      await tick();
+    };
+    const answer = () => {
+      const file = readdirSync(dir).find((name) => name === `answer-${Q}`);
+      return file ? readFileSync(path.join(dir, file), 'utf8').split('\n').slice(0, 2) : undefined;
+    };
+    return { ...ctx, mark, type, answer, killed: () => killed };
+  }
+  const registered = (client: FakeClient) => (client.projectList = [{ id: 'my-app', name: '내 앱', folder: here }]);
+
+  it('등록한 프로젝트 안이면 칸이 검증 있는 세션으로 바뀌고, 어디서 일하고 결과를 어떻게 받는지 80칸 안에 보인다', async () => {
+    const ctx = await withShell();
+    registered(ctx.client);
+    const inner = path.join(here, 'src');
+    mkdirSync(inner);
+    await ctx.type(inner);
+    expect(ctx.client.created).toEqual(['my-app claude-code']);
+    expect(ctx.app.state.slots[0]).toBe('made');
+    expect(ctx.killed()).toBe(1);
+    expect(ctx.io.text).not.toContain('셸 · 검증 밖');
+    expect(ctx.io.hint).toBe(' 검사 있는 세션 · 원본이 아닌 복사본에서 일함 · 결과는 Ctrl-b i 올리기(PR)');
+  });
+
+  it('등록하지 않은 폴더면 평소의 claude를 켜게 하고 그 폴더를 붙이는 법을 알린다', async () => {
+    const ctx = await withShell();
+    const other = path.join(home, 'other');
+    mkdirSync(other);
+    await ctx.type(other);
+    expect(ctx.answer()).toEqual(['plain', '검사 없이 켭니다. 이 폴더에 검사를 붙이려면 Ctrl-b n']);
+    expect(ctx.client.created).toEqual([]);
+    expect(ctx.app.state.slots[0]).toMatch(/^shell:/);
+    // 이어서 누른 Ctrl-b n은 desk를 켠 폴더가 아니라 claude를 친 폴더를 본다
+    ctx.io.type('\x02n');
+    await tick();
+    expect(ctx.client.calls).toContain(`propose ${other}`);
+  });
+
+  it('세션을 열지 못하면 까닭을 말하고 검사 없는 claude로 바꾸지 않는다', async () => {
+    const cases: Array<[string, (client: FakeClient) => void, DeskAppOptions, number]> = [
+      ['스튜디오에 닿지 못했습니다', (client) => (client.failProjects = true), {}, 0],
+      ['Docker가 꺼져 있어', () => {}, { dockerReady: async () => false }, 0],
+      ['CLI가 없습니다', (client) => (client.failOpen = 'CLI가 없습니다'), {}, 0],
+      ['도는 작업 1개', () => {}, {}, 1],
+      ['설정이 틀렸습니다', (client) => (client.projectList = [{ id: 'my-app', name: '내 앱', folder: here, error: '설정이 틀렸습니다' } as never]), {}, 0],
+    ];
+    for (const [why, prepare, options, jobs] of cases) {
+      const ctx = await withShell(options);
+      registered(ctx.client);
+      prepare(ctx.client);
+      await ctx.type(here, jobs);
+      const [kind, text] = ctx.answer()!;
+      expect([why, kind]).toEqual([why, 'refuse']);
+      expect(text).toContain(why);
+      expect(text).toContain('command claude');
+      expect(ctx.io.hint).not.toContain('여는 중');
+      expect(ctx.app.state.slots[0]).toMatch(/^shell:/);
+      expect(ctx.killed()).toBe(0);
+    }
+  });
+
+  it('표식이 틀린 표지나 프롬프트에서 온 표지는 아무것도 하지 않는다', async () => {
+    const ctx = await withShell();
+    registered(ctx.client);
+    await ctx.type(here, 0, 'f'.repeat(32));
+    ctx.mark('D;0');
+    ctx.mark('A');
+    ctx.mark('B');
+    ctx.mark(`claude;${Q};0;${Buffer.from(here).toString('hex')}`);
+    await tick();
+    expect(ctx.client.created).toEqual([]);
+    expect(ctx.answer()).toBeUndefined();
+  });
+
+  it('여는 동안 Ctrl-C로 그만두면 칸을 빼앗지 않는다', async () => {
+    const ctx = await withShell();
+    registered(ctx.client);
+    let opened: () => void = () => {};
+    ctx.client.open = () => new Promise<void>((resolve) => (opened = resolve));
+    await ctx.type();
+    expect(ctx.client.created).toHaveLength(1);
+    ctx.mark('D;130');
+    ctx.mark('A');
+    opened();
+    await tick();
+    expect(ctx.app.state.slots[0]).toMatch(/^shell:/);
+    expect(ctx.io.hint).toContain('만든 세션은 사이드바에 있습니다');
+  });
+
+  it('다른 탭을 보는 동안 열리면 화면은 그대로 두고 그 탭의 칸만 바뀐다', async () => {
+    const ctx = await withShell();
+    registered(ctx.client);
+    let opened: () => void = () => {};
+    ctx.client.open = () => new Promise<void>((resolve) => (opened = resolve));
+    await ctx.type();
+    ctx.io.type('\x02T');
+    await tick();
+    const tab = ctx.app.state.tab;
+    opened();
+    await tick();
+    expect(ctx.app.state.tab).toBe(tab);
+    expect(ctx.app.state.parked[0]!.panes.slots[0]).toBe('made');
+  });
+
+  it('다른 컴퓨터의 스튜디오에 붙었으면 이 폴더로 세션을 만들지 않는다', async () => {
+    const ctx = await withShell({ openHere: false });
+    registered(ctx.client);
+    await ctx.type();
+    expect(ctx.answer()![0]).toBe('plain');
+    expect(ctx.client.created).toEqual([]);
+  });
+});
+
+describe('새 탭과 새 칸', () => {
+  it('셸로 시작하고, 셸 칸에서 c는 새 탭의 셸이다', async () => {
+    const ctx = setup([], {}, new FakeIo(160, 50));
+    await tick();
+    ctx.io.type('\x02|');
+    await tick();
+    expect(ctx.app.state.slots.slice(0, 2)).toEqual(['shell:1', 'shell:2']);
+    ctx.io.type('\x02T');
+    await tick();
+    expect(ctx.app.state.slots[0]).toBe('shell:3');
+    ctx.io.type('\x02c');
+    await tick();
+    expect(ctx.app.state.tabs).toHaveLength(3);
+    expect(ctx.app.state.slots[0]).toBe('shell:4');
+  });
+
+  it('저절로 열린 셸은 글쇠가 가기 전까지만 세션에 자리를 내준다', async () => {
+    const ctx = setup([item('a')]);
+    await tick();
+    expect(ctx.app.state.slots[0]).toBe('shell:1');
+    ctx.io.type('\x02\r');
+    await tick();
+    expect(ctx.app.state.slots[0]).toBe('a');
+
+    const typed = setup([item('a')]);
+    await tick();
+    typed.io.type('ls');
+    typed.io.type('\x02\r');
+    await tick();
+    expect(typed.app.state.slots[0]).toBe('shell:1');
   });
 });
