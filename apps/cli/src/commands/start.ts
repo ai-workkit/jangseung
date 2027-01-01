@@ -4,7 +4,7 @@
  */
 import { desk, type DeskOptions } from '../desk/desk';
 import { studioSocketPath } from '../studio-socket';
-import { createLaunchDeps, HEALTH_PATH, runLaunch, SOCKET_ORIGIN, studioOrigin, type LaunchMode, type LaunchOptions, type ProbeResult } from './launch';
+import { createLaunchDeps, HEALTH_PATH, isBStudioHealth, runLaunch, SOCKET_ORIGIN, studioOrigin, type LaunchMode, type LaunchOptions, type ProbeResult } from './launch';
 
 /**
  * 새로 띄우는 서버에 채울 환경. desk의 칸은 세션 터미널이라 개인 PC 모드가 필요하다(이 컴퓨터 방식은 지원 경로라 실험 기능 없이 열린다, ADR-200).
@@ -71,7 +71,8 @@ export async function runStudio(options: StudioOptions, deps: StudioDeps): Promi
   if (code !== 0) return code;
 
   // 떠 있던 서버를 재사용했으면 세션 터미널이 꺼진 채일 수 있다. 그러면 desk의 칸이 열리지 않으니 먼저 알린다
-  if (terminalOff(await (port === undefined ? deps.probe(`${SOCKET_ORIGIN}${HEALTH_PATH}`, deps.socket) : deps.probe(`${studioOrigin(port)}${HEALTH_PATH}`)))) {
+  const health = () => (port === undefined ? deps.probe(`${SOCKET_ORIGIN}${HEALTH_PATH}`, deps.socket) : deps.probe(`${studioOrigin(port)}${HEALTH_PATH}`));
+  if (terminalOff(await health())) {
     console.error('떠 있는 스튜디오는 세션 터미널을 쓸 수 없게 떠 있습니다(개인 PC 모드가 아니거나, 컨테이너 방식인데 실험 기능이 꺼짐).');
     console.error('jangseung stop으로 끈 뒤 jangseung을 다시 실행하세요.');
     return 1;
@@ -82,7 +83,8 @@ export async function runStudio(options: StudioOptions, deps: StudioDeps): Promi
     ...(options.notify === undefined ? {} : { notify: options.notify }),
     ...(options.mouse === undefined ? {} : { mouse: options.mouse }),
   });
-  console.log('스튜디오는 뒤에서 계속 돕니다. 다시 열기: jangseung · 끄기: jangseung stop');
+  // desk를 연 사이 다른 터미널에서 껐을 수 있다
+  console.log(isBStudioHealth((await health()).body) ? '스튜디오는 뒤에서 계속 돕니다. 다시 열기: jangseung · 끄기: jangseung stop' : '스튜디오가 꺼져 있습니다. 켭니다: jangseung');
   return deskCode;
 }
 

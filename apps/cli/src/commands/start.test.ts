@@ -69,8 +69,21 @@ describe('pnpm studio(인자 없이): 서버는 화면 없이 뒤에서, 바로 
       return { reachable: true, status: 200, body: '{"app":"b-studio","terminal":true}' };
     };
     expect(await runStudio({ mode: 'local' }, h.deps)).toBe(0);
-    expect(asked).toEqual([['http://localhost/api/health', '/run/jangseung.sock']]);
+    // desk를 열기 전과 나간 뒤에 한 번씩 묻는다
+    expect(asked).toEqual([
+      ['http://localhost/api/health', '/run/jangseung.sock'],
+      ['http://localhost/api/health', '/run/jangseung.sock'],
+    ]);
     expect(h.desks).toEqual([{}]);
+  });
+
+  it('desk를 연 사이 스튜디오가 꺼졌으면 뒤에서 돈다고 말하지 않는다', async () => {
+    const h = harness();
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const probe = h.deps.probe;
+    h.deps.probe = async (...args) => (h.desks.length === 0 ? probe(...args) : { reachable: false, status: 0, body: '' });
+    expect(await runStudio({ mode: 'local' }, h.deps)).toBe(0);
+    expect(log.mock.calls.flat()).toEqual(['스튜디오가 꺼져 있습니다. 켭니다: jangseung']);
   });
 
   it('세션 터미널을 켜고(실험 기능) Codex도 고를 수 있게 서버 환경을 채운다', async () => {
