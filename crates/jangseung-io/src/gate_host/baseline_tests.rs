@@ -157,7 +157,7 @@ async fn 표시를_받고_0이_아닌_코드로_끝나면_변경_전에도_실�
     let (service, command, input) = &runs[0];
     assert_eq!(service, "api");
     assert_eq!(command.iter().map(String::as_str).collect::<Vec<_>>(), vec!["sh", "-c", BASELINE_SCRIPT, "sh", "npm", "test"]);
-    assert_eq!(input, "W - YXBpL2EucHk= cHJpbnQoMCkK\n");
+    assert_eq!(input, "L 540\nW - YXBpL2EucHk= cHJpbnQoMCkK\n");
 }
 
 /// 컨테이너가 붙은 모양(`locate`의 답)에 따라 만든 명령과 입력
@@ -179,7 +179,7 @@ async fn 서비스_폴더만_붙은_컨테이너는_서비스_안의_경로로_�
     assert_eq!(lock(&fx.locates).as_slice(), [["sh", "-c", LOCATE_SCRIPT, "sh", "api/", "api/a.py", "docs/x.md"].map(str::to_owned).to_vec()]);
     let (_, command, input) = &lock(&fx.runs)[0];
     assert_eq!(command.iter().map(String::as_str).collect::<Vec<_>>(), vec!["sh", "-c", BASELINE_SCRIPT, "sh", "npm", "test"]);
-    assert_eq!(input, &baseline_input(&[old("a.py")]));
+    assert_eq!(input, &format!("L 540\n{}", baseline_input(&[old("a.py")])));
 }
 
 #[tokio::test]
@@ -190,7 +190,7 @@ async fn 프로젝트_루트를_붙인_컨테이너는_루트를_복사해_서�
     let (_, command, input) = &lock(&fx.runs)[0];
     let script = format!("cd /workspace || exit 70\n{BASELINE_SCRIPT}");
     assert_eq!(command.iter().map(String::as_str).collect::<Vec<_>>(), vec!["sh", "-c", script.as_str(), "sh", "sh", "-c", ENTER_SCRIPT, "sh", "api", "npm", "test"]);
-    assert_eq!(input, &baseline_input(&files));
+    assert_eq!(input, &format!("L 540\n{}", baseline_input(&files)));
 }
 
 #[tokio::test]
@@ -228,6 +228,19 @@ async fn 종료_코드_126_127_없음은_모름이다() {
     }
     for code in [1, 2, 125, 128, 137, 143, 255, -1] {
         assert_eq!(label_for(one_file(), marked(Some(code))).await.0, label(None, "before"), "{code}");
+    }
+}
+
+#[tokio::test]
+async fn 컨테이너_안의_시간_상한에_닿으면_표시가_있든_없든_시간_초과로_모름이다() {
+    for run in [marked(Some(124)), ran(Some(124), "")] {
+        assert_eq!(label_for(one_file(), run).await.0, unknown("timeout"));
+    }
+    // 부른 쪽의 상한보다 짧고, 1초보다 짧아지지 않는다
+    for (ms, line) in [(600_000.0, "L 540\n"), (10_000.0, "L 9\n"), (1_999.0, "L 1\n"), (500.0, "L 1\n")] {
+        let w = world(Fx::with(one_file(), marked(Some(1))), ms).await;
+        ask(&w.host.hook_run(), ASK).await;
+        assert!(lock(&w.fx.runs)[0].2.starts_with(line), "{ms}");
     }
 }
 

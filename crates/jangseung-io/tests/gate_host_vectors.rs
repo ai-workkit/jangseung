@@ -46,6 +46,8 @@ struct Replay {
     /// 변경 전 기준(H6c-2b): 사례의 재료 명세(없으면 효과를 꽂지 않은 것과 같다)와 부른 `{service, command, input}` 기록
     baseline: Option<Value>,
     baseline_calls: Mutex<Vec<Value>>,
+    /// 시험의 시간 상한을 줄인 사례인지
+    short_timeout: bool,
     /// 자동 화면 확인(H6c-3b): 프로젝트 폴더. 폴더·파일 효과는 이 임시 폴더를 읽는다(경로의 중간 조각이 링크이면 `Err`)
     root: std::path::PathBuf,
     /// 화면 확인(H6c-3a): 브라우저 러너를 부른 기록과 스크린샷 저장을 부른 기록
@@ -197,6 +199,8 @@ impl GateEffects for Replay {
     fn exec_with_input(&self, service: String, command: Vec<String>, input: String) -> SandboxFuture<ExecOutput> {
         // 스크립트 원문은 Rust 상수와 같을 때만 `<SCRIPT>`로 줄여 적는다(TS 생성기도 같다). 원문 자체는 `const` 사례가 견준다
         let shown: Vec<String> = command.iter().enumerate().map(|(index, part)| if index == 2 && part == BASELINE_SCRIPT { "<SCRIPT>".to_owned() } else { part.clone() }).collect();
+        // 시간을 줄인 사례는 TS가 타이머만 줄이고 상한 값은 상수 그대로 넘긴다. Rust는 줄인 옵션으로 상한을 만드니 그 줄만 TS 값으로 바꿔 적는다
+        let input = if self.short_timeout { input.replacen("L 1\n", "L 540\n", 1) } else { input };
         self.baseline_calls.lock().unwrap().push(json!({ "service": service, "command": shown, "input": describe_input(&input) }));
         let entry = self.script.get("baselineExec").cloned().unwrap_or_else(|| json!({}));
         let result = if entry.get("error").is_some() {
@@ -544,7 +548,7 @@ async fn build(case: &Value) -> Built {
         // TS는 읽는 곳이 없으면 검사를 건너뛴다. 이 엔진은 건너뛰지 않으므로 벡터에서는 "변경 없음"을 읽은 것으로 답한다
         (None, None) => Ok(Vec::new()),
     };
-    let replay = Arc::new(Replay { events: Mutex::new(Vec::new()), changes, script: case.get("sandbox").cloned().unwrap_or_else(|| json!({})), exec_calls: Mutex::new(Vec::new()), http_index: AtomicUsize::new(0), http_calls: Mutex::new(Vec::new()), baseline: case.get("baseline").cloned(), baseline_calls: Mutex::new(Vec::new()), root: root.clone(), browser_calls: Mutex::new(Vec::new()), save_calls: Mutex::new(Vec::new()), load_calls: Mutex::new(Vec::new()) });
+    let replay = Arc::new(Replay { events: Mutex::new(Vec::new()), changes, script: case.get("sandbox").cloned().unwrap_or_else(|| json!({})), exec_calls: Mutex::new(Vec::new()), http_index: AtomicUsize::new(0), http_calls: Mutex::new(Vec::new()), baseline: case.get("baseline").cloned(), baseline_calls: Mutex::new(Vec::new()), short_timeout: case.get("shortTimeoutMs").is_some(), root: root.clone(), browser_calls: Mutex::new(Vec::new()), save_calls: Mutex::new(Vec::new()), load_calls: Mutex::new(Vec::new()) });
     let signals = GateSignals::default();
     let trace = Arc::new(Mutex::new(Vec::new()));
     let host = GateHost::new(gate.clone(), replay.clone(), GateHostOptions { retry_delay_ms: 1.0, signals: signals.clone(), trace: Some(trace.clone()), test_timeout_ms: case.get("shortTimeoutMs").and_then(Value::as_f64).unwrap_or(GateHostOptions::default().test_timeout_ms), ..GateHostOptions::default() });
@@ -672,7 +676,7 @@ async fn e2e는_TS와_같은_콜백_열과_결과를_낸다() {
         assert_eq!(Value::Array(load_calls), case["loadCalls"], "{name}: 부하 러너 호출");
         count += 1;
     }
-    assert_eq!(count, 193, "e2e 사례 수");
+    assert_eq!(count, 195, "e2e 사례 수");
 }
 
 #[tokio::test]
@@ -746,5 +750,5 @@ fn 표준_입력_꼴은_TS와_같다() {
     let case = cases.iter().find(|case| case["name"] == "e2e-baseline-before").unwrap();
     let input = case["baselineCalls"][0]["input"].as_str().unwrap();
     let b64 = |text: &str| base64::engine::general_purpose::STANDARD.encode(text);
-    assert_eq!(input, format!("W - {} {}\nD - {} \nW x {} {}\n", b64("api/a.py"), b64("print(0)\n"), b64("api/new.py"), b64("api/run.sh"), b64("#!/bin/sh\n")));
+    assert_eq!(input, format!("L 540\nW - {} {}\nD - {} \nW x {} {}\n", b64("api/a.py"), b64("print(0)\n"), b64("api/new.py"), b64("api/run.sh"), b64("#!/bin/sh\n")));
 }

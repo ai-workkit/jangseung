@@ -4,7 +4,7 @@
 //! 그래도 열린 쪽으로 틀리지 않게 쓴다: `before`("변경 전에도 실패")는 아래 셋을 **모두** 만족할 때뿐이고, 나머지는 모두 `unknown`이다.
 //! 1. 표준 출력이 정확히 `BASELINE_READY_MARK\n`로 시작한다(스크립트가 변경 전 나무를 다 만들고 시험을 시작하기 직전에 찍는다. 없으면 시험이 돈 것이 아니다)
 //! 2. 종료 코드가 수이고 0이 아니다(0이면 `now`, 코드가 없으면 `unknown`)
-//! 3. 종료 코드가 126·127이 아니다(셸이 명령을 찾지 못했거나 실행하지 못한 것: 변경 전에 그 시험 파일이 없었을 수 있다)
+//! 3. 종료 코드가 126·127이 아니다(셸이 명령을 찾지 못했거나 실행하지 못한 것: 변경 전에 그 시험 파일이 없었을 수 있다). 124는 시간 초과다
 //!
 //! 호출부별 막는 쪽/여는 쪽:
 //! - 재료(`baseline_snapshot`)를 못 읽음·취소·상한 초과·모르는 사유: **여는 쪽에서 막는다** — 전부 `unknown`이다(`before`로 추정하는 길이 없다). 재료의 상한(파일 200·256KiB)은 재료를 만든 쪽이 이미 보지만 여기서 한 번 더 본다.
@@ -30,21 +30,39 @@ pub const BASELINE_READY_MARK: &str = "__B_STUDIO_BASELINE_READY__";
 
 /// 이 종료 코드는 셸이 명령을 찾지 못했거나 실행하지 못한 것이다. 변경 전에 그 명령(시험 파일)이 없었을 수 있어 "변경 전에도 실패"로 읽지 않는다
 const NOT_RUNNABLE_CODES: [i32; 2] = [126, 127];
+/// 컨테이너 안의 시간 상한에 닿았다. 시험이 스스로 이 코드로 끝나도(명령 안의 `timeout`) 시간 초과로 읽는다
+const TIMED_OUT_CODE: i32 = 124;
 
 /// 컨테이너 안에서 도는 셸 스크립트(`sh -c`의 인자, 시험 명령은 그 뒤 인자 배열로 넘기고 셸 문자열에 잇지 않는다). TS `BASELINE_SCRIPT`와 **바이트까지 같다**.
 /// 표준 입력은 줄마다 `W|D <x|-> <경로 base64> <내용 base64>`다. 작업 폴더(`pwd`)를 `mktemp -d` 폴더로 복사하고(`cp -a`), 바뀐 파일만 복사본에서 기준의 내용으로 되돌린 뒤 거기서 시험 명령을 돈다.
-/// 복사본 밖을 쓰지 못하게 닫는 자리: 경로가 절대 경로·`..`·빈 값이면 중단, 경로의 상위 폴더 중 링크가 있으면 중단, 쓰기 전에 그 이름을 먼저 지운다(`rm -f`). 정리는 `mktemp`가 만든 폴더 하나만 `rm -rf`한다
+/// 복사본 밖을 쓰지 못하게 닫는 자리: 경로가 절대 경로·`..`·빈 값이면 중단, 경로의 상위 폴더 중 링크가 있으면 중단, 쓰기 전에 그 이름을 먼저 지운다(`rm -f`). 정리는 `mktemp`가 만든 폴더 하나만 `rm -rf`한다.
+/// 맨 앞의 `L <초>`는 복사부터 센 시간 상한이다. 효과 Future를 버려도 컨테이너 안의 시험은 계속 돌아 안에서 끊는다(닿으면 124). 시험이 띄운 프로세스는 환경 변수 표시로 찾아 모두 끝낸다(#2019, 까닭은 TS 쪽 주석)
 pub const BASELINE_SCRIPT: &str = r##"set -u
+export JANGSEUNG_BASELINE_STARTED=$(date +%s)
 W=$(pwd -P) || exit 70
 B=$(mktemp -d "${TMPDIR:-/tmp}/b-studio-baseline.XXXXXX") || exit 70
 [ -n "$B" ] && [ -d "$B" ] || exit 70
+sweep() {
+  [ -r /proc/self/environ ] || return 0
+  for round in 1 2 3 4 5; do
+    found=
+    for p in /proc/[0-9]*; do
+      { tr '\0' '\n' < "$p/environ" | grep -qxF "JANGSEUNG_BASELINE_RUN=$B"; } 2>/dev/null || continue
+      found=1
+      kill -KILL "${p#/proc/}" 2>/dev/null
+    done
+    [ -n "$found" ] || return 0
+  done
+}
 trap 'rm -rf "$B"' EXIT
 trap 'exit 143' HUP INT TERM
 case "$B/" in "$W"/*) exit 72;; esac
 cp -a "$W/." "$B/" || exit 71
 cd "$B" || exit 70
+limit=
 while IFS=" " read -r op mode p c; do
   [ -n "$op" ] || continue
+  if [ "$op" = L ]; then limit=$mode; continue; fi
   rel=$(printf %s "$p" | base64 -d) || exit 73
   case "$rel" in ""|/*|..|../*|*/..|*/../*) exit 73;; esac
   d=$(dirname "./$rel")
@@ -61,9 +79,20 @@ while IFS=" " read -r op mode p c; do
     if [ "$mode" = x ]; then chmod 755 "$f" || exit 75; else chmod 644 "$f" || exit 75; fi
   fi
 done
+if [ -n "$limit" ]; then
+  limit=$((limit - ($(date +%s) - JANGSEUNG_BASELINE_STARTED)))
+  [ "$limit" -gt 0 ] || exit 124
+fi
 printf '%s\n' __B_STUDIO_BASELINE_READY__
-"$@"
+began=$(date +%s)
+if [ -n "$limit" ] && timeout -s KILL 1 true 2>/dev/null; then
+  JANGSEUNG_BASELINE_RUN="$B" timeout -s KILL "$limit" "$@"
+else
+  JANGSEUNG_BASELINE_RUN="$B" "$@"
+fi
 rc=$?
+if [ -n "$limit" ] && [ "$rc" = 137 ] && [ "$(($(date +%s) - began))" -ge "$limit" ]; then rc=124; fi
+sweep
 exit "$rc""##;
 
 /// 컨테이너의 작업 폴더가 프로젝트의 어디인지 보는 스크립트. TS `LOCATE_SCRIPT`와 **바이트까지 같다**. 인자는 서비스 폴더의 접두사(`api/`)와 지금 호스트에 있는 바뀐 파일(프로젝트 루트 기준)이다.
@@ -115,11 +144,18 @@ fn label_of_run(stdout: &str, exit_code: Option<i32>) -> BaselineLabel {
     // 시험이 돌기 전에 멈췄으면(복사·되돌리기 실패, 셸·base64 없음 등) 표시가 없다. 그 종료 코드는 시험의 것이 아니다
     let marked = stdout.strip_prefix(BASELINE_READY_MARK).is_some_and(|rest| rest.starts_with('\n'));
     match exit_code {
+        // 복사하는 데 상한을 다 써서 시험을 시작하지 않았으면 표시도 없다
+        Some(TIMED_OUT_CODE) => BaselineLabel::Unknown(BaselineReason::Timeout),
         _ if !marked => BaselineLabel::Unknown(BaselineReason::SetupFailed),
         Some(0) => BaselineLabel::Now,
         Some(code) if !NOT_RUNNABLE_CODES.contains(&code) => BaselineLabel::Before,
         _ => BaselineLabel::Unknown(BaselineReason::SetupFailed),
     }
+}
+
+/// 컨테이너 안의 시간 상한(초). 부른 쪽의 상한보다 짧게 잡아, 게이트가 다음으로 넘어가기 전에 컨테이너 안이 먼저 정리되게 한다(TS `limitSeconds`)
+fn limit_seconds(timeout_ms: f64) -> u64 {
+    ((timeout_ms * 0.9 / 1000.0).floor() as u64).max(1)
 }
 
 /// 재료의 상한을 다시 본다(재료를 만든 쪽이 이미 본 값이지만 효과가 다른 규칙으로 읽어 왔을 수 있다). 넘으면 변경 전 나무를 만들지 않는다
@@ -183,7 +219,8 @@ impl Core {
                 Ok(prepared) => prepared,
                 Err(reason) => return Ok(BaselineLabel::Unknown(reason)),
             };
-            let done = self.effects.exec_with_input(service.to_owned(), prepared.argv, prepared.input).await?;
+            let input = format!("L {}\n{}", limit_seconds(ms), prepared.input);
+            let done = self.effects.exec_with_input(service.to_owned(), prepared.argv, input).await?;
             Ok(label_of_run(&done.stdout, done.exit_code))
         };
         match self.guarded(|| tokio::time::timeout(limit, work)).await {
