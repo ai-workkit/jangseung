@@ -5,6 +5,7 @@ import { authToken } from './commands/auth';
 import { bootProbe } from './commands/boot-probe';
 import { deskConfigDir } from './desk/config';
 import { desk } from './desk/desk';
+import { dockerReady } from './desk/docker';
 import { logoutRemote } from './desk/remote-desk';
 import { launch, LAUNCH_MODES, type LaunchMode } from './commands/launch';
 import { notes } from './commands/notes';
@@ -144,7 +145,7 @@ async function main(argv: string[]): Promise<number> {
     const controller = new AbortController();
     process.once('SIGINT', () => controller.abort());
     process.once('SIGTERM', () => controller.abort());
-    const code = await ctlMain(argv, { env: process.env, out: (line) => console.log(line), err: (line) => console.error(line), signal: controller.signal, tty: process.stdout.isTTY === true });
+    const code = await ctlMain(argv, { env: process.env, out: (line) => console.log(line), err: (line) => console.error(line), signal: controller.signal, tty: process.stdout.isTTY === true, dockerReady });
     // 끝난 뒤 남은 연결이 프로세스를 붙잡지 않게 한다(출력이 다 나간 뒤에 끝난다)
     setTimeout(() => process.exit(code), 2_000).unref();
     return code;

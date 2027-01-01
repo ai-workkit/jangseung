@@ -298,7 +298,7 @@ describe('명세 파일의 계획 (#2047)', () => {
   const filePlan = (tasks: DeskPlanLane['tasks'], patch: Partial<DeskPlan> = {}): DeskPlan =>
     plan({ status: 'running', source: 'file', planFile: { id: 'login', path: 'plans/login.yaml', sha256: 'f', contracts: [{ path: 'api/openapi.yaml', sha256: 'e' }] }, lanes: [{ id: 'lane-1', status: 'running', paths: [], tasks }], ...patch });
   const task = (patch: Partial<DeskPlanLane['tasks'][number]> = {}): DeskPlanLane['tasks'][number] => ({ id: 'api', title: '로그인 API', dependsOn: [], status: 'queued', paths: ['api/login'], expectedFiles: ['api/login/route.ts'], maxAttempts: 3, tell: { context: [], steps: [], avoid: ['새 라이브러리'] }, ...patch });
-  const shown = (value: DeskPlan): string => stripAnsi(plansScreen({ ...initialState(), plans: detailState(value) }, { x: 0, y: 0, w: 110, h: 40 }).lines.join('\n'));
+  const shown = (value: DeskPlan): string => stripAnsi(plansScreen({ ...initialState(), plans: detailState(value) }, { x: 0, y: 0, w: 110, h: 46 }).lines.join('\n'));
 
   it('f는 프로젝트를 고른 뒤 파일 경로를 받아 만든다', () => {
     const opened = plansKey(listState(), 'f');
@@ -336,6 +336,18 @@ describe('명세 파일의 계획 (#2047)', () => {
     expect(plansKey(asked.state!, 'q').effects).toEqual([]);
     expect(plansKey(plansKey(state, 'x').state!, 'y').effects).toEqual([{ type: 'answer-task', id: 'p1', taskId: 'ui', approve: false }]);
     expect(plansKey(detailState(filePlan([task({ status: 'running' })])), 'a').state?.note).toContain('승인을 기다리는 계획이 아닙니다');
+  });
+
+  it('고른 레인이 사람을 기다리면 까닭을 자르지 않고 보이고, 무엇을 누를지 알린다. 명세가 아닌 계획도 같다', () => {
+    const note = `CLI가 시작 창에서 사람의 답을 기다립니다(폴더 신뢰 등). ${'가나다 '.repeat(20)}원본 폴더에서 claude를 한 번 켜 신뢰를 고르면 다음부터 묻지 않습니다`;
+    const waiting = (patch: Partial<DeskPlanLane>): DeskPlan => filePlan([], { lanes: [{ id: 'lane-1', sessionId: 's-1', status: 'running', paths: [], tasks: [task({ status: 'running' })], waiting: note, ...patch }] });
+    for (const source of ['file', 'cards'] as const) {
+      const text = shown({ ...waiting({ waitingHuman: true }), source });
+      expect(text).toContain('사람을 기다립니다');
+      expect(text).toContain('다음부터 묻지 않습니다');
+      expect(text).toContain('Enter로 그 칸을 열어 답합니다');
+    }
+    expect(shown(waiting({}))).not.toContain('Enter로 그 칸을');
   });
 
   it('실패해도 e로 이어서 돌린다. 명세가 아닌 실패한 계획은 그대로 안 된다', () => {

@@ -75,7 +75,7 @@ function studio(steps: DeskPlan[], patch: Record<string, unknown> = {}) {
   return { calls, client: client as unknown as StudioClient };
 }
 
-async function run(args: string[], client?: StudioClient, deps: { tty?: boolean; signal?: AbortSignal } = {}) {
+async function run(args: string[], client?: StudioClient, deps: { tty?: boolean; signal?: AbortSignal; dockerReady?: () => Promise<boolean>; env?: Record<string, string> } = {}) {
   const out: string[] = [];
   const err: string[] = [];
   const code = await ctlMain(['plan', ...args], {
@@ -167,6 +167,50 @@ describe('plan run · resume', () => {
     expect(shown.out).toContain('\x07    사람이 봐야 합니다: 시도 상한에 닿았습니다');
     expect(shown.out).toContain('이어서: jangseung plan resume abc123');
     expect((await run(['resume', 'abc'], studio(steps()).client)).out).not.toContain('\x07');
+  });
+
+  const NOTE = 'CLI가 시작 창에서 사람의 답을 기다립니다(폴더 신뢰 등). 원본 폴더에서 claude를 한 번 켜 신뢰를 고르면 다음부터 묻지 않습니다';
+  const stuck = (patch: Partial<DeskPlan['lanes'][number]> = {}) => plan([task({ status: 'running' })], { lanes: [{ id: 'lane-1', sessionId: 's7', paths: ['app/a'], status: 'running', tasks: [task({ status: 'running' })], waiting: NOTE, waitingHuman: true, ...patch }] });
+
+  it('CLI가 사람을 기다리면 무엇을 기다리는지와 답하는 명령을 한 번 알리고 벨을 울린다. CLI가 뜨는 중이라는 글은 찍지 않는다', async () => {
+    const steps = [stuck({ waiting: '터미널의 claude가 뜨기를 기다립니다.', waitingHuman: undefined }), stuck(), stuck(), plan([task({ status: 'done' })], { status: 'done' })];
+    const { out, code } = await run(['resume', 'abc'], studio(steps).client, { tty: true });
+    expect(code).toBe(EXIT.ok);
+    expect(out).not.toContain('뜨기를 기다립니다');
+    expect(out.split(NOTE)).toHaveLength(2);
+    expect(out).toContain(`\x07    사람을 기다립니다: ${NOTE}`);
+    expect(out).toContain('보기: jangseung read s7');
+    expect(out).toContain('답하기: jangseung keys s7 <키>');
+  });
+
+  it('plan status는 글과 --json에 같은 것을 싣고, 끝난 계획의 남은 글은 보이지 않는다', async () => {
+    const text = await run(['status', 'abc'], studio([stuck()]).client);
+    expect(text.out).toContain(`사람을 기다립니다: ${NOTE}`);
+    expect(text.out).toContain('답하기: jangseung keys s7 <키>');
+    const json = JSON.parse((await run(['status', 'abc', '--json'], studio([stuck()]).client)).out);
+    expect(json.lanes[0]).toMatchObject({ sessionId: 's7', waiting: NOTE, waitingHuman: true, answer: { read: 'jangseung read s7', keys: 'jangseung keys s7 <키>' } });
+    // 계획을 고르지 않은 목록에서도 어느 계획이 멈춰 있는지 보인다
+    expect((await run(['status'], studio([stuck()]).client)).out).toMatch(/^abc123\t.*\t사람을 기다림$/);
+    expect(JSON.parse((await run(['status', '--json'], studio([stuck()]).client)).out)[0].lanes[0].answer.keys).toBe('jangseung keys s7 <키>');
+    expect((await run(['status'], studio([stuck({ waitingHuman: undefined })]).client)).out).not.toContain('사람을 기다림');
+    const booting = await run(['status', 'abc'], studio([stuck({ waiting: '터미널의 claude가 뜨기를 기다립니다.', waitingHuman: undefined })]).client);
+    expect(booting.out).toContain('기다림       터미널의 claude가 뜨기를 기다립니다.');
+    expect(booting.out).not.toContain('답하기');
+    expect((await run(['status', 'abc'], studio([{ ...stuck(), status: 'interrupted' }]).client)).out).not.toContain('기다립니다');
+  });
+
+  it('Docker가 꺼져 있으면 시작도 이어 돌리기도 하지 않는다. 다른 컴퓨터의 스튜디오면 묻지 않는다', async () => {
+    put('plans/demo.yaml', GOOD);
+    for (const args of [['run', 'plans/demo.yaml'], ['resume', 'abc']]) {
+      const { calls, client } = studio([plan([task({ status: 'done' })], { status: 'done' })]);
+      const off = await run(args, client, { dockerReady: async () => false });
+      expect(off).toMatchObject({ code: EXIT.failed, err: expect.stringContaining('Docker가 꺼져 있어') });
+      expect(calls).toEqual([]);
+      expect((await run(args, client, { dockerReady: async () => true })).code).toBe(EXIT.ok);
+      const remote = { dockerReady: () => Promise.reject(new Error('묻지 않아야 합니다')) };
+      expect((await run([...args, '--url', 'http://studio.example:3000'], client, remote)).code).toBe(EXIT.ok);
+      expect((await run(args, client, { ...remote, env: { JANGSEUNG_URL: 'http://studio.example:3000' } })).code).toBe(EXIT.ok);
+    }
   });
 
   it('--json은 끝난 계획만 stdout에 한 줄로 쓰고, --no-wait는 id만 쓰고 기다리지 않는다', async () => {

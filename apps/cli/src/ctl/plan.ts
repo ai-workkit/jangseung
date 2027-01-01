@@ -7,7 +7,7 @@ import path from 'node:path';
 import { loadProject, SPEC_FILE } from '@jangseung/spec';
 import { StudioRequestError } from '../desk/client';
 import { projectHere } from '../desk/here';
-import { planStatus, planTaskStatus, planTaskTerms, stepStatus, type DeskPlan, type DeskPlanTask } from '../desk/plans';
+import { laneWaiting, planStatus, planTaskStatus, planTaskTerms, stepStatus, type DeskPlan, type DeskPlanLane, type DeskPlanTask } from '../desk/plans';
 import { cleanText } from '../desk/screen';
 import { CtlError } from './connect';
 import { findProject, type Ctx } from './commands';
@@ -79,17 +79,35 @@ export async function planRun(ctx: Ctx, file: string, options: FollowOptions & {
   // 폴더를 알려 주지 않는 프로젝트(예제)는 studio.yaml이 있는 자리를 프로젝트 폴더로 본다. 파일이 여기 없으면 적은 그대로 보낸다
   const root = existsSync(target) ? (project.folder ?? specRoot(target)) : undefined;
   const relative = root === undefined ? file : inside(realpathSync(root), realpathSync(target));
+  await assertDocker(ctx);
   return started(ctx, await ctx.client.createFilePlan(project.id, relative, true), '시작했습니다', options);
 }
 
 export async function planResume(ctx: Ctx, ref: string, options: FollowOptions): Promise<number> {
   await assertExperimental(ctx);
-  return started(ctx, await ctx.client.resumePlan((await findPlan(ctx, ref)).id), '이어서 돌립니다', options);
+  const { id } = await findPlan(ctx, ref);
+  await assertDocker(ctx);
+  return started(ctx, await ctx.client.resumePlan(id), '이어서 돌립니다', options);
 }
 
 /** 작업 나누기는 실험 기능이다. desk와 같은 안내를 낸다. 그 값을 모르는 옛 스튜디오는 막지 않는다 */
 async function assertExperimental(ctx: Ctx): Promise<void> {
   if ((await ctx.client.serverExperimental()) === false) throw new CtlError('작업 명세 파일은 실험 기능입니다(JANGSEUNG_EXPERIMENTAL=1로 띄우세요)', EXIT.failed);
+}
+
+/** Docker가 꺼져 있으면 레인이 모두 바로 실패한다. 실패한 계획을 남기지 않고 시작하기 전에 알린다 */
+async function assertDocker(ctx: Ctx): Promise<void> {
+  if (ctx.dockerReady && !(await ctx.dockerReady())) throw new CtlError('Docker가 꺼져 있어 시작하지 않았습니다. colima start(또는 Docker Desktop)로 켠 뒤 다시 실행하세요', EXIT.failed);
+}
+
+/** 사람을 기다리는 레인: 무엇을 기다리는지와 답하는 명령 */
+function humanLines(lane: DeskPlanLane, note: string): string[] {
+  const answer = answerOf(lane);
+  return [`    사람을 기다립니다: ${clean(note)}`, ...(answer ? [`    보기: ${answer.read} · 답하기: ${answer.keys} (예: Down Enter). desk에서는 그 칸을 엽니다`] : [])];
+}
+
+function answerOf(lane: DeskPlanLane): { read: string; keys: string } | undefined {
+  return lane.sessionId ? { read: `jangseung read ${lane.sessionId}`, keys: `jangseung keys ${lane.sessionId} <키>` } : undefined;
 }
 
 async function started(ctx: Ctx, plan: DeskPlan, how: string, options: FollowOptions): Promise<number> {
@@ -135,6 +153,11 @@ async function follow(ctx: Ctx, first: DeskPlan, say: (line: string) => void, be
       if (task.status === 'waiting_approval') say(`${bell}    사람이 허락해야 시작합니다: jangseung plan approve ${plan.id} ${task.id}`);
       else if (task.needsHuman) say(`${bell}    사람이 봐야 합니다: ${clean(task.summary) || '스스로 더 나아갈 수 없습니다'}`);
     }
+    for (const lane of plan.lanes) {
+      const waiting = laneWaiting(plan, lane);
+      const human = waiting?.human ? waiting.note : '';
+      if (changed(`${lane.id} 사람`, human) && human) for (const [index, line] of humanLines(lane, human).entries()) say(`${index === 0 ? bell : ''}${line}`);
+    }
     if (plan.integration && changed('통합', plan.integration.status)) say(`통합  ${stepStatus(plan.integration.status).label}`);
     if (ENDED.includes(plan.status)) {
       say(`${bell}계획 ${plan.id} ${planStatus(plan.status).label}${plan.error ? `: ${clean(plan.error)}` : ''}`);
@@ -156,17 +179,22 @@ async function follow(ctx: Ctx, first: DeskPlan, say: (line: string) => void, be
 
 // ─── status · approve ───
 
+/** --json에도 답하는 명령을 싣는다: 사람을 기다리는 레인에만 answer가 있다 */
+function withAnswers(plan: DeskPlan): unknown {
+  return { ...plan, lanes: plan.lanes.map((lane) => (laneWaiting(plan, lane)?.human ? { ...lane, answer: answerOf(lane) } : lane)) };
+}
+
 export async function planStatusCommand(ctx: Ctx, ref?: string): Promise<number> {
   if (ref === undefined) {
     const plans = await ctx.client.plans();
-    if (ctx.json) ctx.out(JSON.stringify(plans));
+    if (ctx.json) ctx.out(JSON.stringify(plans.map(withAnswers)));
     else if (plans.length === 0) ctx.err('계획이 없습니다');
-    else for (const plan of plans) ctx.out([plan.id, planStatus(plan.status).label, plan.projectId, plan.planFile?.path ?? '-', clean(plan.request)].join('\t'));
+    else for (const plan of plans) ctx.out([plan.id, planStatus(plan.status).label, plan.projectId, plan.planFile?.path ?? '-', clean(plan.request), ...(plan.lanes.some((lane) => laneWaiting(plan, lane)?.human) ? ['사람을 기다림'] : [])].join('\t'));
     return EXIT.ok;
   }
   const plan = await findPlan(ctx, ref);
   if (ctx.json) {
-    ctx.out(JSON.stringify(plan));
+    ctx.out(JSON.stringify(withAnswers(plan)));
     return EXIT.ok;
   }
   ctx.out(`계획 ${plan.id} · ${planStatus(plan.status).label} · ${plan.projectId} · ${clean(plan.request)}`);
@@ -176,8 +204,12 @@ export async function planStatusCommand(ctx: Ctx, ref?: string): Promise<number>
   }
   if (plan.error) ctx.out(`까닭: ${clean(plan.error)}`);
   for (const lane of plan.lanes) {
+    const waiting = laneWaiting(plan, lane);
+    // 레인은 작업을 차례로 돈다. 기다리는 것은 아직 끝나지 않은 첫 작업이다
+    const current = lane.tasks.find((task) => task.status !== 'done');
     for (const task of lane.tasks) {
       ctx.out(`${taskLine(task, plan.source === 'file')}${lane.sessionId ? `  (세션 ${lane.sessionId})` : ''}`);
+      if (waiting && task === current) for (const line of waiting.human ? humanLines(lane, waiting.note) : [`    기다림       ${clean(waiting.note)}`]) ctx.out(line);
       if (task.status === 'waiting_approval') ctx.out(`    허락: jangseung plan approve ${plan.id} ${task.id}`);
       if (task.summary && (task.status === 'failed' || task.status === 'skipped')) ctx.out(`    까닭         ${clean(task.summary)}`);
       if (task.feedback && task.status !== 'done') ctx.out(`    확인 못 함   ${clean(task.feedback)}`);

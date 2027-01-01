@@ -56,6 +56,8 @@ export interface DeskPlanLane {
   status: DeskPlanStepStatus;
   tasks: DeskPlanTask[];
   waiting?: string;
+  /** `waiting`이 사람을 기다리는 것이다: 그 세션의 터미널에서 답해야 이어진다 */
+  waitingHuman?: true;
   error?: string;
   changedFiles?: string[];
 }
@@ -550,6 +552,18 @@ function laneCard(lane: DeskPlanLane, item: DeskItem | undefined, width: number,
   return box([head, agent, now, `${muted}${facts.join(' · ')}${RESET}`], width, theme, { focused: selected });
 }
 
+/** 지금 무엇을 기다리는가. 끝나거나 멈춘 계획의 기록에 남은 글은 지금 일이 아니라 뺀다 */
+export function laneWaiting(plan: DeskPlan, lane: DeskPlanLane): { note: string; human: boolean } | undefined {
+  if (plan.status !== 'running' || !lane.waiting) return undefined;
+  return { note: lane.waiting, human: lane.waitingHuman === true };
+}
+
+/** 고른 레인이 사람을 기다린다: 카드의 한 줄은 잘리므로 까닭을 모두 보이고 무엇을 누를지 알린다 */
+function waitingLines(note: string, width: number, theme: Theme): string[] {
+  const rows = wrapWords(oneLine(note), width - 4).map((line) => `${fg(theme, 'yellow')}${line}${RESET}`);
+  return box([...rows, `${BOLD}Enter로 그 칸을 열어 답합니다${RESET}`], width, theme, { title: '사람을 기다립니다' });
+}
+
 /** 명세 파일의 작업 하나하나: 상태와 시도, 확인하지 못한 까닭, 강제하는 것과 전하기만 하는 것 */
 function taskLines(tasks: readonly DeskPlanTask[], width: number, theme: Theme): string[] {
   const muted = fg(theme, 'muted');
@@ -699,6 +713,13 @@ function detailScreen(state: DeskState, plans: PlansState, rect: Rect, theme: Th
       selectedBottom = body.length + card.length;
     }
     for (const line of card) body.push(fitAnsi(` ${line}`, rect.w));
+  }
+  const asking = plan.lanes.find((lane) => lane.id === selectedLane);
+  const waiting = asking && !plans.picker ? laneWaiting(plan, asking) : undefined;
+  if (waiting?.human) {
+    const lines = waitingLines(waiting.note, usable, theme).map((line) => fitAnsi(` ${line}`, rect.w));
+    body.splice(selectedBottom, 0, ...lines);
+    selectedBottom += lines.length;
   }
   const chosen = plan.source === 'file' ? plan.lanes.find((lane) => lane.id === selectedLane) : undefined;
   if (chosen && !plans.picker) {

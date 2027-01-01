@@ -38,6 +38,8 @@ export interface Ctx {
   out: (line: string) => void;
   err: (line: string) => void;
   timing: Timing;
+  /** 이 컴퓨터의 Docker가 답하는가. 다른 컴퓨터의 스튜디오에 붙었으면 없다 */
+  dockerReady?: () => Promise<boolean>;
   /** events가 끝나는 신호(SIGINT 등) */
   signal?: AbortSignal;
 }

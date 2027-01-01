@@ -12,6 +12,7 @@ import { basename, join } from 'node:path';
 import { StudioClient, StudioRequestError, findStudio, splitChoice } from './client';
 import { connectRemote } from './remote-desk';
 import { colorDepth, deskConfigDir, loadDeskConfig, loadDeskLayout, saveDeskConfig, saveDeskLayout, type DeskConfig, type DeskLayout, type DeskPrefix } from './config';
+import { dockerReady } from './docker';
 import { createDraftStore, draftFits, MAX_DRAFT_BYTES, MAX_DRAFTS, type DeskDraftStore } from './drafts';
 import { BROWSING, SHELL_ID, SHELL_TAKEN, flushPending, handleInput, initialState, prunePins, isShellId, openFolderScreen, pasteFor, promptProjects, reselect, setSidePast, sideAgentOf, sideFoldOf, sidePastOf, toInnerKeys, tabCommand, type DeskState, type Effect, type SessionAction } from './keys';
 import { insideFailed, insideLoaded, type InsideState } from './inside';
@@ -593,11 +594,6 @@ export async function desk(options: DeskOptions, env: NodeJS.ProcessEnv = proces
   const code = await app.run();
   if (app.exitWarning) console.error(app.exitWarning);
   return code;
-}
-
-/** 이 컴퓨터의 Docker가 답하는가 */
-function dockerReady(): Promise<boolean> {
-  return new Promise((resolve) => execFile('docker', ['info'], { timeout: 10_000 }, (error) => resolve(!error)));
 }
 
 /** 셸 칸 하나. exec는 셸 통합 표지를 받는 셸에만 있다 */

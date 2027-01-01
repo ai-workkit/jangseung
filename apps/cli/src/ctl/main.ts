@@ -152,6 +152,8 @@ export interface CtlDeps {
   stdin?: StdinLike;
   /** plan이 명세 파일의 상대 경로를 푸는 폴더(기본: 지금 폴더) */
   cwd?: string;
+  /** 이 컴퓨터의 Docker가 답하는가. plan이 시작하기 전에 묻는다. 없으면 묻지 않는다 */
+  dockerReady?: () => Promise<boolean>;
   /** 사람이 보고 있는 터미널인가. 그러면 사람이 필요할 때 벨을 울린다 */
   tty?: boolean;
 }
@@ -319,8 +321,9 @@ export async function ctlMain(argv: string[], deps: CtlDeps): Promise<number> {
 
     const client = await (deps.connect ?? connectStudio)(deps.env, { ...(port === undefined ? {} : { port }), ...(values.url === undefined ? {} : { url: values.url }), ...(values.user === undefined ? {} : { user: values.user }), ...(values.token === undefined ? {} : { token: values.token }) });
     // 이 컴퓨터의 스튜디오일 때만 포트를 다른 프로그램이 쓰는지 본다
-    if (!deps.connect && !values.url && !readEnv(deps.env, 'JANGSEUNG_URL')) local = client.origin;
-    return await run({ client, json: values.json, out: deps.out, err: deps.err, timing: { ...DEFAULT_TIMING, ...deps.timing }, ...(deps.signal ? { signal: deps.signal } : {}) });
+    const remote = Boolean(values.url || readEnv(deps.env, 'JANGSEUNG_URL'));
+    if (!deps.connect && !remote) local = client.origin;
+    return await run({ client, json: values.json, out: deps.out, err: deps.err, timing: { ...DEFAULT_TIMING, ...deps.timing }, ...(deps.dockerReady && !remote ? { dockerReady: deps.dockerReady } : {}), ...(deps.signal ? { signal: deps.signal } : {}) });
   } catch (error) {
     const { code, message } =
       local !== undefined && !(error instanceof CtlError) && (await usedByOther(local))
