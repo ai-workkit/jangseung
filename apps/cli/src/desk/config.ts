@@ -9,6 +9,7 @@ import { dirname, isAbsolute, join } from 'node:path';
 import type { PaneLayout } from './screen';
 import type { GraphicsSetting } from './kitty';
 import { THEMES, type ThemeName } from './theme';
+import { parseFeatures, type FeatureChoices } from '../features';
 
 /** 앞글쇠: 받는 글자와 화면에 보일 이름(늘 `Ctrl-x` 꼴이라 안내 글의 폭이 바뀌지 않는다) */
 export interface DeskPrefix {
@@ -39,6 +40,8 @@ export interface DeskConfig {
   graphics?: GraphicsSetting;
   /** 하루 한 번 새 판을 확인해 알린다. false면 끈다. 없으면 설치본에서만 켠다(저장소 체크아웃은 끔) */
   updateCheck?: boolean;
+  /** 기능 탭에서 켜고 끈 것(ADR-383). 적지 않은 기능은 기본값이다 */
+  features?: FeatureChoices;
 }
 
 export type SpriteSetting = 'random' | 'named' | 'off';
@@ -82,23 +85,40 @@ export function parsePrefix(text: string): DeskPrefix | undefined {
   return { key: String.fromCharCode(letter.charCodeAt(0) - 96), label: `Ctrl-${letter}` };
 }
 
-export function loadDeskConfig(dir: string): { config: DeskConfig; warnings: string[] } {
+/** desk.json의 값. 없으면 values가 비고 missing이다. 읽지 못했으면 problem에 까닭이 있다 */
+function readConfigFile(dir: string): { values: Record<string, unknown>; missing?: boolean; problem?: string } {
   let raw: string;
   try {
     raw = readFileSync(pickDataPathIn(dir, CONFIG_FILE), 'utf8');
-  } catch {
-    return { config: {}, warnings: [] };
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    return code === 'ENOENT' ? { values: {}, missing: true } : { values: {}, problem: `${CONFIG_FILE}을 열지 못해 기본 설정을 씁니다(${code ?? '모르는 오류'})` };
   }
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
   } catch {
-    return { config: {}, warnings: [`${CONFIG_FILE}을 JSON으로 읽지 못해 기본 설정을 씁니다`] };
+    return { values: {}, problem: `${CONFIG_FILE}을 JSON으로 읽지 못해 기본 설정을 씁니다` };
   }
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return { config: {}, warnings: [`${CONFIG_FILE}은 객체여야 해서 기본 설정을 씁니다`] };
-  const values = parsed as Record<string, unknown>;
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return { values: {}, problem: `${CONFIG_FILE}은 객체여야 해서 기본 설정을 씁니다` };
+  return { values: parsed as Record<string, unknown> };
+}
+
+/** 기능 탭에서 켜고 끈 값과 알릴 것(ADR-383). 파일이 없거나 깨졌으면 고른 것이 없고, 그 까닭이 notes에 있다 */
+export function loadFeatures(dir: string): { chosen: FeatureChoices; notes: string[]; missing: boolean } {
+  const { values, missing, problem } = readConfigFile(dir);
+  const { chosen, notes } = parseFeatures(values.features);
+  return { chosen, notes: problem ? [problem] : notes, missing: missing === true };
+}
+
+export function loadDeskConfig(dir: string): { config: DeskConfig; warnings: string[] } {
+  const { values, problem } = readConfigFile(dir);
+  if (problem) return { config: {}, warnings: [problem] };
   const config: DeskConfig = {};
   const warnings: string[] = [];
+  const features = parseFeatures(values.features);
+  if (Object.keys(features.chosen).length > 0) config.features = features.chosen;
+  warnings.push(...features.notes);
   if (values.prefix !== undefined) {
     const prefix = typeof values.prefix === 'string' ? parsePrefix(values.prefix) : undefined;
     if (prefix) config.prefix = prefix;
@@ -143,8 +163,10 @@ export function saveDeskConfig(dir: string, patch: DeskConfig): void {
   const next: Record<string, unknown> = { ...current };
   for (const [key, value] of Object.entries(patch) as Array<[keyof DeskConfig, DeskConfig[keyof DeskConfig]]>) {
     if (value === undefined) continue;
+    // 기능은 바꾼 것만 고치고 파일에 있던 나머지는 남긴다
+    if (key === 'features') next[key] = { ...(next[key] && typeof next[key] === 'object' && !Array.isArray(next[key]) ? next[key] : {}), ...(value as FeatureChoices) };
     // 앞글쇠는 사람이 읽고 고치는 꼴(Ctrl-a)로 남긴다. 읽을 때 parsePrefix가 받는다
-    next[key] = key === 'prefix' ? (value as DeskPrefix).label : value;
+    else next[key] = key === 'prefix' ? (value as DeskPrefix).label : value;
   }
   const file = pickDataPathIn(dir, CONFIG_FILE);
   mkdirSync(dirname(file), { recursive: true });

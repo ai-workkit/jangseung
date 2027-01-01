@@ -177,6 +177,50 @@ describe('새 판 알림', () => {
   });
 });
 
+describe('켜고 끄는 기능(ADR-383)', () => {
+  const studio = { JANGSEUNG_EXPERIMENTAL: '1', JANGSEUNG_BACKENDS: 'codex' };
+  const record = async () => JSON.parse(await readFile(path.join(dir, 'studio-features.json'), 'utf8'));
+
+  it('고른 값으로 서버 환경을 채우고, 까닭을 기록으로 남긴다', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    const h = harness({ probe: [down, health], env: { JANGSEUNG_BACKENDS: '' } });
+    const features = () => ({ chosen: { codex: false, stallNudge: true }, notes: [] });
+    expect(await runLaunch({ mode: 'local', port: 3000, serverEnv: studio }, { ...h.deps, features })).toBe(0);
+    expect(h.spawns[0]!.env).toMatchObject({ JANGSEUNG_EXPERIMENTAL: '1', JANGSEUNG_TERMINAL_STALL_NUDGE: '1' });
+    expect(h.spawns[0]!.env.JANGSEUNG_BACKENDS).toBe('');
+    expect(await record()).toEqual({
+      pid: 4242,
+      port: 3000,
+      started: { JANGSEUNG_EXPERIMENTAL: { on: true, by: 'default' }, JANGSEUNG_BACKENDS: { on: false, by: 'setting' }, JANGSEUNG_TERMINAL_STALL_NUDGE: { on: true, by: 'setting' } },
+    });
+  });
+
+  it('적은 환경 변수는 고른 값이 있어도 그대로 서버에 간다', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    const h = harness({ probe: [down, health], env: { JANGSEUNG_BACKENDS: 'codex', JANGSEUNG_TERMINAL_STALL_NUDGE: '0' } });
+    const features = () => ({ chosen: { codex: false, stallNudge: true }, notes: [] });
+    expect(await runLaunch({ mode: 'local', port: 3000, serverEnv: studio }, { ...h.deps, features })).toBe(0);
+    expect(h.spawns[0]!.env).toMatchObject({ JANGSEUNG_BACKENDS: 'codex', JANGSEUNG_TERMINAL_STALL_NUDGE: '0' });
+    expect((await record()).started.JANGSEUNG_BACKENDS).toEqual({ on: true, by: 'env', env: 'JANGSEUNG_BACKENDS' });
+  });
+
+  it('파일이 깨졌거나 무시한 값이 있으면 까닭을 말하고 기본값으로 띄운다', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const h = harness({ probe: [down, health] });
+    expect(await runLaunch({ mode: 'local', port: 3000, serverEnv: studio }, { ...h.deps, features: () => ({ chosen: {}, notes: ['desk.json을 읽지 못했다'] }) })).toBe(0);
+    expect(error.mock.calls.flat()).toContain('설정: desk.json을 읽지 못했다');
+    expect(h.spawns[0]!.env).toMatchObject({ JANGSEUNG_EXPERIMENTAL: '1' });
+  });
+
+  it('다른 launch가 이겼으면 진 쪽의 기록으로 덮지 않는다', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    const h = harness({ probe: [down, health], lock: [{ state: 'free' }, { state: 'free' }, { state: 'held', pid: 999 }] });
+    expect(await runLaunch({ mode: 'local', port: 3000 }, h.deps)).toBe(0);
+    await expect(record()).rejects.toThrow('ENOENT');
+  });
+});
+
 describe('launch 유틸', () => {
   it('모드와 인자를 만든다', () => {
     expect(LAUNCH_MODES).toEqual(['local', 'commandcode', 'codex']);

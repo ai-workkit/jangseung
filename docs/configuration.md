@@ -224,6 +224,28 @@ secrets:
 
 값은 `studio.yaml`에 적지 않습니다. 서버의 같은 이름 환경 변수, `JANGSEUNG_SECRET_<NAME>`, 또는 `JANGSEUNG_SECRETS_FILE`이 가리키는 파일에서 읽습니다. external API 인증에만 쓰는 값은 `services`를 비워 edge에만 전달하세요.
 
+## 기능 켜고 끄기
+
+desk 설정 화면(`Ctrl-b g`)의 `기능` 탭에서 켜고 끕니다(ADR-383). 고른 값은 `~/.config/jangseung/desk.json`의 `features`에 남습니다.
+
+| 기능 | `features`의 이름 | 정하는 환경 변수 | 기본값(`jangseung` / `jangseung launch`) | 언제 적용되나 |
+|---|---|---|---|---|
+| 작업 나누기(`Ctrl-b t`) | `plans` | `JANGSEUNG_EXPERIMENTAL` | 켜짐 / 꺼짐 | 바로 |
+| 여러 AI 비교(`Ctrl-b f`) | `compare` | `JANGSEUNG_EXPERIMENTAL` | 켜짐 / 꺼짐 | 바로 |
+| Codex | `codex` | `JANGSEUNG_BACKENDS` | 켜짐 / 꺼짐 | 스튜디오를 다시 띄운 뒤 |
+| 멈춤 깨우기 | `stallNudge` | `JANGSEUNG_TERMINAL_STALL_NUDGE` | 꺼짐 / 꺼짐 | 스튜디오를 다시 띄운 뒤 |
+
+```json
+{ "features": { "compare": false, "stallNudge": true } }
+```
+
+- **환경 변수를 적었으면 그 값이 이깁니다.** 탭에는 `환경 변수 JANGSEUNG_BACKENDS에서 정함`처럼 보이고 여기서 바꾸지 못합니다. 스튜디오를 띄울 때 적은 것과 desk를 열 때 적은 것을 모두 봅니다.
+- 다시 띄워야 하는 기능은 고른 값과 지금 값이 다르면 `다시 띄우면 적용 · 지금 켜짐`으로 보입니다. `jangseung stop` 뒤 `jangseung`으로 다시 띄웁니다.
+- 작업 나누기와 여러 AI 비교는 desk의 화면을 여닫을 뿐입니다. 서버의 `JANGSEUNG_EXPERIMENTAL`은 바꾸지 않으므로 컨테이너 방식 세션 터미널 같은 다른 실험 기능은 켜지지 않습니다.
+- `desk.json`이 깨졌으면 기본값을 쓰고 까닭을 탭과 시작할 때의 알림에 보입니다. 그 상태에서 설정을 바꾸면 깨진 파일을 새로 씁니다.
+- **이 표에 없는 이름은 `features`에 적어도 무시하고 알립니다.** 검사(게이트), 쓰기 범위, 보호 경로는 `studio.yaml`에서, 인증과 네트워크는 서버의 환경 변수로 정합니다.
+- 옛 판이 띄웠거나 직접 띄운 스튜디오에는 켠 기능의 기록이 없습니다. 이때는 그 서버의 값을 쓰고, 고른 값은 다시 띄운 뒤부터 적용됩니다. `--url`로 붙은 다른 컴퓨터의 스튜디오는 늘 그 서버의 값입니다.
+
 ## 실험 기능 (`JANGSEUNG_EXPERIMENTAL`)
 
 지원 범위(단일 세션, 로컬 CLI 백엔드, 로컬 Docker, desk와 이 컴퓨터 방식 세션 터미널) 밖의 기능은 기본 화면에서 숨깁니다(ADR-166, [구현 상태의 지원 범위](status.md#지원-범위)). 스튜디오를 띄울 때 환경 변수로 켭니다.
@@ -233,11 +255,10 @@ JANGSEUNG_EXPERIMENTAL=1 pnpm studio launch
 ```
 
 - 세션 터미널(아래)과 터미널 작업대는 개인 PC 모드면 이 값 없이 됩니다(이 컴퓨터 방식, ADR-200). 컨테이너 방식 세션 터미널만 이 값을 켜야 열립니다. `pnpm studio`(명령 없이)는 새로 띄울 때 이 값을 켭니다(desk의 실험 화면이 보이도록).
-- 켜면 에이전트에게 나눠서 병렬·여러 명 비교로 넘기자고 제안하는 도구(`propose_mode`)가 더해집니다.
-- 끄면 desk의 작업 나누기(`Ctrl-b t`)·여러 AI 비교(`Ctrl-b f`)가 열리지 않고 "실험 기능입니다" 알림만 보입니다. desk는 시작할 때 `/api/health`의 `experimental`로 이 값을 읽습니다.
+- 끄면 desk의 작업 나누기(`Ctrl-b t`)·여러 AI 비교(`Ctrl-b f`)가 열리지 않고 꺼져 있다는 알림만 보입니다. desk는 시작할 때 `/api/health`의 `experimental`로 이 값을 읽습니다. 이 값을 적지 않고 띄웠으면 두 화면은 [기능 탭](#기능-켜고-끄기)에서 따로 켜고 끕니다.
 - **숨기는 것이지 막는 것이 아닙니다.** 여러 AI 비교·작업 분해의 API, 벤치, E2E는 켜지 않아도 그대로 동작합니다.
 - 다른 백엔드(`JANGSEUNG_BACKENDS`)는 자기 환경 변수로 고르는 것이라 이 값과 무관합니다. 그 값을 직접 넣었다면 이미 고른 것으로 봅니다.
-- 값은 `1`·`true`·`on`입니다. 스튜디오를 다시 띄워야 바뀝니다.
+- 켜는 값은 `1`·`true`·`on`이고, 그 밖의 값을 적으면 끈 것입니다. 스튜디오를 다시 띄워야 바뀝니다.
 
 ## 세션 터미널
 
