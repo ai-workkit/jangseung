@@ -1,4 +1,4 @@
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync, existsSync, readdirSync } from 'node:fs';
+import { chmodSync, mkdtempSync, mkdirSync, realpathSync, rmSync, writeFileSync, existsSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -33,7 +33,8 @@ async function start(file: string, rc: Record<string, string> = {}, extraEnv: Re
   const pty = await import('@lydell/node-pty');
   const plan = planShell(file, { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: home, TERM: 'xterm-256color', ...extraEnv });
   const proc = pty.spawn(plan.file, plan.args, { name: 'xterm-256color', cols: 100, rows: 30, cwd: home, env: plan.env }) as unknown as Pty;
-  const exec = new ShellExec(plan.nonce, (data) => proc.write(data));
+  const asks: Array<{ q: string; jobs: number; cwd: string; scripted: boolean }> = [];
+  const exec = new ShellExec(plan.nonce, (data) => proc.write(data), (ask) => asks.push(ask));
   let seen = '';
   proc.onData((data) => {
     seen += data;
@@ -48,7 +49,11 @@ async function start(file: string, rc: Record<string, string> = {}, extraEnv: Re
   const ready = async (): Promise<void> => {
     for (let i = 0; i < 100 && exec.phase !== 'input'; i += 1) await new Promise((resolve) => setTimeout(resolve, 50));
   };
-  return { exec, plan, ready, seen: () => seen, proc };
+  const until = async (test: () => boolean): Promise<void> => {
+    for (let i = 0; i < 200 && !test(); i += 1) await new Promise((resolve) => setTimeout(resolve, 50));
+    if (!test()) throw new Error(`기다리던 일이 없었습니다:\n${seen}`);
+  };
+  return { exec, plan, ready, asks, until, seen: () => seen, proc };
 }
 
 const request = (argv: string[], extra: Partial<{ timeoutMs: number; maxBytes: number }> = {}) => ({ argv, timeoutMs: 15_000, maxBytes: 1 << 20, ...extra });
@@ -196,3 +201,115 @@ describe('셸 통합이 없는 경우', () => {
     expect(h.seen()).not.toContain('echo x');
   });
 });
+
+// 진짜 claude는 부르지 않는다. 받은 인자를 찍는 가짜를 PATH 맨 앞에 둔다
+for (const shell of SHELLS) {
+  describe(`${shell.name} 셸 칸에서 claude`, () => {
+    const fake = (folder = 'bin', tag = '진짜'): string => {
+      const dir = path.join(home, folder);
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(path.join(dir, 'claude'), `#!/bin/sh\necho "${tag}[$*]"\n`);
+      chmodSync(path.join(dir, 'claude'), 0o755);
+      return dir;
+    };
+    const rcName = shell.name === 'zsh' ? '.zshrc' : '.bash_profile';
+    const open = async (rc = '') => {
+      const h = await start(shell.file, { [rcName]: `export PATH="${fake()}:$PATH"\n${rc}\n` });
+      await h.ready();
+      expect(h.exec.phase).toBe('input');
+      return h;
+    };
+
+    it('인자가 없으면 지금 폴더를 묻고, plain이면 한 줄 알린 뒤 평소의 claude를 켠다', async () => {
+      const h = await open();
+      const dir = path.join(home, '내 앱;1');
+      mkdirSync(dir);
+      h.proc.write(`cd '${dir}' && claude\r`);
+      await h.until(() => h.asks.length === 1);
+      expect(h.asks[0]).toMatchObject({ jobs: 0, scripted: false });
+      expect(realpathSync(h.asks[0]!.cwd)).toBe(realpathSync(dir));
+      expect(h.exec.asking(h.asks[0]!.q)).toBe(true);
+      expect(h.seen()).not.toContain('진짜[');
+      h.plan.answer!(h.asks[0]!.q, 'plain', '검사 없이\x1b[2J 켭니다');
+      await h.until(() => h.seen().includes('진짜[]') && h.exec.phase === 'input');
+      expect(h.seen()).toContain('검사 없이 [2J 켭니다');
+      expect(h.exec.asking(h.asks[0]!.q)).toBe(false);
+      expect(readdirSync(path.dirname(h.plan.env.ZDOTDIR ? `${h.plan.env.ZDOTDIR}/x` : h.plan.env.PROMPT_COMMAND!.slice(3, -1))).filter((name) => name.startsWith('answer'))).toEqual([]);
+    });
+
+    it('refuse면 까닭만 보이고 claude를 켜지 않는다', async () => {
+      const h = await open();
+      h.proc.write('claude; echo "끝 $?"\r');
+      await h.until(() => h.asks.length === 1);
+      h.plan.answer!(h.asks[0]!.q, 'refuse', 'Docker가 꺼져 있습니다');
+      await h.until(() => h.seen().includes('끝 1'));
+      expect(h.seen()).toContain('Docker가 꺼져 있습니다');
+      expect(h.seen()).not.toContain('진짜[');
+    });
+
+    it('인자가 있거나 command claude이거나 터미널이 아니면 묻지 않는다', async () => {
+      const h = await open();
+      for (const line of ['claude -p hi', 'claude --resume', 'command claude', 'echo "$(claude)"', "sh -c 'claude'"]) {
+        const before = h.seen().split('진짜[').length;
+        h.proc.write(`${line}\r`);
+        await h.until(() => h.seen().split('진짜[').length === before + 1 && h.exec.phase === 'input');
+      }
+      expect(h.seen()).toContain('진짜[-p hi]');
+      expect(h.seen()).toContain('진짜[--resume]');
+      expect(h.asks).toEqual([]);
+    });
+
+    it('기다리다 Ctrl-C를 누르면 프롬프트로 돌아오고 더 기다리지 않는다', async () => {
+      const h = await open();
+      h.proc.write('claude\r');
+      await h.until(() => h.asks.length === 1);
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      h.proc.write('\x03');
+      await h.until(() => h.exec.phase === 'input');
+      expect(h.exec.asking(h.asks[0]!.q)).toBe(false);
+      expect(h.seen()).not.toContain('진짜[');
+    });
+
+    it('뒤에서 도는 작업을 센다', async () => {
+      const h = await open();
+      h.proc.write('sleep 30 &\r');
+      await h.until(() => h.seen().includes('[1]') && h.exec.phase === 'input');
+      h.proc.write('claude\r');
+      await h.until(() => h.asks.length === 1);
+      expect(h.asks[0]!.jobs).toBe(1);
+      h.plan.answer!(h.asks[0]!.q, 'refuse', '작업이 있습니다');
+    });
+
+    it('사용자의 별칭은 평소의 claude로 쓰고, 별칭이 claude를 다시 불러도 돌지 않는다', async () => {
+      const other = fake('other', '별칭');
+      const h = await open(`alias claude='${other}/claude --model x'`);
+      h.proc.write('claude\r');
+      await h.until(() => h.asks.length === 1);
+      h.plan.answer!(h.asks[0]!.q, 'plain', '켭니다');
+      await h.until(() => h.seen().includes('별칭[--model x]'));
+      await h.until(() => h.exec.phase === 'input');
+      h.proc.write('claude -p hi\r');
+      await h.until(() => h.seen().includes('별칭[--model x -p hi]'));
+
+      const again = await open(`alias claude='claude --model y'`);
+      again.proc.write('claude\r');
+      await again.until(() => again.asks.length === 1);
+      again.plan.answer!(again.asks[0]!.q, 'plain', '켭니다');
+      await again.until(() => again.seen().includes('진짜[--model y]'));
+    });
+
+    it('사용자가 정의한 claude 함수는 덮지 않는다', async () => {
+      const h = await open(`claude() { echo "내 함수"; }`);
+      h.proc.write('claude\r');
+      await h.until(() => h.seen().includes('내 함수'));
+      expect(h.asks).toEqual([]);
+    });
+
+    it('표식은 claude가 띄우는 프로그램의 환경에 없다', async () => {
+      const h = await open();
+      writeFileSync(path.join(home, 'bin', 'claude'), `#!/bin/sh\nenv | grep -c -e '^__jgs' -e '^JANGSEUNG' -e ${h.plan.nonce} | sed "s/^/새는 것 /"\n`);
+      h.proc.write('claude -p x\r');
+      await h.until(() => h.seen().includes('새는 것 0'));
+    });
+  });
+}

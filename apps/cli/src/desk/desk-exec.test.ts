@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, rmSync, statSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -111,7 +111,7 @@ afterEach(async () => {
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-async function start(options: { shell?: (aid: string | undefined) => MarkedShell; env?: Record<string, string>; open?: boolean } = {}) {
+async function start(options: { shell?: (aid: string | undefined) => MarkedShell; env?: Record<string, string>; open?: boolean; openHere?: boolean } = {}) {
   const execDir = path.join(temp('dx-'), 'sock');
   const shellTmp = temp('dxs-');
   const client = new FakeClient([session('abc123')]);
@@ -124,7 +124,7 @@ async function start(options: { shell?: (aid: string | undefined) => MarkedShell
     shells.push(shell);
     return shell;
   };
-  const app = new DeskApp(client as unknown as DeskClient, [session('abc123')], io, { spawnShell, shellEnv: options.env ?? { SHELL: '/bin/zsh', HOME: '/home/me', PATH: '/usr/bin' }, shellCwd: '/work/shop', execDir, shellTmp });
+  const app = new DeskApp(client as unknown as DeskClient, [session('abc123')], io, { spawnShell, shellEnv: options.env ?? { SHELL: '/bin/zsh', HOME: '/home/me', PATH: '/usr/bin' }, shellCwd: '/work/shop', execDir, shellTmp, ...(options.openHere ? { openHere: true } : {}) });
   const done = app.run();
   closers.push(async () => {
     for (const shell of shells) shell.end(0);
@@ -165,6 +165,31 @@ describe('jangseung exec → desk의 셸 칸', () => {
     const result = await ctx.exec(['--json', '--', 'make']);
     expect(result.code).toBe(EXIT.commandFailed);
     expect(JSON.parse(result.out[0]!)).toMatchObject({ ok: true, status: 'done', pane: 'shell:1', exitCode: 3, output: 'boom\n', truncated: false });
+  });
+
+  it('스크립트가 넣은 claude는 등록한 폴더에서도 세션을 만들지 않고 까닭을 답한다', async () => {
+    const q = '0123456789abcdef01234567';
+    const folder = temp('dxp-');
+    let dir = '';
+    const ctx = await start({
+      openHere: true,
+      shell: (aid) =>
+        new MarkedShell(aid, async (_line, self) => {
+          self.emit(`\r\n${self.mark('C')}${self.mark('claude', `;${q};0;${Buffer.from(folder).toString('hex')}`)}`);
+          const file = path.join(dir, `answer-${q}`);
+          for (let i = 0; i < 40 && !existsSync(file); i += 1) await wait(25);
+          self.emit(`${existsSync(file) ? readFileSync(file, 'utf8') : '답 없음'}${self.mark('D', ';1')}`);
+          self.prompt();
+        }),
+    });
+    dir = ctx.spawns[0]!.env.ZDOTDIR!;
+    const created: string[] = [];
+    Object.assign(ctx.client, { projects: async () => [{ id: 'p1', name: 'shop', folder }], createSession: async (id: string) => (created.push(id), { id: 'new' }) });
+    ctx.shells[0]!.prompt();
+    const result = await ctx.exec(['--', 'claude']);
+    expect(result.out.join('\n')).toContain('스크립트가 친 claude로는 세션을 열지 않습니다');
+    expect(result.out[0]).toContain('refuse');
+    expect(created).toEqual([]);
   });
 
   it('에이전트 세션 칸 id를 주면 거절하고(14) 그 세션 터미널에도 셸에도 아무것도 보내지 않는다', async () => {

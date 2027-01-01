@@ -10,12 +10,16 @@
  * 그 밖의 셸(fish·sh·nu 등)은 통합 없이 이전처럼 `-l`로 띄운다.
  *
  * 표지에는 셸마다 정한 무작위 표식(aid)을 싣는다. 표식은 셸 안의 비수출 변수에만 두고 환경 변수는 읽자마자 지워, 이후 띄우는 프로그램의 환경에 남지 않는다.
+ * `claude`: 인자 없이 치면 desk에 어떻게 켤지 묻는 함수를 둔다(ADR-379). 물음은 표식이 든 표지로 가고, 답은 이 임시 폴더에
+ * 무작위 번호가 든 이름의 파일로 온다. 인자가 있거나, 입출력이 터미널이 아니거나, 표지를 믿을 수 없는 셸이면 평소의 claude다.
+ * 사용자가 claude를 함수로 정의해 두었으면 덮지 않는다. 별칭이면 그 별칭을 평소의 claude로 쓴다.
  * 후크가 어긋나면(우리 후크가 맨 앞에서 불리지 않음, precmd 함수가 있음 등) 표지를 내지 않는다 — exec는 모르는 상태를 거절한다.
  */
 import { randomBytes } from 'node:crypto';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { MAX_CWD_HEX } from './osc133';
 
 export type IntegrationKind = 'zsh' | 'bash' | 'none';
 
@@ -26,13 +30,53 @@ export interface ShellPlan {
   env: Record<string, string>;
   /** 표지에 실린 표식. 통합이 없으면 undefined */
   nonce?: string;
+  /** claude 물음에 답한다. plain은 평소의 claude를 켜게 하고, refuse는 까닭만 보이고 프롬프트로 돌려보낸다 */
+  answer?(q: string, kind: 'plain' | 'refuse', text: string): void;
   /** 임시 파일을 지운다(여러 번 불려도 된다) */
   cleanup(): void;
 }
 
 const PREFIX = 'jangseung-shell-';
 
+/** zsh와 bash가 같이 쓰는 claude 함수. 첫 프롬프트 직전에 __jgs_wrap이 사용자의 별칭을 거두고 건다 */
+const CLAUDE = `
+  __jgs_plain() {
+    if [[ -n $__jgs_alias ]]; then
+      # 별칭이 다시 claude를 부르면 진짜 CLI로 간다
+      local __jgs_in=1
+      eval "$__jgs_alias \\"\\$@\\""
+    else
+      command claude "$@"
+    fi
+  }
+  __jgs_claude() {
+    if [[ -n \${__jgs_in-} ]]; then command claude "$@"; return; fi
+    if (( $# )) || [[ -z $__jgs_ok || ! -t 0 || ! -t 1 ]]; then __jgs_plain "$@"; return; fi
+    local __q __w __f __k __m __t=0
+    __q=$(command od -An -v -N12 -tx1 /dev/urandom | command tr -d ' \\n')
+    __w=$(printf '%s' "$PWD" | command od -An -v -tx1 | command tr -d ' \\n')
+    if (( \${#__w} > ${MAX_CWD_HEX} )); then printf '%s\\n' '폴더 경로가 너무 길어 세션을 열지 못합니다. 검사 없이 켜려면 command claude' >&2; return 1; fi
+    __f=$__jgs_dir/answer-$__q
+    printf '\\e]133;claude;%s;%s;%s;aid=%s\\a' "$__q" "$(__jgs_jobs)" "$__w" "$__jgs_aid"
+    while [[ ! -e $__f ]]; do
+      command sleep 0.1 || return 130
+      (( __t += 1 ))
+      if (( __t > 3000 )); then printf '%s\\n' 'desk가 답하지 않아 켜지 않았습니다. 검사 없이 켜려면 command claude' >&2; return 1; fi
+    done
+    { IFS= read -r __k; IFS= read -r __m; } < "$__f"
+    command rm -f -- "$__f"
+    if [[ $__k == plain ]]; then
+      printf '%s\\n' "$__m"
+      __jgs_plain
+    else
+      printf '%s\\n' "$__m" >&2
+      return 1
+    fi
+  }
+`;
+
 const ZSH_ENV = `# jangseung 셸 통합(zsh): 사용자 파일은 고치지 않는다
+typeset -g __jgs_dir=$ZDOTDIR
 if [[ -n \${JANGSEUNG_USER_ZDOTDIR-} ]]; then ZDOTDIR=$JANGSEUNG_USER_ZDOTDIR; else unset ZDOTDIR; fi
 unset JANGSEUNG_USER_ZDOTDIR
 typeset -g __jgs_aid=$JANGSEUNG_AID
@@ -77,8 +121,18 @@ if [[ -o interactive && -n $__jgs_aid ]]; then
       PS1=\${PS1//"$__b"/}
     fi
   }
+${CLAUDE}
+  # 명령 치환 안에서도 바깥 셸의 작업을 본다
+  __jgs_jobs() { printf '%s' \${#jobstates}; }
+  __jgs_wrap() {
+    (( \${+functions[claude]} )) && return 0
+    typeset -g __jgs_alias=\${aliases[claude]-}
+    unalias claude 2>/dev/null
+    eval 'claude() { __jgs_claude "$@"; }'
+  }
   # 사용자의 .zshrc가 다 읽힌 뒤 첫 프롬프트 직전에 후크를 건다
   __jgs_boot() {
+    __jgs_wrap
     precmd_functions=(__jgs_precmd \${precmd_functions:#__jgs_boot} __jgs_ps1)
     preexec_functions=(\${preexec_functions:#__jgs_preexec} __jgs_preexec)
     __jgs_precmd
@@ -116,6 +170,15 @@ if (( BASH_VERSINFO[0] > 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] >= 4) )
     fi
     return $e
   }
+${CLAUDE}
+  __jgs_jobs() { jobs -p | command wc -l | command tr -d ' '; }
+  __jgs_dir=\${BASH_SOURCE[0]%/*}
+  __jgs_alias=
+  if ! declare -F claude >/dev/null; then
+    __jgs_alias=\${BASH_ALIASES[claude]-}
+    unalias claude 2>/dev/null
+    eval 'claude() { __jgs_claude "$@"; }'
+  fi
   PS0+=$'\\e]133;C;aid='$__jgs_aid$'\\a'
   PROMPT_COMMAND="__jgs_pre\${PROMPT_COMMAND#"$__jgs_snip"};__jgs_post"
   __jgs_pre
@@ -145,15 +208,21 @@ export function planShell(shell: string, env: Record<string, string>, options: {
     // 우리가 만든 임시 폴더(고유한 이름, 우리 접두사)만 지운다
     if (path.basename(dir).startsWith(PREFIX) && path.dirname(dir) === (options.tmpRoot ?? tmpdir())) rmSync(dir, { recursive: true, force: true });
   };
+  const answer: ShellPlan['answer'] = (q, kind, text) => {
+    // 셸이 쓰다 만 답을 읽지 않게 다 쓴 뒤 이름을 바꾼다. 번호는 해석기가 16진 24자로 확인했다
+    const file = path.join(dir, `answer-${q}`);
+    writeFileSync(`${file}.tmp`, `${kind}\n${text.replace(/[\u0000-\u001f\u007f-\u009f]+/g, ' ')}\n`, { mode: 0o600, flag: 'wx' });
+    renameSync(`${file}.tmp`, file);
+  };
   try {
     if (base === 'zsh') {
       writeFileSync(path.join(dir, '.zshenv'), ZSH_ENV, { mode: 0o600 });
-      return { kind: 'zsh', file: shell, args: ['-l'], env: { ...env, ZDOTDIR: dir, JANGSEUNG_USER_ZDOTDIR: env.ZDOTDIR ?? '', JANGSEUNG_AID: nonce }, nonce, cleanup };
+      return { kind: 'zsh', file: shell, args: ['-l'], env: { ...env, ZDOTDIR: dir, JANGSEUNG_USER_ZDOTDIR: env.ZDOTDIR ?? '', JANGSEUNG_AID: nonce }, nonce, answer, cleanup };
     }
     const hook = path.join(dir, 'hook.bash');
     writeFileSync(hook, BASH_HOOK, { mode: 0o600 });
     const snippet = `. '${hook}'`;
-    return { kind: 'bash', file: shell, args: ['-l'], env: { ...env, PROMPT_COMMAND: env.PROMPT_COMMAND ? `${snippet};${env.PROMPT_COMMAND}` : snippet, JANGSEUNG_AID: nonce }, nonce, cleanup };
+    return { kind: 'bash', file: shell, args: ['-l'], env: { ...env, PROMPT_COMMAND: env.PROMPT_COMMAND ? `${snippet};${env.PROMPT_COMMAND}` : snippet, JANGSEUNG_AID: nonce }, nonce, answer, cleanup };
   } catch {
     cleanup();
     return none;

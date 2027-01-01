@@ -44,7 +44,8 @@ verify:
   --logs             서비스 로그를 함께 출력한다
 
 jangseung (명령 없이):
-  스튜디오를 브라우저 없이 뒤에서 띄우고(이미 떠 있으면 재사용) 바로 터미널 작업대(desk)를 연다
+  스튜디오를 브라우저 없이 뒤에서 띄우고(이미 떠 있으면 재사용) 바로 터미널 작업대(desk)를 연다. 되살릴 칸이 없으면 지금 폴더의 셸 칸이 열린다
+  Docker가 꺼져 있어도 열린다. AI 새 요청(Ctrl-b n)에는 Docker가 필요하다
   실험 기능(JANGSEUNG_EXPERIMENTAL=1)과 Codex(JANGSEUNG_BACKENDS=codex)를 켜서 띄운다. 직접 정한 값이 있으면 그대로 쓴다
   desk를 나가도 스튜디오는 뒤에서 돈다. 끄기는 jangseung stop
 
@@ -52,7 +53,7 @@ launch:
   스튜디오를 화면 없이 백그라운드로 띄운다. 이미 떠 있으면 새로 띄우지 않는다. 화면은 desk다
   준비 로그는 ~/.cache/jangseung/launch/studio.log, PID는 studio.pid에 남는다
   --mode      local(기본, 이 PC의 Claude Code) | commandcode | codex
-  --port      기본 3000
+  --port      적으면 그 포트만 쓴다. 적지 않으면 떠 있는 스튜디오에 붙고, 없으면 3000(다른 프로그램이 쓰면 3100부터 빈 포트)에 띄운다
 
 desk:
   터미널 하나에서 여러 AI CLI를 나란히 쓴다. 왼쪽은 스페이스(프로젝트), 오른쪽은 세션 카드 화면(Ctrl-b w) 또는 터미널 칸 1·2·4개
@@ -118,13 +119,15 @@ sandbox:
 ${CTL_USAGE}`;
 
 /** --mode·--port를 검사한다. 잘못됐으면 안내를 찍고 종료 코드 2 */
-function modeAndPort(modeValue: string | undefined, portValue: string | undefined): { mode: LaunchMode; port: number } | number {
+function modeAndPort(modeValue: string | undefined, portValue: string | undefined): { mode: LaunchMode; port?: number } | number {
   const mode = modeValue ?? 'local';
   if (!LAUNCH_MODES.includes(mode as LaunchMode)) {
     console.error(`--mode는 ${LAUNCH_MODES.join(', ')} 중 하나여야 합니다 (지금 값: ${modeValue})`);
     return 2;
   }
-  const port = portValue === undefined ? 3000 : Number(portValue);
+  // 적지 않은 포트는 launch가 고른다(떠 있는 스튜디오의 포트, 없으면 3000이나 빈 포트)
+  if (portValue === undefined) return { mode: mode as LaunchMode };
+  const port = Number(portValue);
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
     console.error(`--port는 1~65535 사이의 정수여야 합니다 (지금 값: ${portValue})`);
     return 2;

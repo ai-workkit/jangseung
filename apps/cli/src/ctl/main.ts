@@ -5,7 +5,7 @@
  */
 import { parseArgs } from 'node:util';
 import { connectStudio, CtlError, type ConnectOptions } from './connect';
-import { DEFAULT_TIMING, events, exitFor, keys, ls, newSession, read, send, status, stopSession, wait, type Ctx } from './commands';
+import { DEFAULT_TIMING, events, exitFor, keys, ls, newSession, read, send, status, stopSession, studioStatus, wait, type Ctx } from './commands';
 import { finishSendText, readFileText, readStdinText, sendSourceOf, type StdinLike } from './send-input';
 import { EXIT, WAIT_TARGETS, type WaitTarget } from './phase';
 import { EXEC_DEFAULTS, execCommand } from './exec';
@@ -23,11 +23,11 @@ export const CTL_USAGE = `스크립트로 세션 제어:
   jangseung keys <세션> <키...> [--json]
   jangseung wait <세션> [--for idle|input|permission|done|gate|any] [--timeout <초>] [--changed] [--json]
   jangseung read <세션> [--lines <N>] [--raw] [--json]
-  jangseung status <세션> [--json]
+  jangseung status [<세션>] [--json]                    세션이 없으면 붙은 스튜디오의 주소와 세션 수
   jangseung stop --session <세션> [--json]
   jangseung events [--session <세션>] [--json]
   jangseung exec [--pane <칸 id>] [--desk <pid>] [--timeout <초>] [--max-bytes <N>] [--json] -- <명령> [인자...]
-  모든 명령: --port <n>(스튜디오 포트, 기본: launch가 남긴 포트, 없으면 3000)
+  모든 명령: --port <n>(적지 않아도 떠 있는 스튜디오에 붙는다)
 
   <세션>은 id 전체나 겹치지 않는 앞부분이다. <프로젝트>는 id나 이름이다
   ls      세션 목록: id, 상태, 게이트, 프로젝트, AI, 제목, 마지막 활동(탭으로 나눈 줄). --project로 한 프로젝트만
@@ -229,7 +229,11 @@ export async function ctlMain(argv: string[], deps: CtlDeps): Promise<number> {
         break;
       }
       case 'status':
-        need(1, 'jangseung status <세션> [--json]');
+        if (rest.length === 0) {
+          run = (ctx) => studioStatus(ctx);
+          break;
+        }
+        need(1, 'jangseung status [<세션>] [--json]');
         run = (ctx) => status(ctx, rest[0]!);
         break;
       case 'stop':

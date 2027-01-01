@@ -5,6 +5,7 @@
  *   ESC ] 133 ; C ; aid=<표식> BEL        출력 시작(명령이 돌기 시작했다)
  *   ESC ] 133 ; E ; aid=<표식> BEL        출력 끝(zsh만: 프롬프트 줄맞춤 글자가 나오기 직전. 없으면 D까지가 출력이다)
  *   ESC ] 133 ; D ; <종료 코드> ; aid=<표식> BEL   명령이 끝났다
+ *   ESC ] 133 ; claude ; <물음 번호> ; <뒤에서 도는 작업 수> ; <폴더(16진)> ; aid=<표식> BEL   사람이 인자 없이 claude를 쳤다(shell-integration의 함수)
  * 끝은 BEL이나 ST(ESC \). 순수 함수 꼴이다(입력 조각을 받아 조각과 표지를 낸다).
  *
  * 표식(aid): 명령이 찍는 출력에도 이 표지가 들어 있을 수 있다(파일·네트워크에서 온 글을 그대로 찍는 경우). 셸을 띄울 때 정한 무작위 표식이
@@ -14,24 +15,47 @@
 
 export type MarkKind = 'A' | 'B' | 'C' | 'D' | 'E';
 
-export type Chunk = { type: 'text'; text: string } | { type: 'mark'; kind: MarkKind; /** D에서만. 읽지 못했으면 undefined */ exit?: number };
+export type Chunk = { type: 'text'; text: string } | { type: 'mark'; kind: MarkKind; /** D에서만. 읽지 못했으면 undefined */ exit?: number } | ({ type: 'claude' } & ClaudeAsk);
 
+/** 셸이 desk에 묻는다: 이 폴더에서 claude를 쳤는데 어떻게 켤까 */
+export interface ClaudeAsk {
+  /** 답을 받을 파일 이름에 쓰는 무작위 번호 */
+  q: string;
+  /** 이 셸이 뒤에서 돌리는 작업 수 */
+  jobs: number;
+  cwd: string;
+}
+
+/** claude 표지에 싣는 폴더의 상한(16진 글자). 경로 1,024바이트다 */
+export const MAX_CWD_HEX = 2048;
 /** 끝나지 않은 OSC를 붙잡아 두는 상한(글자). 넘으면 표지가 아닌 글로 흘려보낸다(끝 없는 출력이 메모리를 먹지 않게) */
-export const MAX_PENDING_OSC = 512;
+export const MAX_PENDING_OSC = MAX_CWD_HEX + 256;
 
 const ESC = '\x1b';
 const BEL = '\x07';
+
+function parseAsk(fields: readonly string[]): Chunk | undefined {
+  const [q, jobs, hex] = fields;
+  if (fields.length !== 3 || !/^[0-9a-f]{24}$/.test(q!) || !/^\d{1,4}$/.test(jobs!) || !/^(?:[0-9a-f]{2})+$/.test(hex!) || hex!.length > MAX_CWD_HEX) return undefined;
+  try {
+    const cwd = new TextDecoder('utf-8', { fatal: true }).decode(Buffer.from(hex!, 'hex'));
+    return cwd.startsWith('/') && !cwd.includes('\0') ? { type: 'claude', q: q!, jobs: Number(jobs), cwd } : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 function parseMark(body: string, nonce: string): Chunk | undefined {
   // body: "133;A;aid=..." 꼴(앞의 ESC ]와 끝의 BEL/ST는 뗐다)
   const parts = body.split(';');
   if (parts[0] !== '133' || parts.length < 2) return undefined;
   const kind = parts[1];
-  if (kind !== 'A' && kind !== 'B' && kind !== 'C' && kind !== 'D' && kind !== 'E') return undefined;
+  if (kind !== 'claude' && kind !== 'A' && kind !== 'B' && kind !== 'C' && kind !== 'D' && kind !== 'E') return undefined;
   const rest = parts.slice(2);
   const aids = rest.filter((part) => part.startsWith('aid='));
   // 표식이 정확히 하나, 그리고 우리 것이어야 한다
   if (aids.length !== 1 || aids[0] !== `aid=${nonce}`) return undefined;
+  if (kind === 'claude') return parseAsk(rest.filter((part) => part !== aids[0]));
   if (kind !== 'D') return { type: 'mark', kind };
   const first = rest.find((part) => !part.startsWith('aid='));
   const exit = first !== undefined && /^\d{1,3}$/.test(first) && Number(first) <= 255 ? Number(first) : undefined;

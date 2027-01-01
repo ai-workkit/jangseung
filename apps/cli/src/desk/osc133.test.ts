@@ -99,3 +99,19 @@ describe('OSC 133 해석기', () => {
     expect(texts(second)).toBe('y');
   });
 });
+
+describe('claude 물음', () => {
+  const q = '0123456789abcdef01234567';
+  const hex = (text: string) => Buffer.from(text).toString('hex');
+  const ask = (fields: string, aid = NONCE) => new Osc133Parser(NONCE).feed(`\x1b]133;claude;${fields};aid=${aid}\x07`);
+
+  it('표식이 맞으면 번호, 작업 수, 폴더를 읽는다(한글과 세미콜론이 든 경로)', () => {
+    expect(ask(`${q};2;${hex('/집/a;b')}`)).toEqual([{ type: 'claude', q, jobs: 2, cwd: '/집/a;b' }]);
+  });
+
+  it('표식이 틀리거나 꼴이 어긋나면 글로 둔다', () => {
+    for (const chunks of [ask(`${q};0;${hex('/a')}`, 'f'.repeat(32)), ask(`../../x;0;${hex('/a')}`), ask(`${q};0;${hex('a')}`), ask(`${q};0;ff`), ask(`${q};0;zz`), ask(`${q};0;${hex('/a')};x`), ask(`${q};;${hex('/a')}`)]) {
+      expect(chunks.every((chunk) => chunk.type === 'text')).toBe(true);
+    }
+  });
+});
