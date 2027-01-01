@@ -656,6 +656,6 @@ export function exitFor(error: unknown): { code: number; message: string } {
     return { code: EXIT.failed, message: error.message };
   }
   // fetch가 연결하지 못했다(스튜디오가 꺼져 있다)
-  if (error instanceof TypeError) return { code: EXIT.unreachable, message: `스튜디오에 붙지 못했습니다: ${error.cause instanceof Error ? error.cause.message : error.message}. 먼저 \`jangseung launch\`로 띄우세요` };
+  if (error instanceof TypeError) return { code: EXIT.unreachable, message: `스튜디오에 붙지 못했습니다: ${error.cause instanceof Error ? error.cause.message : error.message}. 켭니다: jangseung` };
   return { code: EXIT.failed, message: error instanceof Error ? error.message : String(error) };
 }

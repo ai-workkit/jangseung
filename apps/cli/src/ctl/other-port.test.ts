@@ -34,10 +34,10 @@ async function listen(server: Server | ReturnType<typeof createTcp>): Promise<nu
 const http = (handler: RequestListener) => listen(createServer(handler));
 
 /** launch가 남긴 기록의 포트로 ls를 부른다(포트를 적지 않는다) */
-async function ls(port: number) {
+async function ls(port: number, ...options: string[]) {
   writeFileSync(path.join(home, '.cache', 'jangseung', 'launch', 'studio.pid'), JSON.stringify({ pid: 1, port, mode: 'local' }));
   const err: string[] = [];
-  const code = await ctlMain(['ls'], { env: { HOME: home }, out: () => {}, err: (line) => err.push(line) });
+  const code = await ctlMain(['ls', ...options], { env: { HOME: home }, out: () => {}, err: (line) => err.push(line) });
   return { code, text: err.join('\n') };
 }
 
@@ -70,10 +70,13 @@ describe('스튜디오가 꺼져 있고 그 포트를 다른 프로그램이 쓸
     expect(await usedByOther('')).toBe(false);
   });
 
-  it('아무도 듣지 않으면 전처럼 붙지 못했다고 하고, 스튜디오가 거절한 것이면 그 까닭을 그대로 보인다', async () => {
+  it('아무도 듣지 않으면 꺼져 있다고 하고, 포트를 적었으면 그 주소를 보인다. 스튜디오가 거절한 것이면 그 까닭을 그대로 보인다', async () => {
     const port = await listen(createTcp());
     await new Promise<void>((resolve) => servers.pop()!.close(() => resolve()));
-    expect((await ls(port)).text).toContain('스튜디오에 붙지 못했습니다');
+    expect(await ls(port)).toEqual({ code: EXIT.unreachable, text: '스튜디오가 꺼져 있습니다. 켭니다: jangseung' });
+    const chosen = (await ls(port, '--port', String(port))).text;
+    expect(chosen).toContain('스튜디오에 붙지 못했습니다');
+    expect(chosen).toContain(String(port));
 
     const studio = await http((request, response) => {
       if (request.url === '/api/health') response.end(JSON.stringify({ app: 'b-studio' }));
