@@ -195,11 +195,7 @@ pub fn plan_lanes(tasks: &[PlanTask], max_tasks: f64, max_lanes: f64, backslash_
     for a in 0..lanes.len() {
         for b in (a + 1)..lanes.len() {
             for left in &lanes[a].paths {
-                let left_name = js::well_formed_from_encoded(left);
-                let overlap = lanes[b].paths.iter().find(|right| {
-                    let right_name = js::well_formed_from_encoded(right);
-                    path_policy::is_protected_path(&left_name, &right_name, backslash_sep) || path_policy::is_protected_path(&right_name, &left_name, backslash_sep)
-                });
+                let overlap = lanes[b].paths.iter().find(|right| overlaps(left, right, backslash_sep));
                 if let Some(overlap) = overlap {
                     return Err(format!("병렬 레인의 쓰기 범위가 겹칩니다: {} '{}' ↔ {} '{}'", lanes[a].id, left, lanes[b].id, overlap));
                 }
@@ -207,6 +203,123 @@ pub fn plan_lanes(tasks: &[PlanTask], max_tasks: f64, max_lanes: f64, backslash_
         }
     }
     Ok(lanes)
+}
+
+/// 명세 파일 검사가 찾은 문제 하나. `task`는 그 문제가 있는 작업의 입력 순번(파일 전체의 문제면 없다)
+#[derive(Clone, Debug, PartialEq)]
+pub struct PlanProblem {
+    pub task: Option<usize>,
+    pub message: String,
+}
+
+/// 작업 명세 파일(사람이 저장소에 둔 계획)의 문제를 **모두** 모은다. 비어 있으면 `plan_lanes`도 통과한다(아래 테스트가 두 판정을 견준다).
+///
+/// `plan_lanes`는 첫 문제에서 멈춘다. 사람이 고치는 파일은 한 번에 모두 보여야 해 따로 둔다. 막는 쪽이다.
+/// `reserved`는 어느 작업도 고치지 못하는 파일(계약 파일과 명세 파일 자신)이다. 거부 목록이라 넓게 맞춘다(대소문자·정규화를 접은 이름)
+pub fn plan_problems(tasks: &[PlanTask], reserved: &[String], max_tasks: f64, max_lanes: f64, backslash_sep: bool) -> Vec<PlanProblem> {
+    let mut problems: Vec<PlanProblem> = Vec::new();
+    let mut at = |task: Option<usize>, message: String| problems.push(PlanProblem { task, message });
+    if tasks.len() as f64 > max_tasks {
+        at(None, format!("작업은 {}개까지입니다 (파일: {}개)", number_to_string(max_tasks), tasks.len()));
+    }
+    // 겹친 id는 첫 번째 것을 그 이름의 작업으로 본다
+    let mut by_id: HashMap<&str, usize> = HashMap::new();
+    for (i, task) in tasks.iter().enumerate() {
+        if let Some(first) = by_id.get(task.id.as_str()) {
+            at(Some(i), format!("id '{}'가 겹칩니다({}번째 작업과 같습니다)", task.id, first + 1));
+        } else {
+            by_id.insert(&task.id, i);
+        }
+    }
+    for (i, task) in tasks.iter().enumerate() {
+        for dependency in &task.depends_on {
+            if *dependency == task.id {
+                at(Some(i), "자기 자신을 기다립니다".to_owned());
+            } else if !by_id.contains_key(dependency.as_str()) {
+                at(Some(i), format!("없는 작업 '{dependency}'을(를) 기다립니다"));
+            }
+        }
+    }
+    let edges = |i: usize| -> Vec<usize> { tasks[i].depends_on.iter().filter_map(|d| by_id.get(d.as_str()).copied()).filter(|&d| d != i).collect() };
+
+    // 순환: 깊이 우선으로 가다 지금 길 위의 작업을 다시 만나면 그 길이 순환이다
+    let mut done = vec![false; tasks.len()];
+    for start in 0..tasks.len() {
+        if done[start] {
+            continue;
+        }
+        let mut path: Vec<(usize, Vec<usize>)> = vec![(start, edges(start))];
+        while let Some((current, rest)) = path.last_mut() {
+            let current = *current;
+            let Some(next) = rest.pop() else {
+                done[current] = true;
+                path.pop();
+                continue;
+            };
+            if let Some(from) = path.iter().position(|(i, _)| *i == next) {
+                let names: Vec<&str> = path[from..].iter().map(|(i, _)| tasks[*i].id.as_str()).chain([tasks[next].id.as_str()]).collect();
+                at(Some(next), format!("서로 기다리는 순환입니다: {}", names.join(" → ")));
+            } else if !done[next] {
+                let onward = edges(next);
+                path.push((next, onward));
+            }
+        }
+    }
+
+    // 기다림으로 이어진 작업은 한 레인(한 세션)에서 차례로 돈다
+    let mut parent: Vec<usize> = (0..tasks.len()).collect();
+    for i in 0..tasks.len() {
+        for d in edges(i) {
+            let (a, b) = (find(&mut parent, i), find(&mut parent, d));
+            parent[a] = b;
+        }
+    }
+    let lane_of: Vec<usize> = (0..tasks.len()).map(|i| find(&mut parent, i)).collect();
+    let mut heads: Vec<usize> = Vec::new();
+    for i in 0..tasks.len() {
+        let Some(&head) = heads.iter().find(|&&h| lane_of[h] == lane_of[i]) else {
+            heads.push(i);
+            continue;
+        };
+        for (name, left, right, fallback) in [("backend", &tasks[head].backend, &tasks[i].backend, "서버 기본"), ("model", &tasks[head].model, &tasks[i].model, "기본")] {
+            if left != right {
+                at(Some(i), format!("기다림으로 이어진 작업은 한 세션에서 차례로 돌아 {name}이 같아야 합니다: {}({}) ↔ {}({})", tasks[head].id, left.as_deref().unwrap_or(fallback), tasks[i].id, right.as_deref().unwrap_or(fallback)));
+            }
+        }
+    }
+    if heads.len() as f64 > max_lanes {
+        at(None, format!("함께 도는 작업 묶음은 {}개까지입니다 (파일: {}개). blocked_by로 잇거나 JANGSEUNG_MAX_LANES를 올리세요", number_to_string(max_lanes), heads.len()));
+    }
+
+    // 함께 도는(다른 레인의) 작업끼리 고쳐도 되는 경로가 겹치면 합칠 때 어느 쪽이 맞는지 정할 수 없다
+    for i in 0..tasks.len() {
+        for j in (i + 1)..tasks.len() {
+            if lane_of[i] == lane_of[j] {
+                continue;
+            }
+            for left in &tasks[i].paths {
+                for right in &tasks[j].paths {
+                    if overlaps(left, right, backslash_sep) {
+                        at(Some(j), format!("함께 도는 작업 '{}'과 고쳐도 되는 경로가 겹칩니다: '{right}' ↔ '{left}'. 경로를 나누거나 blocked_by로 차례를 정하세요", tasks[i].id));
+                    }
+                }
+            }
+        }
+    }
+    for (i, task) in tasks.iter().enumerate() {
+        for file in reserved {
+            if let Some(path) = task.paths.iter().find(|path| overlaps(path, file, backslash_sep)) {
+                at(Some(i), format!("고쳐도 되는 경로 '{path}'에 아무 작업도 고치지 못하는 파일 '{file}'이 들어 있습니다"));
+            }
+        }
+    }
+    problems
+}
+
+/// 두 경로가 겹치는가(거부 목록: 파일 시스템이 실제로 쓰는 이름으로 넓게 견준다)
+fn overlaps(left: &str, right: &str, backslash_sep: bool) -> bool {
+    let (left, right) = (js::well_formed_from_encoded(left), js::well_formed_from_encoded(right));
+    path_policy::is_protected_path(&left, &right, backslash_sep) || path_policy::is_protected_path(&right, &left, backslash_sep)
 }
 
 /// 파일이 그 작업(레인)의 쓰기 범위 안에 있는지(허용 목록). 글자는 `encodeLoneSurrogates`한 것이다
@@ -278,5 +391,62 @@ mod tests {
         assert!(!is_in_scope("web/app/ORDERS/page.tsx", &paths, false));
         assert!(!is_in_scope("web/app/orders/../../x", &paths, false));
         assert!(!is_in_scope("web/app/orders/page.tsx", &[], false));
+    }
+
+    fn messages(tasks: &[PlanTask], reserved: &[&str]) -> Vec<(Option<usize>, String)> {
+        let reserved: Vec<String> = reserved.iter().map(|r| (*r).to_owned()).collect();
+        plan_problems(tasks, &reserved, 6.0, 3.0, false).into_iter().map(|p| (p.task, p.message)).collect()
+    }
+
+    #[test]
+    fn 명세_검사는_문제를_모두_모은다() {
+        let tasks = vec![task("a", &["b"], &["web"]), task("b", &["a", "nope", "b"], &["api"]), task("c", &[], &["API/orders"]), task("c", &[], &["docs"])];
+        let found = messages(&tasks, &["docs/openapi.yaml"]);
+        let text: Vec<&str> = found.iter().map(|(_, m)| m.as_str()).collect();
+        assert_eq!(text.len(), 6, "{text:?}");
+        assert!(text[0].starts_with("id 'c'가 겹칩니다(3번째"));
+        assert_eq!(found[1], (Some(1), "없는 작업 'nope'을(를) 기다립니다".to_owned()));
+        assert_eq!(found[2], (Some(1), "자기 자신을 기다립니다".to_owned()));
+        assert_eq!(found[3], (Some(0), "서로 기다리는 순환입니다: a → b → a".to_owned()));
+        assert!(text[4].contains("함께 도는 작업 'b'과") && text[4].contains("'API/orders' ↔ 'api'"));
+        assert_eq!(found[5].0, Some(3));
+        assert!(text[5].contains("'docs'") && text[5].contains("docs/openapi.yaml"));
+    }
+
+    #[test]
+    fn 명세_검사는_상한과_한_세션의_모델을_본다() {
+        let many: Vec<PlanTask> = ["a", "b", "c", "d", "e", "f", "g"].iter().map(|id| task(id, &[], &[id])).collect();
+        let text: Vec<String> = messages(&many, &[]).into_iter().map(|(_, m)| m).collect();
+        assert!(text[0].starts_with("작업은 6개까지입니다 (파일: 7개)"));
+        assert!(text[1].starts_with("함께 도는 작업 묶음은 3개까지입니다 (파일: 7개)"));
+        let mut next = task("b", &["a"], &["y"]);
+        next.model = Some("m".to_owned());
+        next.backend = Some("codex".to_owned());
+        let text: Vec<String> = messages(&[task("a", &[], &["x"]), next], &[]).into_iter().map(|(_, m)| m).collect();
+        assert_eq!(text.len(), 2);
+        assert!(text[0].contains("backend이 같아야") && text[1].contains("model이 같아야"));
+    }
+
+    /// 두 판정이 갈라지면 검사를 통과한 파일이 시작할 때 거절되거나, 거절된 파일이 돈다
+    #[test]
+    fn 문제가_없다는_답은_레인_나누기가_통과한다는_답과_같다() {
+        let scopes = ["web", "web/lib", "api", "WEB", "docs"];
+        let depends: [&[&str]; 5] = [&[], &["a"], &["b"], &["a", "c"], &["z"]];
+        let mut passed = 0;
+        for s1 in scopes {
+            for s2 in scopes {
+                for s3 in scopes {
+                    for d1 in depends {
+                        for d2 in depends {
+                            let tasks = vec![task("a", d1, &[s1]), task("b", d2, &[s2]), task("c", &[], &[s3])];
+                            let ok = plan_lanes(&tasks, 6.0, 3.0, false).is_ok();
+                            assert_eq!(messages(&tasks, &[]).is_empty(), ok, "{tasks:?}");
+                            passed += usize::from(ok);
+                        }
+                    }
+                }
+            }
+        }
+        assert!(passed > 50);
     }
 }

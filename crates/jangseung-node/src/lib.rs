@@ -2538,6 +2538,15 @@ pub fn task_plan_lanes(tasks_json: String, max_tasks: f64, max_lanes: f64, backs
     .to_string())
 }
 
+/// 명세 파일의 문제를 모두 모은다. `tasks_json`은 `task_plan_lanes`와 같은 꼴이고 `reserved`는 아무 작업도 고치지 못하는 파일이다. `[{task?: 입력 순번, message}]` JSON
+#[napi]
+pub fn task_plan_problems(tasks_json: String, reserved: Vec<String>, max_tasks: f64, max_lanes: f64, backslash_sep: bool) -> Result<String> {
+    let inputs: Vec<PlanTaskInput> = parse::<Vec<PlanTaskInput>>(&tasks_json, "작업 명세")?;
+    let tasks: Vec<tp::PlanTask> = inputs.into_iter().map(|t| tp::PlanTask { id: t.id, depends_on: t.depends_on, backend: t.backend, model: t.model, paths: t.paths }).collect();
+    let problems = tp::plan_problems(&tasks, &reserved, max_tasks, max_lanes, backslash_sep);
+    Ok(serde_json::Value::from(problems.into_iter().map(|p| serde_json::json!({ "task": p.task, "message": p.message })).collect::<Vec<_>>()).to_string())
+}
+
 /// `file`·`paths`는 TS가 `encodeLoneSurrogates`한 글자
 #[napi]
 pub fn task_plan_is_in_scope(file: String, paths: Vec<String>, backslash_sep: bool) -> bool {

@@ -769,6 +769,8 @@ interface NativeGuard {
   // reqIntegrityRestore는 { unchanged: true } | { needsIds: 글 }(그 글의 요구사항 id를 textIds로 주고 다시 부른다) | { text }
   taskPlanLimits(maxLanes: string | null | undefined, maxTasks: string | null | undefined): string;
   taskPlanLanes(tasksJson: string, maxTasks: number, maxLanes: number, backslashSep: boolean): string;
+  /** 명세 파일의 문제를 모두: [{ task: 입력 순번 | null, message }]. reserved는 아무 작업도 고치지 못하는 파일 */
+  taskPlanProblems(tasksJson: string, reserved: string[], maxTasks: number, maxLanes: number, backslashSep: boolean): string;
   taskPlanIsInScope(file: string, paths: string[], backslashSep: boolean): boolean;
   reqIntegrityDiff(before: string | null | undefined, after: string | null | undefined, beforeEffective: string[], afterEffective: string[], afterIds: string[]): string;
   reqIntegrityHasTamper(diffJson: string): boolean;
