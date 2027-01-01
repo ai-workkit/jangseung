@@ -1,0 +1,390 @@
+{
+  "http": [
+    {
+      "body": {
+        "error": "예제 폴더의 프로젝트는 빼거나 다시 이을 수 없습니다"
+      },
+      "contentType": "application/json",
+      "method": "DELETE",
+      "path": "/api/projects/demo",
+      "status": 400,
+      "step": "빼기: 예제"
+    },
+    {
+      "body": {
+        "error": "프로젝트를 찾을 수 없습니다"
+      },
+      "contentType": "application/json",
+      "method": "DELETE",
+      "path": "/api/projects/nope",
+      "status": 404,
+      "step": "빼기: 없는 프로젝트"
+    },
+    {
+      "body": {
+        "error": "폴더 경로를 적어 주세요"
+      },
+      "contentType": "application/json",
+      "method": "POST",
+      "path": "/api/projects/nope/relink",
+      "sent": "{}",
+      "status": 400,
+      "step": "다시 잇기: 경로 없음(없는 프로젝트보다 앞이다)"
+    },
+    {
+      "body": {
+        "error": "예제 폴더의 프로젝트는 빼거나 다시 이을 수 없습니다"
+      },
+      "contentType": "application/json",
+      "method": "POST",
+      "path": "/api/projects/demo/relink",
+      "sent": "{\"path\":\"<root>/work/moved\"}",
+      "status": 400,
+      "step": "다시 잇기: 예제"
+    },
+    {
+      "body": {
+        "error": "프로젝트를 찾을 수 없습니다"
+      },
+      "contentType": "application/json",
+      "method": "POST",
+      "path": "/api/projects/nope/relink",
+      "sent": "{\"path\":\"<root>/work/moved\"}",
+      "status": 404,
+      "step": "다시 잇기: 없는 프로젝트"
+    },
+    {
+      "body": {
+        "error": "폴더가 아닙니다: <root>/work/nope"
+      },
+      "contentType": "application/json",
+      "method": "POST",
+      "path": "/api/projects/shop/relink",
+      "sent": "{\"path\":\"<root>/work/nope\"}",
+      "status": 400,
+      "step": "다시 잇기: 없는 폴더"
+    },
+    {
+      "body": {
+        "error": "이미 다른 프로젝트(used)로 등록한 폴더입니다"
+      },
+      "contentType": "application/json",
+      "method": "POST",
+      "path": "/api/projects/shop/relink",
+      "sent": "{\"path\":\"<root>/work/used\"}",
+      "status": 409,
+      "step": "다시 잇기: 다른 프로젝트의 폴더"
+    },
+    {
+      "body": {
+        "error": "이미 다른 프로젝트(used)로 등록한 폴더입니다"
+      },
+      "contentType": "application/json",
+      "method": "POST",
+      "path": "/api/projects/shop/relink",
+      "sent": "{\"path\":\"<root>/work/used-link\"}",
+      "status": 409,
+      "step": "다시 잇기: 링크로 가도 같은 폴더다"
+    },
+    {
+      "body": {
+        "error": "이미 다른 프로젝트(bare)로 등록한 폴더입니다"
+      },
+      "contentType": "application/json",
+      "method": "POST",
+      "path": "/api/projects/shop/relink",
+      "sent": "{\"path\":\"<root>/work/bare\"}",
+      "status": 409,
+      "step": "다시 잇기: 다른 프로젝트의 폴더(studio.yaml이 없다)"
+    },
+    {
+      "body": {
+        "package.json": "{\"dependencies\":{\"next\":\"16.0.0\"},\"scripts\":{\"test\":\"vitest run\"}}",
+        "pnpm-lock.yaml": ""
+      },
+      "contentType": null,
+      "method": "OBSERVE",
+      "path": "work/bare",
+      "status": 0,
+      "step": "다른 프로젝트의 폴더에 쓰지 않았다"
+    },
+    {
+      "body": {
+        "error": "이미 다른 프로젝트(demo)로 등록한 폴더입니다"
+      },
+      "contentType": "application/json",
+      "method": "POST",
+      "path": "/api/projects/shop/relink",
+      "sent": "{\"path\":\"<root>/projects/demo\"}",
+      "status": 409,
+      "step": "다시 잇기: 예제 폴더"
+    },
+    {
+      "body": {
+        "error": "Next.js·Vite·Spring Boot·FastAPI 앱을 찾지 못했습니다. 테스트 명령을 하나 골라 코드·테스트만으로 등록하거나 studio.yaml을 직접 쓰세요"
+      },
+      "contentType": "application/json",
+      "method": "POST",
+      "path": "/api/projects/shop/relink",
+      "sent": "{\"path\":\"<root>/work/empty\"}",
+      "status": 400,
+      "step": "다시 잇기: 스택을 모르는 폴더"
+    },
+    {
+      "body": {
+        ".": "{\"version\":1,\"projects\":[{\"id\":\"shop\",\"path\":\"<root>/work/shop\",\"addedAt\":\"2026-01-01T00:00:00.000Z\",\"generatedHashes\":{\"studio.yaml\":\"old\"},\"color\":\"red\"},{\"id\":\"used\",\"path\":\"<root>/work/used\",\"addedAt\":\"2026-01-02T00:00:00.000Z\"},{\"id\":\"gone\",\"path\":\"<root>/work/gone\",\"addedAt\":\"2026-01-03T00:00:00.000Z\"},{\"id\":\"bare\",\"path\":\"<root>/work/bare\",\"addedAt\":\"2026-01-04T00:00:00.000Z\"}]}"
+      },
+      "contentType": null,
+      "method": "OBSERVE",
+      "path": "home/.config/jangseung/projects.json",
+      "status": 0,
+      "step": "거절한 요청은 등록을 바꾸지 않는다"
+    },
+    {
+      "body": null,
+      "contentType": "application/json",
+      "method": "POST",
+      "path": "/api/sessions",
+      "status": 201,
+      "step": "등록한 프로젝트로 세션을 연다"
+    },
+    {
+      "body": {
+        "error": "이 프로젝트에 열린 세션이 1개 있어 뺄 수 없습니다. 세션을 멈춘 뒤 다시 하세요"
+      },
+      "contentType": "application/json",
+      "method": "DELETE",
+      "path": "/api/projects/shop",
+      "status": 409,
+      "step": "열린 세션이 있으면 뺄 수 없다"
+    },
+    {
+      "body": {
+        "error": "이 프로젝트에 열린 세션이 1개 있어 다시 이을 수 없습니다. 세션을 멈춘 뒤 다시 하세요"
+      },
+      "contentType": "application/json",
+      "method": "POST",
+      "path": "/api/projects/shop/relink",
+      "sent": "{\"path\":\"<root>/work/untouched\"}",
+      "status": 409,
+      "step": "열린 세션이 있으면 다시 이을 수 없다"
+    },
+    {
+      "body": {
+        "package.json": "{\"dependencies\":{\"next\":\"16.0.0\"},\"scripts\":{\"test\":\"vitest run\"}}",
+        "pnpm-lock.yaml": ""
+      },
+      "contentType": null,
+      "method": "OBSERVE",
+      "path": "work/untouched",
+      "status": 0,
+      "step": "폴더에 쓰지 않았다"
+    },
+    {
+      "body": {
+        "error": "이 프로젝트에 열린 세션이 1개 있어 다시 이을 수 없습니다. 세션을 멈춘 뒤 다시 하세요"
+      },
+      "contentType": "application/json",
+      "method": "POST",
+      "path": "/api/projects/shop/relink",
+      "sent": "{\"path\":\"<root>/work/nope\"}",
+      "status": 409,
+      "step": "열린 세션 거절이 폴더 검사보다 앞이다"
+    },
+    {
+      "body": null,
+      "contentType": "application/json",
+      "method": "DELETE",
+      "path": "/api/sessions/<id>",
+      "status": 200,
+      "step": "세션을 멈춘다"
+    },
+    {
+      "body": {
+        "excluded": false,
+        "id": "shop",
+        "path": "<root>/work/shop",
+        "written": []
+      },
+      "contentType": "application/json",
+      "method": "POST",
+      "path": "/api/projects/shop/relink",
+      "sent": "{\"path\":\"<root>/work/shop\"}",
+      "status": 200,
+      "step": "같은 폴더로 다시 잇기"
+    },
+    {
+      "body": {
+        "excluded": false,
+        "id": "shop",
+        "path": "<root>/work/moved",
+        "written": [
+          "studio.yaml",
+          "compose.b-studio.yaml",
+          "Dockerfile.b-studio"
+        ]
+      },
+      "contentType": "application/json",
+      "method": "POST",
+      "path": "/api/projects/shop/relink",
+      "sent": "{\"path\":\"<root>/work/moved\"}",
+      "status": 200,
+      "step": "새 폴더로 다시 잇기"
+    },
+    {
+      "body": {
+        "excluded": false,
+        "id": "gone",
+        "path": "<root>/work/empty",
+        "written": [
+          "studio.yaml",
+          "compose.b-studio.yaml",
+          "Dockerfile.b-studio"
+        ]
+      },
+      "contentType": "application/json",
+      "method": "POST",
+      "path": "/api/projects/gone/relink",
+      "sent": "{\"path\":\"<root>/work/empty\",\"workspace\":{\"test\":[\"make\",\"test\"]}}",
+      "status": 200,
+      "step": "사라진 폴더의 프로젝트를 다시 잇기(코드·테스트만)"
+    },
+    {
+      "body": {
+        "Dockerfile.b-studio": "# jangseung이 만든 개발용 이미지. 소스는 compose에서 마운트하고 의존성은 컨테이너 안에서 설치한다\nFROM node:22-bookworm-slim\n\nRUN corepack enable\nWORKDIR /workspace\nENV NEXT_TELEMETRY_DISABLED=1 \\\n    COREPACK_ENABLE_DOWNLOAD_PROMPT=0 \\\n    npm_config_update_notifier=false \\\n    npm_config_store_dir=/cache/pnpm\n\nEXPOSE 3000\nCMD [\"sh\", \"-c\", \"pnpm install --frozen-lockfile && exec pnpm exec next dev --hostname 0.0.0.0 --port 3000\"]\n",
+        "compose.b-studio.yaml": "# jangseung이 만든 개발용 compose. 샌드박스가 이 파일로 서비스를 띄운다\nservices:\n  web:\n    build: { context: ., dockerfile: Dockerfile.b-studio }\n    working_dir: /workspace\n    volumes:\n      - .:/workspace\n      - web-node-modules:/workspace/node_modules\n      - web-next:/workspace/.next\n      - web-pnpm-store:/cache/pnpm\n\nvolumes:\n  web-node-modules:\n  web-next:\n  web-pnpm-store:\n",
+        "package.json": "{\"dependencies\":{\"next\":\"16.0.0\"},\"scripts\":{\"test\":\"vitest run\"}}",
+        "pnpm-lock.yaml": "",
+        "studio.yaml": "# jangseung이 폴더를 보고 만든 설정. 이 파일과 compose.b-studio.yaml·Dockerfile.b-studio는 git 추적에서 빼 두었습니다.\n# 틀린 추측이 있으면 고쳐도 됩니다. 팀과 나누려면 .git/info/exclude에서 빼고 커밋하세요\nversion: 1\nname: moved\ncompose: compose.b-studio.yaml\n\nservices:\n  web:\n    source: managed\n    template: nextjs\n    path: .\n    port: 3000\n    preview: browser\n    ready: { path: /, timeoutSeconds: 300 }\n    # 확인: 게이트가 이 테스트를 test 단계에서 돌립니다. 너무 느리거나 외부 의존(Testcontainers 등)이 있으면 studio.yaml의 workflow.tests에서 좁히거나 지우세요\n    # 확인: 한 번 실행하고 끝나는 형태가 아니면(예: CI 환경 변수가 없을 때 watch 모드로 멈추는 react-scripts test) 10분 타임아웃 뒤에야 실패로 알립니다. 필요하면 test 스크립트를 한 번 실행하고 끝나는 형태로 맞추세요\n\nworkflow:\n  # 서비스 폴더에서 찾은 테스트 명령입니다(위 서비스의 \"확인:\" 메모 참고). 게이트가 test 단계에서 돌립니다\n  tests:\n    - { name: web-test, service: web, command: [\"pnpm\",\"run\",\"test\"] }\n"
+      },
+      "contentType": null,
+      "method": "OBSERVE",
+      "path": "work/moved",
+      "status": 0,
+      "step": "쓴 파일"
+    },
+    {
+      "body": {
+        ".": "{\n  \"version\": 1,\n  \"projects\": [\n    {\n      \"id\": \"shop\",\n      \"path\": \"<root>/work/moved\",\n      \"addedAt\": \"2026-01-01T00:00:00.000Z\",\n      \"generatedHashes\": {\n        \"studio.yaml\": \"121f5cb1feb847195ea5d257fbb53f8cdc975520a375e318d2077c7f6077d3b8\",\n        \"compose.b-studio.yaml\": \"9dd3994911bb03e679749fff456594d9f7057a5d8f0480fe2ba11f8d6488679f\",\n        \"Dockerfile.b-studio\": \"51c1c64c04e23ec212a92cf9157e9be2c29470bc95ca3716706bbbd32a3f05f1\"\n      },\n      \"color\": \"red\"\n    },\n    {\n      \"id\": \"used\",\n      \"path\": \"<root>/work/used\",\n      \"addedAt\": \"2026-01-02T00:00:00.000Z\"\n    },\n    {\n      \"id\": \"gone\",\n      \"path\": \"<root>/work/empty\",\n      \"addedAt\": \"2026-01-03T00:00:00.000Z\",\n      \"generatedHashes\": {\n        \"studio.yaml\": \"7fe433d360e2c92497f8b5eae394b68f8c2881ccb336533295e725384df2326f\",\n        \"compose.b-studio.yaml\": \"b767cee2adc3086faf13876989ff0244ecdc4225380070049a4d652402c38357\",\n        \"Dockerfile.b-studio\": \"62954addc08347c115b244b3526589fe1a0c6c248d282843151b2a11a3f24d1c\"\n      }\n    },\n    {\n      \"id\": \"bare\",\n      \"path\": \"<root>/work/bare\",\n      \"addedAt\": \"2026-01-04T00:00:00.000Z\"\n    }\n  ]\n}\n"
+      },
+      "contentType": null,
+      "method": "OBSERVE",
+      "path": "home/.config/jangseung/projects.json",
+      "status": 0,
+      "step": "다시 이은 등록 파일"
+    },
+    {
+      "body": {
+        "id": "shop",
+        "path": "<root>/work/moved"
+      },
+      "contentType": "application/json",
+      "method": "DELETE",
+      "path": "/api/projects/shop",
+      "status": 200,
+      "step": "빼기"
+    },
+    {
+      "body": {
+        "error": "프로젝트를 찾을 수 없습니다"
+      },
+      "contentType": "application/json",
+      "method": "DELETE",
+      "path": "/api/projects/shop",
+      "status": 404,
+      "step": "이미 뺀 프로젝트"
+    },
+    {
+      "body": {
+        "Dockerfile.b-studio": "# jangseung이 만든 개발용 이미지. 소스는 compose에서 마운트하고 의존성은 컨테이너 안에서 설치한다\nFROM node:22-bookworm-slim\n\nRUN corepack enable\nWORKDIR /workspace\nENV NEXT_TELEMETRY_DISABLED=1 \\\n    COREPACK_ENABLE_DOWNLOAD_PROMPT=0 \\\n    npm_config_update_notifier=false \\\n    npm_config_store_dir=/cache/pnpm\n\nEXPOSE 3000\nCMD [\"sh\", \"-c\", \"pnpm install --frozen-lockfile && exec pnpm exec next dev --hostname 0.0.0.0 --port 3000\"]\n",
+        "compose.b-studio.yaml": "# jangseung이 만든 개발용 compose. 샌드박스가 이 파일로 서비스를 띄운다\nservices:\n  web:\n    build: { context: ., dockerfile: Dockerfile.b-studio }\n    working_dir: /workspace\n    volumes:\n      - .:/workspace\n      - web-node-modules:/workspace/node_modules\n      - web-next:/workspace/.next\n      - web-pnpm-store:/cache/pnpm\n\nvolumes:\n  web-node-modules:\n  web-next:\n  web-pnpm-store:\n",
+        "package.json": "{\"dependencies\":{\"next\":\"16.0.0\"},\"scripts\":{\"test\":\"vitest run\"}}",
+        "pnpm-lock.yaml": "",
+        "studio.yaml": "# jangseung이 폴더를 보고 만든 설정. 이 파일과 compose.b-studio.yaml·Dockerfile.b-studio는 git 추적에서 빼 두었습니다.\n# 틀린 추측이 있으면 고쳐도 됩니다. 팀과 나누려면 .git/info/exclude에서 빼고 커밋하세요\nversion: 1\nname: moved\ncompose: compose.b-studio.yaml\n\nservices:\n  web:\n    source: managed\n    template: nextjs\n    path: .\n    port: 3000\n    preview: browser\n    ready: { path: /, timeoutSeconds: 300 }\n    # 확인: 게이트가 이 테스트를 test 단계에서 돌립니다. 너무 느리거나 외부 의존(Testcontainers 등)이 있으면 studio.yaml의 workflow.tests에서 좁히거나 지우세요\n    # 확인: 한 번 실행하고 끝나는 형태가 아니면(예: CI 환경 변수가 없을 때 watch 모드로 멈추는 react-scripts test) 10분 타임아웃 뒤에야 실패로 알립니다. 필요하면 test 스크립트를 한 번 실행하고 끝나는 형태로 맞추세요\n\nworkflow:\n  # 서비스 폴더에서 찾은 테스트 명령입니다(위 서비스의 \"확인:\" 메모 참고). 게이트가 test 단계에서 돌립니다\n  tests:\n    - { name: web-test, service: web, command: [\"pnpm\",\"run\",\"test\"] }\n"
+      },
+      "contentType": null,
+      "method": "OBSERVE",
+      "path": "work/moved",
+      "status": 0,
+      "step": "폴더의 파일은 그대로다"
+    },
+    {
+      "body": {
+        ".": "{\n  \"version\": 1,\n  \"projects\": [\n    {\n      \"id\": \"used\",\n      \"path\": \"<root>/work/used\",\n      \"addedAt\": \"2026-01-02T00:00:00.000Z\"\n    },\n    {\n      \"id\": \"gone\",\n      \"path\": \"<root>/work/empty\",\n      \"addedAt\": \"2026-01-03T00:00:00.000Z\",\n      \"generatedHashes\": {\n        \"studio.yaml\": \"7fe433d360e2c92497f8b5eae394b68f8c2881ccb336533295e725384df2326f\",\n        \"compose.b-studio.yaml\": \"b767cee2adc3086faf13876989ff0244ecdc4225380070049a4d652402c38357\",\n        \"Dockerfile.b-studio\": \"62954addc08347c115b244b3526589fe1a0c6c248d282843151b2a11a3f24d1c\"\n      }\n    },\n    {\n      \"id\": \"bare\",\n      \"path\": \"<root>/work/bare\",\n      \"addedAt\": \"2026-01-04T00:00:00.000Z\"\n    }\n  ]\n}\n"
+      },
+      "contentType": null,
+      "method": "OBSERVE",
+      "path": "home/.config/jangseung/projects.json",
+      "status": 0,
+      "step": "뺀 등록 파일"
+    },
+    {
+      "body": [
+        {
+          "error": "파일이 없습니다: <root>/work/bare/studio.yaml",
+          "folder": "<root>/work/bare",
+          "id": "bare",
+          "name": "bare",
+          "services": []
+        },
+        {
+          "id": "demo",
+          "name": "demo",
+          "services": [
+            {
+              "name": "app",
+              "preview": "browser",
+              "template": "nextjs"
+            }
+          ]
+        },
+        {
+          "folder": "<root>/work/empty",
+          "id": "gone",
+          "name": "empty",
+          "services": [
+            {
+              "name": "workspace",
+              "preview": "logs",
+              "template": "workspace"
+            }
+          ]
+        },
+        {
+          "folder": "<root>/work/used",
+          "id": "used",
+          "name": "used",
+          "services": [
+            {
+              "name": "app",
+              "preview": "browser",
+              "template": "nextjs"
+            }
+          ]
+        }
+      ],
+      "contentType": "application/json",
+      "method": "GET",
+      "path": "/api/projects",
+      "status": 200,
+      "step": "목록"
+    }
+  ],
+  "events": {
+    "streams": []
+  },
+  "disk": {
+    "temporary": []
+  },
+  "docker": {
+    "mutating": [
+      "compose down --volumes --remove-orphans --rmi local"
+    ],
+    "atShutdown": [],
+    "readKinds": [
+      "compose config",
+      "image ls"
+    ],
+    "unknown": []
+  }
+}

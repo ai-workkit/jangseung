@@ -46,6 +46,8 @@
 //! - `turn_gate`: 터미널 턴 끝 본체의 게이트 단계(검증 준비·`gate_reached`·게이트 반복·재시도·소진·`catch`의 기본 갈래). 통과는 저장 단계(e-5b-2)에 넘기고 이 조각은 실행을 통과로 닫지 않는다. 어디에도 잇지 않았다(H6e-5b-1, ADR-334)
 //! - `cancel_run`: 실행 취소 라우트(`POST /api/sessions/:id/runs/:runId/cancel`). 권한·세션·코어 판정을 잇고 취소 신호·CLI에 Esc·닫기 태스크(되돌리기)를 띄운다(ADR-344)
 //! - `resume_run`: 다시 켜기 라우트(`POST /api/sessions/:id/resume`). 권한·레지스트리 코어의 이어받기 판정·폴더 확인을 잇고, 남은 변경을 보관본과 함께 버린 뒤 새 샌드박스로 같은 id의 새 세션을 바꿔 끼우고 켠다(`resumed`, ADR-347)
+//! - `projects`·`folders`·`project_routes`: 프로젝트 목록, 폴더 고르기 목록, 폴더 열기·빼기·다시 잇기 라우트(#1300 ①)
+//! - `project_detect`·`project_files`·`project_registry`: 폴더의 스택 알아내기, 제안 파일의 글, 등록 파일 바꾸기. `project_fs`는 이들이 쓰는 읽기 도구다
 //! - `json_out`: `JSON.stringify`와 같은 글자, 키를 정렬한 비교용 글자
 
 pub mod backend_ready;
@@ -67,6 +69,7 @@ pub mod create;
 pub mod create_reads;
 pub mod create_run;
 pub mod file_watch;
+pub mod folders;
 pub mod first_request;
 pub mod issue_sync_skip;
 pub mod gate_browser;
@@ -81,6 +84,11 @@ pub mod local_token;
 pub mod merge_preview_run;
 pub mod model_observation;
 pub mod mutate;
+mod project_detect;
+mod project_files;
+mod project_fs;
+mod project_registry;
+mod project_routes;
 pub mod projects;
 pub mod read;
 pub mod recover;

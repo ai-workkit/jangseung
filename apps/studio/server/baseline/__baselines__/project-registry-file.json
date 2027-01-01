@@ -1,0 +1,279 @@
+{
+  "http": [
+    {
+      "body": {
+        "error": "프로젝트 등록 파일을 읽지 못해 바꾸지 않았습니다(JSON이 아닙니다. 파일을 고친 뒤 다시 하세요): <root>/home/.config/jangseung/projects.json"
+      },
+      "contentType": "application/json",
+      "method": "POST",
+      "path": "/api/projects/open",
+      "sent": "{\"path\":\"<root>/work/shop\",\"apply\":true}",
+      "status": 400,
+      "step": "깨진 JSON: 열기"
+    },
+    {
+      "body": {
+        "error": "프로젝트 등록 파일을 읽지 못해 바꾸지 않았습니다(JSON이 아닙니다. 파일을 고친 뒤 다시 하세요): <root>/home/.config/jangseung/projects.json"
+      },
+      "contentType": "application/json",
+      "method": "DELETE",
+      "path": "/api/projects/shop",
+      "status": 500,
+      "step": "깨진 JSON: 빼기"
+    },
+    {
+      "body": {
+        "error": "프로젝트 등록 파일을 읽지 못해 바꾸지 않았습니다(JSON이 아닙니다. 파일을 고친 뒤 다시 하세요): <root>/home/.config/jangseung/projects.json"
+      },
+      "contentType": "application/json",
+      "method": "POST",
+      "path": "/api/projects/shop/relink",
+      "sent": "{\"path\":\"<root>/work/shop\",\"apply\":true}",
+      "status": 400,
+      "step": "깨진 JSON: 다시 잇기"
+    },
+    {
+      "body": {
+        "error": "프로젝트 등록 파일을 읽지 못해 바꾸지 않았습니다(projects 배열이 아닙니다. 파일을 고친 뒤 다시 하세요): <root>/home/.config/jangseung/projects.json"
+      },
+      "contentType": "application/json",
+      "method": "POST",
+      "path": "/api/projects/open",
+      "sent": "{\"path\":\"<root>/work/shop\",\"apply\":true}",
+      "status": 400,
+      "step": "null: 열기"
+    },
+    {
+      "body": {
+        "error": "프로젝트 등록 파일을 읽지 못해 바꾸지 않았습니다(projects 배열이 아닙니다. 파일을 고친 뒤 다시 하세요): <root>/home/.config/jangseung/projects.json"
+      },
+      "contentType": "application/json",
+      "method": "DELETE",
+      "path": "/api/projects/shop",
+      "status": 500,
+      "step": "null: 빼기"
+    },
+    {
+      "body": {
+        "error": "프로젝트 등록 파일을 읽지 못해 바꾸지 않았습니다(projects 배열이 아닙니다. 파일을 고친 뒤 다시 하세요): <root>/home/.config/jangseung/projects.json"
+      },
+      "contentType": "application/json",
+      "method": "POST",
+      "path": "/api/projects/shop/relink",
+      "sent": "{\"path\":\"<root>/work/shop\",\"apply\":true}",
+      "status": 400,
+      "step": "null: 다시 잇기"
+    },
+    {
+      "body": {
+        "error": "프로젝트 등록 파일을 읽지 못해 바꾸지 않았습니다(projects 배열이 아닙니다. 파일을 고친 뒤 다시 하세요): <root>/home/.config/jangseung/projects.json"
+      },
+      "contentType": "application/json",
+      "method": "POST",
+      "path": "/api/projects/open",
+      "sent": "{\"path\":\"<root>/work/shop\",\"apply\":true}",
+      "status": 400,
+      "step": "글자: 열기"
+    },
+    {
+      "body": {
+        "error": "프로젝트 등록 파일을 읽지 못해 바꾸지 않았습니다(projects 배열이 아닙니다. 파일을 고친 뒤 다시 하세요): <root>/home/.config/jangseung/projects.json"
+      },
+      "contentType": "application/json",
+      "method": "DELETE",
+      "path": "/api/projects/shop",
+      "status": 500,
+      "step": "글자: 빼기"
+    },
+    {
+      "body": {
+        "error": "프로젝트 등록 파일을 읽지 못해 바꾸지 않았습니다(projects 배열이 아닙니다. 파일을 고친 뒤 다시 하세요): <root>/home/.config/jangseung/projects.json"
+      },
+      "contentType": "application/json",
+      "method": "POST",
+      "path": "/api/projects/shop/relink",
+      "sent": "{\"path\":\"<root>/work/shop\",\"apply\":true}",
+      "status": 400,
+      "step": "글자: 다시 잇기"
+    },
+    {
+      "body": {
+        "error": "프로젝트 등록 파일을 읽지 못해 바꾸지 않았습니다(projects 배열이 아닙니다. 파일을 고친 뒤 다시 하세요): <root>/home/.config/jangseung/projects.json"
+      },
+      "contentType": "application/json",
+      "method": "POST",
+      "path": "/api/projects/open",
+      "sent": "{\"path\":\"<root>/work/shop\",\"apply\":true}",
+      "status": 400,
+      "step": "projects가 객체: 열기"
+    },
+    {
+      "body": {
+        "error": "프로젝트 등록 파일을 읽지 못해 바꾸지 않았습니다(projects 배열이 아닙니다. 파일을 고친 뒤 다시 하세요): <root>/home/.config/jangseung/projects.json"
+      },
+      "contentType": "application/json",
+      "method": "DELETE",
+      "path": "/api/projects/shop",
+      "status": 500,
+      "step": "projects가 객체: 빼기"
+    },
+    {
+      "body": {
+        "error": "프로젝트 등록 파일을 읽지 못해 바꾸지 않았습니다(projects 배열이 아닙니다. 파일을 고친 뒤 다시 하세요): <root>/home/.config/jangseung/projects.json"
+      },
+      "contentType": "application/json",
+      "method": "POST",
+      "path": "/api/projects/shop/relink",
+      "sent": "{\"path\":\"<root>/work/shop\",\"apply\":true}",
+      "status": 400,
+      "step": "projects가 객체: 다시 잇기"
+    },
+    {
+      "body": {
+        "next/package.json": "{\"dependencies\":{\"next\":\"16.0.0\"},\"scripts\":{\"test\":\"vitest run\"}}",
+        "next/pnpm-lock.yaml": "",
+        "shop/package.json": "{\"dependencies\":{\"next\":\"16.0.0\"},\"scripts\":{\"test\":\"vitest run\"}}",
+        "shop/pnpm-lock.yaml": ""
+      },
+      "contentType": null,
+      "method": "OBSERVE",
+      "path": "work",
+      "status": 0,
+      "step": "폴더에 쓰지 않았다"
+    },
+    {
+      "body": {
+        ".": "{\"projects\":{}}"
+      },
+      "contentType": null,
+      "method": "OBSERVE",
+      "path": "home/.config/jangseung/projects.json",
+      "status": 0,
+      "step": "등록 파일도 그대로다"
+    },
+    {
+      "body": {
+        "error": "프로젝트 등록 파일을 읽지 못해 바꾸지 않았습니다(EISDIR): <root>/home/.config/jangseung/projects.json"
+      },
+      "contentType": "application/json",
+      "method": "POST",
+      "path": "/api/projects/open",
+      "sent": "{\"path\":\"<root>/work/shop\",\"apply\":true}",
+      "status": 400,
+      "step": "등록 파일 자리에 폴더"
+    },
+    {
+      "body": {
+        "created": true,
+        "excluded": false,
+        "id": "shop-2",
+        "written": [
+          "studio.yaml",
+          "compose.b-studio.yaml",
+          "Dockerfile.b-studio"
+        ]
+      },
+      "contentType": "application/json",
+      "method": "POST",
+      "path": "/api/projects/open",
+      "sent": "{\"path\":\"<root>/work/shop\",\"apply\":true}",
+      "status": 201,
+      "step": "모르는 것이 든 파일에 더하기"
+    },
+    {
+      "body": {
+        ".": "{\n  \"1\": [],\n  \"2\": \"숫자 키\",\n  \"note\": \"내가 적음 \\ud800\",\n  \"version\": 1,\n  \"projects\": [\n    {\n      \"id\": \"mine\",\n      \"path\": \"<root>/work/old\",\n      \"extra\": {\n        \"b\": 1,\n        \"a\": [\n          1.5,\n          0,\n          1e+21\n        ]\n      }\n    },\n    {\n      \"id\": \"Weird Id\",\n      \"path\": \"/x\"\n    },\n    \"글자\",\n    null,\n    {\n      \"id\": \"shop\",\n      \"path\": \"/y\",\n      \"memo\": \"\\udfff\",\n      \"generatedHashes\": {\n        \"studio.yaml\": \"old\",\n        \"z\": \"keep\"\n      }\n    },\n    {\n      \"id\": \"shop-2\",\n      \"path\": \"<root>/work/shop\",\n      \"addedAt\": \"<time>\",\n      \"generatedHashes\": {\n        \"studio.yaml\": \"46ecfdd837f0a194c791c34d8486e380b462f27f69bc6b04c59029832597096c\",\n        \"compose.b-studio.yaml\": \"9dd3994911bb03e679749fff456594d9f7057a5d8f0480fe2ba11f8d6488679f\",\n        \"Dockerfile.b-studio\": \"51c1c64c04e23ec212a92cf9157e9be2c29470bc95ca3716706bbbd32a3f05f1\"\n      }\n    }\n  ],\n  \"last\": {}\n}\n"
+      },
+      "contentType": null,
+      "method": "OBSERVE",
+      "path": "home/.config/jangseung/projects.json",
+      "status": 0,
+      "step": "모르는 항목과 필드가 남는다"
+    },
+    {
+      "body": {
+        "id": "shop",
+        "path": "/y"
+      },
+      "contentType": "application/json",
+      "method": "DELETE",
+      "path": "/api/projects/shop",
+      "status": 200,
+      "step": "사라진 폴더의 프로젝트 빼기"
+    },
+    {
+      "body": {
+        "error": "프로젝트를 찾을 수 없습니다"
+      },
+      "contentType": "application/json",
+      "method": "DELETE",
+      "path": "/api/projects/weird-id",
+      "status": 404,
+      "step": "꼴이 다른 id는 등록에 있어도 뺄 수 없다"
+    },
+    {
+      "body": {
+        ".": "{\n  \"1\": [],\n  \"2\": \"숫자 키\",\n  \"note\": \"내가 적음 \\ud800\",\n  \"version\": 1,\n  \"projects\": [\n    {\n      \"id\": \"mine\",\n      \"path\": \"<root>/work/old\",\n      \"extra\": {\n        \"b\": 1,\n        \"a\": [\n          1.5,\n          0,\n          1e+21\n        ]\n      }\n    },\n    {\n      \"id\": \"Weird Id\",\n      \"path\": \"/x\"\n    },\n    \"글자\",\n    null,\n    {\n      \"id\": \"shop-2\",\n      \"path\": \"<root>/work/shop\",\n      \"addedAt\": \"<time>\",\n      \"generatedHashes\": {\n        \"studio.yaml\": \"46ecfdd837f0a194c791c34d8486e380b462f27f69bc6b04c59029832597096c\",\n        \"compose.b-studio.yaml\": \"9dd3994911bb03e679749fff456594d9f7057a5d8f0480fe2ba11f8d6488679f\",\n        \"Dockerfile.b-studio\": \"51c1c64c04e23ec212a92cf9157e9be2c29470bc95ca3716706bbbd32a3f05f1\"\n      }\n    }\n  ],\n  \"last\": {}\n}\n"
+      },
+      "contentType": null,
+      "method": "OBSERVE",
+      "path": "home/.config/jangseung/projects.json",
+      "status": 0,
+      "step": "뺀 뒤"
+    },
+    {
+      "body": {
+        "created": true,
+        "excluded": false,
+        "id": "next",
+        "written": [
+          "studio.yaml",
+          "compose.b-studio.yaml",
+          "Dockerfile.b-studio"
+        ]
+      },
+      "contentType": "application/json",
+      "method": "POST",
+      "path": "/api/projects/open",
+      "sent": "{\"path\":\"<root>/work/next\",\"apply\":true}",
+      "status": 201,
+      "step": "빈 파일은 빈 목록이다"
+    },
+    {
+      "body": {
+        ".": "{\n  \"projects\": [\n    {\n      \"id\": \"next\",\n      \"path\": \"<root>/work/next\",\n      \"addedAt\": \"<time>\",\n      \"generatedHashes\": {\n        \"studio.yaml\": \"d4c6f6b18da83dfe40d9eef3c9983f7e7c7583707db8e05b02ee9de62ebc2f91\",\n        \"compose.b-studio.yaml\": \"9dd3994911bb03e679749fff456594d9f7057a5d8f0480fe2ba11f8d6488679f\",\n        \"Dockerfile.b-studio\": \"51c1c64c04e23ec212a92cf9157e9be2c29470bc95ca3716706bbbd32a3f05f1\"\n      }\n    }\n  ],\n  \"version\": 1\n}\n"
+      },
+      "contentType": null,
+      "method": "OBSERVE",
+      "path": "home/.config/jangseung/projects.json",
+      "status": 0,
+      "step": "빈 파일에서 시작한 등록"
+    },
+    {
+      "body": {
+        "created": true,
+        "excluded": false,
+        "id": "next",
+        "written": []
+      },
+      "contentType": "application/json",
+      "method": "POST",
+      "path": "/api/projects/open",
+      "sent": "{\"path\":\"<root>/work/next\",\"apply\":true}",
+      "status": 201,
+      "step": "projects가 null이면 빈 목록이다"
+    }
+  ],
+  "events": {
+    "streams": []
+  },
+  "disk": {
+    "temporary": []
+  },
+  "docker": {
+    "mutating": [],
+    "atShutdown": [],
+    "readKinds": [],
+    "unknown": []
+  }
+}

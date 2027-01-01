@@ -91,6 +91,14 @@ fn env_or_cache(env: &Env, key: &str, rel: &str) -> Result<String, ReadFailure> 
     }
 }
 
+/// 프로젝트별 상태 폴더(서비스 선택이 여기 산다)
+pub(super) fn projects_state_dir(env: &Env) -> Result<String, String> {
+    env_or_cache(env, "JANGSEUNG_PROJECTS_STATE_DIR", "projects").map_err(|failure| match failure {
+        ReadFailure::Unknown(reason) => reason,
+        ReadFailure::Failed { message, .. } => message,
+    })
+}
+
 /// 파일을 읽어 JSON으로 푼다. 읽지 못하면(없음·폴더·권한) `Ok(None)`. 상한을 넘거나 이 읽기가 JS와 갈릴 수 있으면 모른다. 깨진 JSON은 `Ok(Some(None))`
 async fn read_json_file(file: &str) -> Result<Option<Option<JsValue>>, ReadFailure> {
     let bytes = match read_capped(Path::new(file)).await {

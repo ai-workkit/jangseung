@@ -34,7 +34,7 @@ use super::sandbox_create::{process_env, SandboxConfig};
 use super::shutdown::{close_gateways, dispose_terminals, shutdown_cleanup, Shutdown, ShutdownSession};
 use super::terminal_core::TerminalCore;
 use super::terminal_gateway::SessionGateways;
-use super::{check_changes, create, mutate, terminal_route};
+use super::{check_changes, create, mutate, project_routes, terminal_route};
 use super::{to_json, Cleanup, Engine, ListQuery, RecoverEnv, ReplayError, SkipReason};
 use crate::auth::{self, Env};
 use crate::routes::has_body;
@@ -131,6 +131,8 @@ pub struct EngineApp {
     agent_streams: AtomicUsize,
     /// 규칙으로 고르기의 규칙 파일 캐시(Node `readBackendRules`의 `cache`, ADR-349). 서버마다 하나다
     backend_rules: Arc<super::backend_rules::RulesCache>,
+    /// 등록 파일의 읽기-고치기-쓰기를 한 줄로 세운다(Node `registryQueue`). `spawn_blocking` 안에서만 쥔다
+    registry_queue: Arc<Mutex<()>>,
 }
 
 /// 세션 저장 폴더(`sessionsRoot()`): `path.resolve(JANGSEUNG_SESSIONS_DIR ?? pickCachePath(homedir(), 'sessions'))`.
@@ -185,6 +187,12 @@ enum Route<'a> {
     Agents,
     /// `GET /api/agents/stream`(에이전트 목록 통로, ADR-341)
     AgentsStream,
+    /// `GET /api/projects`(#1300 ①)
+    Projects,
+    /// `GET /api/folders`(#1300 ①)
+    Folders,
+    /// 폴더 열기·프로젝트 빼기·다시 잇기(#1300 ①)
+    ProjectChange(project_routes::Change<'a>),
     Other,
 }
 
@@ -203,7 +211,9 @@ fn classify<'a>(method: &Method, path: &'a str) -> Route<'a> {
             (&Method::GET, "/api/terminals/stream") => Route::TerminalStream,
             (&Method::GET, "/api/agents") => Route::Agents,
             (&Method::GET, "/api/agents/stream") => Route::AgentsStream,
-            _ => Route::Other,
+            (&Method::GET, "/api/projects") => Route::Projects,
+            (&Method::GET, "/api/folders") => Route::Folders,
+            _ => classify_project(method, path),
         };
     };
     match (method, rest.split_once('/')) {
@@ -222,6 +232,19 @@ fn classify<'a>(method: &Method, path: &'a str) -> Route<'a> {
             Some(run_id) => Route::Cancel(id, run_id),
             None => Route::Other,
         },
+        _ => Route::Other,
+    }
+}
+
+/// `/api/projects/` 아래. 나머지(`token-report`·`repository`)는 아직 옮기지 않았다
+fn classify_project<'a>(method: &Method, path: &'a str) -> Route<'a> {
+    use project_routes::Change;
+    let Some(rest) = path.strip_prefix("/api/projects/") else { return Route::Other };
+    match (method, rest.split_once('/')) {
+        // Next는 정해진 이름(`open`)을 `[id]`보다 먼저 맞춘다: `DELETE /api/projects/open`은 405다
+        (&Method::POST, None) if rest == "open" => Route::ProjectChange(Change::Open),
+        (&Method::DELETE, None) if rest != "open" && plain_id(rest) => Route::ProjectChange(Change::Remove(rest)),
+        (&Method::POST, Some((id, "relink"))) if plain_id(id) => Route::ProjectChange(Change::Relink(id)),
         _ => Route::Other,
     }
 }
@@ -330,11 +353,16 @@ impl EngineApp {
             first_request_wait: (Duration::from_millis(10_000), Duration::from_millis(250)),
             agent_streams: AtomicUsize::new(0),
             backend_rules: Arc::default(),
+            registry_queue: Arc::default(),
         }
     }
 
     pub(super) fn backend_rules(&self) -> &Arc<super::backend_rules::RulesCache> {
         &self.backend_rules
+    }
+
+    pub(super) fn registry_queue(&self) -> &Arc<Mutex<()>> {
+        &self.registry_queue
     }
 
     pub(super) fn agent_streams(&self) -> &AtomicUsize {
@@ -690,7 +718,7 @@ impl EngineApp {
         // 읽기 라우트는 GET뿐이고 본문이 있을 수 있는 요청은 받지 않는다(Node는 GET 본문을 읽지 않아 연결을 다르게 다룬다).
         // 바꾸는 라우트는 본문을 상한까지 읽는다(Node도 본문을 쓰지 않는 DELETE·POST에서 읽는다)
         let route = match classify(method, uri.path()) {
-            Route::Health | Route::List | Route::Snapshot(_) | Route::Events(_) | Route::TerminalRead(_) | Route::TerminalStream | Route::Agents | Route::AgentsStream | Route::Changes(_) if has_body(headers) => Route::Other,
+            Route::Health | Route::List | Route::Snapshot(_) | Route::Events(_) | Route::TerminalRead(_) | Route::TerminalStream | Route::Agents | Route::AgentsStream | Route::Changes(_) | Route::Projects | Route::Folders if has_body(headers) => Route::Other,
             route => route,
         };
         match route {
@@ -815,6 +843,17 @@ impl EngineApp {
                     Err(response) => return response,
                 };
                 check_changes::handle(self, user, id, headers, body).await
+            }
+            Route::Projects | Route::Folders | Route::ProjectChange(_) => {
+                if let Err(response) = Self::open_for(&access) {
+                    return response;
+                }
+                match route {
+                    Route::Projects => project_routes::list(self).await,
+                    Route::Folders => project_routes::folders(self, uri).await,
+                    Route::ProjectChange(change) => project_routes::change(self, change, headers, body).await,
+                    _ => unreachable!(),
+                }
             }
             Route::Other => not_implemented("이 엔진은 아직 이 경로나 메서드를 처리하지 않습니다"),
         }

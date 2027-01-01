@@ -84,7 +84,8 @@ fn rust_엔진은_node_없이_뜨고_세션을_답하고_신호로_끝난다() {
     let list = get_with(port, "/api/sessions", Some(token));
     assert!(list.starts_with("HTTP/1.1 200"), "{list}");
     assert!(list.contains(r#""id":"a""#), "{list}");
-    assert!(get_with(port, "/api/projects", Some(token)).starts_with("HTTP/1.1 501"));
+    // 아직 옮기지 않은 경로는 Node로 넘기지 않고 501이다
+    assert!(get_with(port, "/api/fleets", Some(token)).starts_with("HTTP/1.1 501"));
     child.stop();
 }
 

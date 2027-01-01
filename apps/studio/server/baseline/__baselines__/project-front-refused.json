@@ -1,0 +1,96 @@
+{
+  "http": [
+    {
+      "body": {
+        "error": "인증 없이 띄운 스튜디오는 로컬 토큰이 있는 요청만 받습니다. `studio` 명령이나 터미널 작업대(desk)로 부르세요"
+      },
+      "contentType": "application/json",
+      "method": "GET",
+      "path": "/api/projects",
+      "status": 403,
+      "step": "목록: 로컬 토큰 없음"
+    },
+    {
+      "body": {
+        "error": "인증 없이 띄운 스튜디오는 로컬 토큰이 있는 요청만 받습니다. `studio` 명령이나 터미널 작업대(desk)로 부르세요"
+      },
+      "contentType": "application/json",
+      "method": "GET",
+      "path": "/api/folders",
+      "status": 403,
+      "step": "폴더 목록: 로컬 토큰 없음"
+    },
+    {
+      "body": {
+        "error": "인증 없이 띄운 스튜디오는 로컬 토큰이 있는 요청만 받습니다. `studio` 명령이나 터미널 작업대(desk)로 부르세요"
+      },
+      "contentType": "application/json",
+      "method": "POST",
+      "path": "/api/projects/open",
+      "status": 403,
+      "step": "폴더 열기: 로컬 토큰 없음"
+    },
+    {
+      "body": {
+        "error": "다른 출처에서 보낸 요청은 받지 않습니다"
+      },
+      "contentType": "application/json",
+      "method": "POST",
+      "path": "/api/projects/open",
+      "status": 403,
+      "step": "폴더 열기: 다른 출처"
+    },
+    {
+      "body": {
+        "error": "인증 없이 띄운 스튜디오는 로컬 토큰이 있는 요청만 받습니다. `studio` 명령이나 터미널 작업대(desk)로 부르세요"
+      },
+      "contentType": "application/json",
+      "method": "DELETE",
+      "path": "/api/projects/shop",
+      "status": 403,
+      "step": "빼기: 로컬 토큰 없음"
+    },
+    {
+      "body": {
+        "error": "다른 출처에서 보낸 요청은 받지 않습니다"
+      },
+      "contentType": "application/json",
+      "method": "DELETE",
+      "path": "/api/projects/shop",
+      "status": 403,
+      "step": "빼기: 다른 출처"
+    },
+    {
+      "body": {
+        "error": "인증 없이 띄운 스튜디오는 로컬 토큰이 있는 요청만 받습니다. `studio` 명령이나 터미널 작업대(desk)로 부르세요"
+      },
+      "contentType": "application/json",
+      "method": "POST",
+      "path": "/api/projects/shop/relink",
+      "status": 403,
+      "step": "다시 잇기: 로컬 토큰 없음"
+    },
+    {
+      "body": {
+        "error": "다른 출처에서 보낸 요청은 받지 않습니다"
+      },
+      "contentType": "application/json",
+      "method": "POST",
+      "path": "/api/projects/shop/relink",
+      "status": 403,
+      "step": "다시 잇기: 다른 출처"
+    }
+  ],
+  "events": {
+    "streams": []
+  },
+  "disk": {
+    "temporary": []
+  },
+  "docker": {
+    "mutating": [],
+    "atShutdown": [],
+    "readKinds": [],
+    "unknown": []
+  }
+}

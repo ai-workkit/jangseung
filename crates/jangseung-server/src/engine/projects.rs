@@ -1,4 +1,4 @@
-//! 프로젝트 찾기(`findProject`, `apps/studio/lib/server/projects.ts`)를 Node와 같은 규칙으로 읽는다(ADR-258). 읽기만 한다: 폴더를 만들거나 파일을 쓰지 않는다.
+//! 프로젝트 목록(`listProjects`)과 찾기(`findProject`, `apps/studio/lib/server/projects.ts`)를 Node와 같은 규칙으로 읽는다(ADR-258, #1300 ①). 읽기만 한다: 폴더를 만들거나 파일을 쓰지 않는다.
 //!
 //! Node가 하는 일(`findProject(id)`)
 //! 1. id가 `/^[a-z0-9][a-z0-9-]*$/`이 아니면 없다.
@@ -17,10 +17,13 @@
 //! - 설정·환경이 Node와 같은 자리를 가리킨다고 확신할 수 없으면(상대 경로, 홈을 모름) `Unknown`: 부르는 쪽이 501로 닫는다.
 use std::path::Path;
 
-use jangseung_guard::js_json::{self, JsValue, LoneParseError};
+use jangseung_guard::js_json::{self, object, JsValue, LoneParseError};
+use jangseung_guard::node_path;
+use jangseung_guard::spec_load::SpecFailure;
 use jangseung_io::spec_load::load_project;
 use tokio::io::AsyncReadExt;
 
+use super::project_fs::{read_dir, uv_error};
 use crate::auth::{self, Env};
 
 /// 등록부 파일을 읽는 상한. 정상 파일은 등록한 폴더 수 × 수백 바이트다. 넘으면 읽은 것을 쓰지 않고 모른다
@@ -53,7 +56,7 @@ pub fn project_id(id: &str) -> bool {
 }
 
 /// `projectsRoot()`: `path.resolve(JANGSEUNG_PROJECTS_DIR ?? join(cwd, '../../examples'))`. 값이 없거나 상대 경로면 Node의 작업 폴더(`apps/studio`)에 달려 있어 모른다
-fn projects_root(env: &Env) -> Result<String, String> {
+pub(super) fn projects_root(env: &Env) -> Result<String, String> {
     match env.get("JANGSEUNG_PROJECTS_DIR") {
         Some(dir) if dir.starts_with('/') => Ok(auth::path_resolve(dir, "/")),
         Some(dir) => Err(format!("JANGSEUNG_PROJECTS_DIR가 상대 경로입니다({dir}): Node는 작업 폴더가 달라 같은 폴더를 가리킨다고 확신할 수 없습니다")),
@@ -62,7 +65,7 @@ fn projects_root(env: &Env) -> Result<String, String> {
 }
 
 /// `registryPath()`: `path.resolve(JANGSEUNG_PROJECT_REGISTRY?.trim() || pickDataPath(join(homedir(), '.config'), 'projects.json'))`
-fn registry_path(env: &Env) -> Result<String, String> {
+pub(super) fn registry_path(env: &Env) -> Result<String, String> {
     let raw = match env.get("JANGSEUNG_PROJECT_REGISTRY").map(auth::js_trim).filter(|value| !value.is_empty()) {
         Some(file) => file.to_string(),
         None => {
@@ -79,13 +82,15 @@ fn registry_path(env: &Env) -> Result<String, String> {
 
 /// 등록부의 항목 하나(`id`와 `path`가 글자이고 id가 `PROJECT_ID`인 것만 남는다)
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Registered {
-    id: String,
-    path: String,
+pub(super) struct Registered {
+    pub id: String,
+    pub path: String,
+    /// `addedAt`(글자일 때만). 폴더 고르기의 "최근 연 폴더" 순서다
+    pub added_at: Option<String>,
 }
 
 /// `readRegistry(file)`. Node는 읽기 실패·빈 파일·깨진 JSON·모양이 다른 JSON을 모두 빈 목록으로 본다. 이 읽기가 JS와 갈릴 수 있는 JSON(깊이 상한)과 너무 큰 파일은 `Err`(모른다)
-async fn read_registry(file: &str) -> Result<Vec<Registered>, String> {
+pub(super) async fn read_registry(file: &str) -> Result<Vec<Registered>, String> {
     let Some(bytes) = read_capped(Path::new(file)).await? else { return Ok(Vec::new()) };
     // `readFile(file, 'utf8')`: 잘못된 UTF-8은 U+FFFD가 되고 BOM은 그대로 남는다(JSON.parse가 거절한다)
     let text = String::from_utf8_lossy(&bytes).into_owned();
@@ -109,7 +114,7 @@ async fn read_registry(file: &str) -> Result<Vec<Registered>, String> {
     Ok(items
         .iter()
         .filter_map(|entry| match (entry.prop("id"), entry.prop("path")) {
-            (Some(JsValue::Str(id)), Some(JsValue::Str(path))) if project_id(id) => Some(Registered { id: id.clone(), path: path.clone() }),
+            (Some(JsValue::Str(id)), Some(JsValue::Str(path))) if project_id(id) => Some(Registered { id: id.clone(), path: path.clone(), added_at: entry.prop("addedAt").and_then(JsValue::as_str).map(str::to_owned) }),
             _ => None,
         })
         .collect())
@@ -152,6 +157,117 @@ fn is_missing_file(message: &str) -> bool {
     message.starts_with("파일이 없습니다")
 }
 
+/// 등록한 폴더를 Node와 같은 자리로 읽을 수 있는가. 상대 경로는 Node의 작업 폴더 기준이고, 짝 없는 서로게이트로 적은 경로는 이 읽기가 U+FFFD로 바꿔 읽는다
+pub(super) fn known_place(entry: &Registered) -> Result<(), String> {
+    if !entry.path.starts_with('/') {
+        return Err(format!("등록한 폴더가 상대 경로입니다({}): Node는 작업 폴더가 달라 같은 폴더를 가리킨다고 확신할 수 없습니다", entry.path));
+    }
+    if entry.path.contains('\u{FFFD}') {
+        return Err("등록한 폴더 경로에 읽을 수 없는 글자가 있습니다".to_string());
+    }
+    Ok(())
+}
+
+/// Node `SpecError`의 `message`: 글 뒤에 문제마다 한 줄
+pub(super) fn spec_error_text(failure: &SpecFailure) -> String {
+    failure.issues.iter().fold(failure.message.clone(), |text, issue| format!("{text}\n  - {issue}"))
+}
+
+/// 목록의 한 항목(`ProjectSummary`)
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct Summary {
+    pub id: String,
+    pub name: String,
+    pub services: Vec<JsValue>,
+    pub error: Option<String>,
+    pub missing: bool,
+    /// 등록한 폴더면 그 경로. 예제 폴더의 프로젝트에는 없다
+    pub folder: Option<String>,
+}
+
+impl Summary {
+    pub fn to_value(&self) -> JsValue {
+        object(vec![
+            ("id", Some(JsValue::str(&self.id))),
+            ("name", Some(JsValue::str(&self.name))),
+            ("services", Some(JsValue::Arr(self.services.clone()))),
+            ("error", self.error.as_ref().map(JsValue::str)),
+            ("missing", self.missing.then_some(JsValue::Bool(true))),
+            ("folder", self.folder.as_ref().map(JsValue::str)),
+        ])
+    }
+}
+
+/// `project.managed.map(([name, service]) => ({ name, template, preview }))`
+fn managed_services(project: &JsValue) -> Vec<JsValue> {
+    let Some(JsValue::Arr(managed)) = project.prop("managed") else { return Vec::new() };
+    managed
+        .iter()
+        .filter_map(|pair| match pair {
+            JsValue::Arr(pair) => Some(object(vec![("name", pair.first().cloned()), ("template", pair.get(1).and_then(|service| service.prop("template")).cloned()), ("preview", pair.get(1).and_then(|service| service.prop("preview")).cloned())])),
+            _ => None,
+        })
+        .collect()
+}
+
+/// `summarize(id, dir, registered)`. studio.yaml이 없는 예제 폴더는 프로젝트가 아니다(`None`)
+async fn summarize(id: &str, dir: &str, registered: bool) -> Result<Option<Summary>, String> {
+    let name = if registered { node_path::basename(dir) } else { id.to_owned() };
+    let mut summary = Summary { id: id.to_owned(), name, services: Vec::new(), error: None, missing: false, folder: registered.then(|| dir.to_owned()) };
+    if registered {
+        match tokio::fs::metadata(dir).await {
+            Ok(info) if info.is_dir() => {}
+            Err(error) if !matches!(error.raw_os_error(), Some(libc::ENOENT | libc::ENOTDIR)) => {
+                let code = match uv_error(&error) {
+                    Some((code, _)) => code,
+                    // 경로에 NUL이 든 등록은 파일 시스템까지 가지 않는다
+                    None if dir.contains('\0') => "ERR_INVALID_ARG_VALUE",
+                    None => return Err(format!("등록한 폴더를 확인하지 못했습니다: {error}")),
+                };
+                summary.error = Some(format!("폴더를 확인하지 못했습니다({code}): {dir}"));
+                return Ok(Some(summary));
+            }
+            _ => {
+                summary.error = Some(format!("폴더가 없습니다: {dir}"));
+                summary.missing = true;
+                return Ok(Some(summary));
+            }
+        }
+    }
+    match load_project(dir).await {
+        Ok(project) => {
+            if let Some(JsValue::Str(name)) = project.prop("spec").and_then(|spec| spec.prop("name")) {
+                summary.name = name.clone();
+            }
+            summary.services = managed_services(&project);
+        }
+        Err(failure) if !registered && is_missing_file(&failure.message) => return Ok(None),
+        Err(failure) => summary.error = Some(spec_error_text(&failure)),
+    }
+    Ok(Some(summary))
+}
+
+/// `listProjects()`: 예제 폴더의 프로젝트와 등록한 폴더. 읽지 못한 프로젝트도 `error`를 붙여 넣는다. id 순서다
+pub(super) async fn list(env: &Env) -> Result<Vec<Summary>, String> {
+    let root = projects_root(env)?;
+    let registry = read_registry(&registry_path(env)?).await?;
+    let scan = root.clone();
+    let examples = tokio::task::spawn_blocking(move || read_dir(&scan).unwrap_or_default()).await.map_err(|_| "예제 폴더를 읽는 중 오류가 났습니다".to_string())?;
+    let mut projects: Vec<Summary> = Vec::new();
+    for entry in examples.iter().filter(|entry| entry.dir && project_id(&entry.name)) {
+        projects.extend(summarize(&entry.name, &node_path::join(&[&root, &entry.name]), false).await?);
+    }
+    for entry in &registry {
+        if projects.iter().any(|project| project.id == entry.id) {
+            continue;
+        }
+        known_place(entry)?;
+        projects.extend(summarize(&entry.id, &entry.path, true).await?);
+    }
+    projects.sort_by(|a, b| a.id.cmp(&b.id));
+    Ok(projects)
+}
+
 /// `findProject(id)`. 판정 순서는 모듈 머리말과 같다
 pub async fn find(env: &Env, id: &str) -> Find {
     if !project_id(id) {
@@ -192,12 +308,8 @@ pub async fn find(env: &Env, id: &str) -> Find {
         example_dir
     } else {
         let Some(entry) = first_registered else { return Find::NotFound };
-        if !entry.path.starts_with('/') {
-            return Find::Unknown(format!("등록한 폴더가 상대 경로입니다({}): Node는 작업 폴더가 달라 같은 폴더를 가리킨다고 확신할 수 없습니다", entry.path));
-        }
-        // 짝 없는 서로게이트로 적은 경로는 이 읽기가 U+FFFD로 바꿔 읽는다: 같은 폴더인지 모른다
-        if entry.path.contains('\u{FFFD}') {
-            return Find::Unknown("등록한 폴더 경로에 읽을 수 없는 글자가 있습니다".to_string());
+        if let Err(reason) = known_place(entry) {
+            return Find::Unknown(reason);
         }
         // 등록한 폴더는 오류가 있어도 목록에 `error`가 붙은 항목으로 들어가 찾아지지 않는다
         if load_project(&entry.path).await.is_err() {

@@ -1,0 +1,438 @@
+{
+  "http": [
+    {
+      "body": {
+        "created": true,
+        "excluded": true,
+        "id": "shop",
+        "written": [
+          "studio.yaml",
+          "compose.b-studio.yaml",
+          "Dockerfile.b-studio"
+        ]
+      },
+      "contentType": "application/json",
+      "method": "POST",
+      "path": "/api/projects/open",
+      "sent": "{\"path\":\"<root>/work/shop\",\"apply\":true}",
+      "status": 201,
+      "step": "Next.js 앱"
+    },
+    {
+      "body": {
+        ".git/info/exclude": "# 내 목록\n*.log\n# jangseung이 만든 파일\n/studio.yaml\n/compose.b-studio.yaml\nDockerfile.b-studio\n",
+        "Dockerfile.b-studio": "# jangseung이 만든 개발용 이미지. 소스는 compose에서 마운트하고 의존성은 컨테이너 안에서 설치한다\nFROM node:22-bookworm-slim\n\nRUN corepack enable\nWORKDIR /workspace\nENV NEXT_TELEMETRY_DISABLED=1 \\\n    COREPACK_ENABLE_DOWNLOAD_PROMPT=0 \\\n    npm_config_update_notifier=false \\\n    npm_config_store_dir=/cache/pnpm\n\nEXPOSE 3000\nCMD [\"sh\", \"-c\", \"pnpm install --frozen-lockfile && exec pnpm exec next dev --hostname 0.0.0.0 --port 3000\"]\n",
+        "compose.b-studio.yaml": "# jangseung이 만든 개발용 compose. 샌드박스가 이 파일로 서비스를 띄운다\nservices:\n  web:\n    build: { context: ., dockerfile: Dockerfile.b-studio }\n    working_dir: /workspace\n    volumes:\n      - .:/workspace\n      - web-node-modules:/workspace/node_modules\n      - web-next:/workspace/.next\n      - web-pnpm-store:/cache/pnpm\n\nvolumes:\n  web-node-modules:\n  web-next:\n  web-pnpm-store:\n",
+        "package.json": "{\"dependencies\":{\"next\":\"16.0.0\"},\"scripts\":{\"test\":\"vitest run\"}}",
+        "pnpm-lock.yaml": "",
+        "studio.yaml": "# jangseung이 폴더를 보고 만든 설정. 이 파일과 compose.b-studio.yaml·Dockerfile.b-studio는 git 추적에서 빼 두었습니다.\n# 틀린 추측이 있으면 고쳐도 됩니다. 팀과 나누려면 .git/info/exclude에서 빼고 커밋하세요\nversion: 1\nname: shop\ncompose: compose.b-studio.yaml\n\nservices:\n  web:\n    source: managed\n    template: nextjs\n    path: .\n    port: 3000\n    preview: browser\n    ready: { path: /, timeoutSeconds: 300 }\n    # 확인: 게이트가 이 테스트를 test 단계에서 돌립니다. 너무 느리거나 외부 의존(Testcontainers 등)이 있으면 studio.yaml의 workflow.tests에서 좁히거나 지우세요\n    # 확인: 한 번 실행하고 끝나는 형태가 아니면(예: CI 환경 변수가 없을 때 watch 모드로 멈추는 react-scripts test) 10분 타임아웃 뒤에야 실패로 알립니다. 필요하면 test 스크립트를 한 번 실행하고 끝나는 형태로 맞추세요\n\nworkflow:\n  # 서비스 폴더에서 찾은 테스트 명령입니다(위 서비스의 \"확인:\" 메모 참고). 게이트가 test 단계에서 돌립니다\n  tests:\n    - { name: web-test, service: web, command: [\"pnpm\",\"run\",\"test\"] }\n"
+      },
+      "contentType": null,
+      "method": "OBSERVE",
+      "path": "work/shop",
+      "status": 0,
+      "step": "쓴 파일"
+    },
+    {
+      "body": {
+        ".": "{\n  \"projects\": [\n    {\n      \"id\": \"shop\",\n      \"path\": \"<root>/work/shop\",\n      \"addedAt\": \"<time>\",\n      \"generatedHashes\": {\n        \"studio.yaml\": \"46ecfdd837f0a194c791c34d8486e380b462f27f69bc6b04c59029832597096c\",\n        \"compose.b-studio.yaml\": \"9dd3994911bb03e679749fff456594d9f7057a5d8f0480fe2ba11f8d6488679f\",\n        \"Dockerfile.b-studio\": \"51c1c64c04e23ec212a92cf9157e9be2c29470bc95ca3716706bbbd32a3f05f1\"\n      }\n    }\n  ],\n  \"version\": 1\n}\n"
+      },
+      "contentType": null,
+      "method": "OBSERVE",
+      "path": "home/.config/jangseung/projects.json",
+      "status": 0,
+      "step": "등록 파일"
+    },
+    {
+      "body": {
+        "detection": {
+          "defaultInfra": [],
+          "folder": "<root>/work/shop",
+          "hasSpec": true,
+          "infra": [],
+          "name": "shop",
+          "services": [],
+          "warnings": []
+        },
+        "files": [],
+        "registeredId": "shop"
+      },
+      "contentType": "application/json",
+      "method": "POST",
+      "path": "/api/projects/open",
+      "sent": "{\"path\":\"<root>/work/shop/\"}",
+      "status": 200,
+      "step": "등록한 폴더의 제안에는 id가 있다"
+    },
+    {
+      "body": {
+        "created": false,
+        "excluded": false,
+        "id": "shop",
+        "written": []
+      },
+      "contentType": "application/json",
+      "method": "POST",
+      "path": "/api/projects/open",
+      "sent": "{\"path\":\"<root>/work/shop\",\"apply\":true}",
+      "status": 201,
+      "step": "같은 폴더를 다시 연다(studio.yaml이 있다)"
+    },
+    {
+      "body": {
+        "created": true,
+        "excluded": false,
+        "id": "shop-2",
+        "written": [
+          "studio.yaml",
+          "compose.b-studio.yaml",
+          "Dockerfile.b-studio"
+        ]
+      },
+      "contentType": "application/json",
+      "method": "POST",
+      "path": "/api/projects/open",
+      "sent": "{\"path\":\"<root>/work/other/shop\",\"apply\":true}",
+      "status": 201,
+      "step": "같은 이름의 다른 폴더(워크트리는 빼지 않는다)"
+    },
+    {
+      "body": {
+        "created": true,
+        "excluded": true,
+        "id": "project",
+        "written": [
+          "studio.yaml",
+          "compose.b-studio.yaml",
+          "Dockerfile.b-studio"
+        ]
+      },
+      "contentType": "application/json",
+      "method": "POST",
+      "path": "/api/projects/open",
+      "sent": "{\"path\":\"<root>/work/쇼핑몰\",\"apply\":true}",
+      "status": 201,
+      "step": "한글 이름(git 제외 파일이 없었다)"
+    },
+    {
+      "body": {
+        "HEAD": "",
+        "info/exclude": "# jangseung이 만든 파일\n/studio.yaml\n/compose.b-studio.yaml\nDockerfile.b-studio\n"
+      },
+      "contentType": null,
+      "method": "OBSERVE",
+      "path": "work/쇼핑몰/.git",
+      "status": 0,
+      "step": "새로 만든 제외 목록"
+    },
+    {
+      "body": {
+        "error": "Next.js·Vite·Spring Boot·FastAPI 앱을 찾지 못했습니다. 테스트 명령을 하나 골라 코드·테스트만으로 등록하거나 studio.yaml을 직접 쓰세요"
+      },
+      "contentType": "application/json",
+      "method": "POST",
+      "path": "/api/projects/open",
+      "sent": "{\"path\":\"<root>/work/Demo\",\"apply\":true}",
+      "status": 400,
+      "step": "지원하지 않는 스택은 테스트 명령 없이 등록하지 않는다"
+    },
+    {
+      "body": {
+        "error": "코드·테스트만으로 등록하려면 테스트 명령을 하나 골라야 합니다. 게이트가 그 명령으로 완료를 확인합니다"
+      },
+      "contentType": "application/json",
+      "method": "POST",
+      "path": "/api/projects/open",
+      "sent": "{\"path\":\"<root>/work/Demo\",\"apply\":true,\"workspace\":{\"test\":[\" \"]}}",
+      "status": 400,
+      "step": "빈 테스트 명령"
+    },
+    {
+      "body": {
+        "created": true,
+        "excluded": false,
+        "id": "demo-2",
+        "written": [
+          "studio.yaml",
+          "compose.b-studio.yaml",
+          "Dockerfile.b-studio"
+        ]
+      },
+      "contentType": "application/json",
+      "method": "POST",
+      "path": "/api/projects/open",
+      "sent": "{\"path\":\"<root>/work/Demo\",\"apply\":true,\"workspace\":{\"test\":[\"go\",\"test\",\"./...\",\"한글 $X \\\"따옴표\\\"\"]}}",
+      "status": 201,
+      "step": "코드·테스트만 등록(예제와 겹치는 id)"
+    },
+    {
+      "body": {
+        "Dockerfile.b-studio": "# jangseung이 만든 개발용 이미지. 지원 스택이 아니어서 코드·테스트만 다룬다: 소스는 compose에서 마운트하고, 컨테이너는 아무것도 띄우지 않고 기다린다\nFROM golang:1-bookworm\n\nWORKDIR /workspace\n\nCMD [\"sleep\", \"infinity\"]\n",
+        "compose.b-studio.yaml": "# jangseung이 만든 개발용 compose. 샌드박스가 이 파일로 서비스를 띄운다\nservices:\n  workspace:\n    build: { context: ., dockerfile: Dockerfile.b-studio }\n    working_dir: /workspace\n    volumes:\n      - .:/workspace\n      - workspace-go-mod:/go/pkg/mod\n\nvolumes:\n  workspace-go-mod:\n",
+        "go.mod": "module x",
+        "studio.yaml": "# jangseung이 폴더를 보고 만든 설정. 이 파일과 compose.b-studio.yaml·Dockerfile.b-studio는 git 추적에서 빼 두었습니다.\n# 틀린 추측이 있으면 고쳐도 됩니다. 팀과 나누려면 .git/info/exclude에서 빼고 커밋하세요\nversion: 1\nname: demo\ncompose: compose.b-studio.yaml\n\nservices:\n  workspace:\n    source: managed\n    template: workspace\n    path: .\n    port: 8080\n    preview: logs\n    # 확인: 지원 스택이 아니어서 코드·테스트만으로 등록했습니다. 컨테이너는 아무것도 띄우지 않고 기다리며, 게이트는 위 테스트 명령(종료 코드 0이면 통과)으로 완료를 확인합니다. 화면·API·계약 확인은 없습니다\n    # 확인: 게이트가 이 테스트를 test 단계에서 돌립니다. 너무 느리거나 외부 의존(Testcontainers 등)이 있으면 studio.yaml의 workflow.tests에서 좁히거나 지우세요\n\nworkflow:\n  # 서비스 폴더에서 찾은 테스트 명령입니다(위 서비스의 \"확인:\" 메모 참고). 게이트가 test 단계에서 돌립니다\n  tests:\n    - { name: workspace-test, service: workspace, command: [\"go\",\"test\",\"./...\",\"한글 $X \\\"따옴표\\\"\"] }\n"
+      },
+      "contentType": null,
+      "method": "OBSERVE",
+      "path": "work/Demo",
+      "status": 0,
+      "step": "코드·테스트만의 파일"
+    },
+    {
+      "body": {
+        "created": true,
+        "excluded": false,
+        "id": "with-db",
+        "written": [
+          "studio.yaml",
+          "compose.b-studio.yaml",
+          "Dockerfile.b-studio"
+        ]
+      },
+      "contentType": "application/json",
+      "method": "POST",
+      "path": "/api/projects/open",
+      "sent": "{\"path\":\"<root>/work/with-db\",\"apply\":true,\"selectedInfra\":[\"redis\",5,\"nope\"]}",
+      "status": 201,
+      "step": "부가 서비스를 고른다"
+    },
+    {
+      "body": {
+        "with-db/services.json": "{\n  \"version\": 1,\n  \"selected\": [\n    \"api\"\n  ],\n  \"updatedAt\": \"<time>\"\n}\n"
+      },
+      "contentType": null,
+      "method": "OBSERVE",
+      "path": "home/.cache/jangseung/projects",
+      "status": 0,
+      "step": "서비스 선택"
+    },
+    {
+      "body": {
+        "created": true,
+        "excluded": false,
+        "id": "has-spec",
+        "written": []
+      },
+      "contentType": "application/json",
+      "method": "POST",
+      "path": "/api/projects/open",
+      "sent": "{\"path\":\"<root>/work/has-spec\",\"apply\":true}",
+      "status": 201,
+      "step": "이미 studio.yaml이 있다"
+    },
+    {
+      "body": {
+        "app/hello.txt": "안녕\n",
+        "app/readme.txt": "데모 앱\n",
+        "compose.yaml": "services:\n  app:\n    image: busybox:1.37\n    command: [\"sleep\", \"3600\"]\n",
+        "studio.yaml": "version: 1\nname: has-spec\nworkflow:\n  required: [implement, checkpoint]\nservices:\n  app:\n    source: managed\n    template: nextjs\n    path: app\n    port: 3000\n    preview: browser\n    ready: { path: /, timeoutSeconds: 20 }\n"
+      },
+      "contentType": null,
+      "method": "OBSERVE",
+      "path": "work/has-spec",
+      "status": 0,
+      "step": "있던 파일은 그대로다"
+    },
+    {
+      "body": {
+        "error": "studio.yaml 형식이 올바르지 않습니다\n  - version: Invalid input: expected 1\n  - name: Invalid input: expected string, received undefined\n  - services: Invalid input: expected record, received undefined"
+      },
+      "contentType": "application/json",
+      "method": "POST",
+      "path": "/api/projects/open",
+      "sent": "{\"path\":\"<root>/work/bad-spec\",\"apply\":true}",
+      "status": 400,
+      "step": "읽지 못하는 studio.yaml"
+    },
+    {
+      "body": {
+        "error": "Next.js·Vite·Spring Boot·FastAPI 앱을 찾지 못했습니다. 테스트 명령을 하나 골라 코드·테스트만으로 등록하거나 studio.yaml을 직접 쓰세요"
+      },
+      "contentType": "application/json",
+      "method": "POST",
+      "path": "/api/projects/open",
+      "sent": "{\"path\":\"<root>/work/empty\",\"apply\":true}",
+      "status": 400,
+      "step": "아무것도 없는 폴더"
+    },
+    {
+      "body": {
+        "readme.md": ""
+      },
+      "contentType": null,
+      "method": "OBSERVE",
+      "path": "work/empty",
+      "status": 0,
+      "step": "등록하지 못한 폴더에는 쓰지 않는다"
+    },
+    {
+      "body": {
+        "error": "EISDIR: illegal operation on a directory, open '<root>/work/blocked/Dockerfile.b-studio'"
+      },
+      "contentType": "application/json",
+      "method": "POST",
+      "path": "/api/projects/open",
+      "sent": "{\"path\":\"<root>/work/blocked\",\"apply\":true}",
+      "status": 400,
+      "step": "만들 파일 자리에 폴더가 있다"
+    },
+    {
+      "body": {
+        "created": true,
+        "excluded": false,
+        "id": "stale",
+        "written": [
+          "studio.yaml",
+          "compose.b-studio.yaml",
+          "Dockerfile.b-studio"
+        ]
+      },
+      "contentType": "application/json",
+      "method": "POST",
+      "path": "/api/projects/open",
+      "sent": "{\"path\":\"<root>/work/stale\",\"apply\":true}",
+      "status": 201,
+      "step": "예전에 만든 compose·Dockerfile은 바꾼다"
+    },
+    {
+      "body": {
+        "Dockerfile.b-studio": "# jangseung이 만든 개발용 이미지. 소스는 compose에서 마운트하고 의존성은 컨테이너 안에서 설치한다\nFROM node:22-bookworm-slim\n\nRUN corepack enable\nWORKDIR /workspace\nENV NEXT_TELEMETRY_DISABLED=1 \\\n    COREPACK_ENABLE_DOWNLOAD_PROMPT=0 \\\n    npm_config_update_notifier=false \\\n    npm_config_store_dir=/cache/pnpm\n\nEXPOSE 3000\nCMD [\"sh\", \"-c\", \"pnpm install --frozen-lockfile && exec pnpm exec next dev --hostname 0.0.0.0 --port 3000\"]\n",
+        "compose.b-studio.yaml": "# jangseung이 만든 개발용 compose. 샌드박스가 이 파일로 서비스를 띄운다\nservices:\n  web:\n    build: { context: ., dockerfile: Dockerfile.b-studio }\n    working_dir: /workspace\n    volumes:\n      - .:/workspace\n      - web-node-modules:/workspace/node_modules\n      - web-next:/workspace/.next\n      - web-pnpm-store:/cache/pnpm\n\nvolumes:\n  web-node-modules:\n  web-next:\n  web-pnpm-store:\n",
+        "package.json": "{\"dependencies\":{\"next\":\"16.0.0\"},\"scripts\":{\"test\":\"vitest run\"}}",
+        "pnpm-lock.yaml": "",
+        "studio.yaml": "# jangseung이 폴더를 보고 만든 설정. 이 파일과 compose.b-studio.yaml·Dockerfile.b-studio는 git 추적에서 빼 두었습니다.\n# 틀린 추측이 있으면 고쳐도 됩니다. 팀과 나누려면 .git/info/exclude에서 빼고 커밋하세요\nversion: 1\nname: stale\ncompose: compose.b-studio.yaml\n\nservices:\n  web:\n    source: managed\n    template: nextjs\n    path: .\n    port: 3000\n    preview: browser\n    ready: { path: /, timeoutSeconds: 300 }\n    # 확인: 게이트가 이 테스트를 test 단계에서 돌립니다. 너무 느리거나 외부 의존(Testcontainers 등)이 있으면 studio.yaml의 workflow.tests에서 좁히거나 지우세요\n    # 확인: 한 번 실행하고 끝나는 형태가 아니면(예: CI 환경 변수가 없을 때 watch 모드로 멈추는 react-scripts test) 10분 타임아웃 뒤에야 실패로 알립니다. 필요하면 test 스크립트를 한 번 실행하고 끝나는 형태로 맞추세요\n\nworkflow:\n  # 서비스 폴더에서 찾은 테스트 명령입니다(위 서비스의 \"확인:\" 메모 참고). 게이트가 test 단계에서 돌립니다\n  tests:\n    - { name: web-test, service: web, command: [\"pnpm\",\"run\",\"test\"] }\n"
+      },
+      "contentType": null,
+      "method": "OBSERVE",
+      "path": "work/stale",
+      "status": 0,
+      "step": "바뀐 파일"
+    },
+    {
+      "body": [
+        {
+          "id": "demo",
+          "name": "demo",
+          "services": [
+            {
+              "name": "app",
+              "preview": "browser",
+              "template": "nextjs"
+            }
+          ]
+        },
+        {
+          "folder": "<root>/work/Demo",
+          "id": "demo-2",
+          "name": "demo",
+          "services": [
+            {
+              "name": "workspace",
+              "preview": "logs",
+              "template": "workspace"
+            }
+          ]
+        },
+        {
+          "folder": "<root>/work/has-spec",
+          "id": "has-spec",
+          "name": "has-spec",
+          "services": [
+            {
+              "name": "app",
+              "preview": "browser",
+              "template": "nextjs"
+            }
+          ]
+        },
+        {
+          "folder": "<root>/work/쇼핑몰",
+          "id": "project",
+          "name": "project",
+          "services": [
+            {
+              "name": "web",
+              "preview": "browser",
+              "template": "nextjs"
+            }
+          ]
+        },
+        {
+          "folder": "<root>/work/shop",
+          "id": "shop",
+          "name": "shop",
+          "services": [
+            {
+              "name": "web",
+              "preview": "browser",
+              "template": "nextjs"
+            }
+          ]
+        },
+        {
+          "folder": "<root>/work/other/shop",
+          "id": "shop-2",
+          "name": "shop",
+          "services": [
+            {
+              "name": "web",
+              "preview": "browser",
+              "template": "nextjs"
+            }
+          ]
+        },
+        {
+          "folder": "<root>/work/stale",
+          "id": "stale",
+          "name": "stale",
+          "services": [
+            {
+              "name": "web",
+              "preview": "browser",
+              "template": "nextjs"
+            }
+          ]
+        },
+        {
+          "folder": "<root>/work/with-db",
+          "id": "with-db",
+          "name": "with-db",
+          "services": [
+            {
+              "name": "api",
+              "preview": "browser",
+              "template": "spring-boot"
+            }
+          ]
+        }
+      ],
+      "contentType": "application/json",
+      "method": "GET",
+      "path": "/api/projects",
+      "status": 200,
+      "step": "목록"
+    },
+    {
+      "body": {
+        ".": "{\n  \"projects\": [\n    {\n      \"id\": \"shop\",\n      \"path\": \"<root>/work/shop\",\n      \"addedAt\": \"<time>\",\n      \"generatedHashes\": {\n        \"studio.yaml\": \"46ecfdd837f0a194c791c34d8486e380b462f27f69bc6b04c59029832597096c\",\n        \"compose.b-studio.yaml\": \"9dd3994911bb03e679749fff456594d9f7057a5d8f0480fe2ba11f8d6488679f\",\n        \"Dockerfile.b-studio\": \"51c1c64c04e23ec212a92cf9157e9be2c29470bc95ca3716706bbbd32a3f05f1\"\n      }\n    },\n    {\n      \"id\": \"shop-2\",\n      \"path\": \"<root>/work/other/shop\",\n      \"addedAt\": \"<time>\",\n      \"generatedHashes\": {\n        \"studio.yaml\": \"46ecfdd837f0a194c791c34d8486e380b462f27f69bc6b04c59029832597096c\",\n        \"compose.b-studio.yaml\": \"9dd3994911bb03e679749fff456594d9f7057a5d8f0480fe2ba11f8d6488679f\",\n        \"Dockerfile.b-studio\": \"51c1c64c04e23ec212a92cf9157e9be2c29470bc95ca3716706bbbd32a3f05f1\"\n      }\n    },\n    {\n      \"id\": \"project\",\n      \"path\": \"<root>/work/쇼핑몰\",\n      \"addedAt\": \"<time>\",\n      \"generatedHashes\": {\n        \"studio.yaml\": \"c97f7645b4ef4a9de7b70907fe4253ca079ea8214017a1267b53e79481ee3840\",\n        \"compose.b-studio.yaml\": \"9dd3994911bb03e679749fff456594d9f7057a5d8f0480fe2ba11f8d6488679f\",\n        \"Dockerfile.b-studio\": \"51c1c64c04e23ec212a92cf9157e9be2c29470bc95ca3716706bbbd32a3f05f1\"\n      }\n    },\n    {\n      \"id\": \"demo-2\",\n      \"path\": \"<root>/work/Demo\",\n      \"addedAt\": \"<time>\",\n      \"generatedHashes\": {\n        \"studio.yaml\": \"8557d8deca1529eabdce648ec5dc435a47400cead117483ddf61c1124888f4c1\",\n        \"compose.b-studio.yaml\": \"19ad2e394d790bd2927ebebf2b2f255d044cf0c1efc4e523e9da96bccbd4ca4b\",\n        \"Dockerfile.b-studio\": \"460cf4cdb7857a540f3f2e9c5c477a2d4164a547310a7085bbffac3ee0e0ecae\"\n      }\n    },\n    {\n      \"id\": \"with-db\",\n      \"path\": \"<root>/work/with-db\",\n      \"addedAt\": \"<time>\",\n      \"generatedHashes\": {\n        \"studio.yaml\": \"044a49e61bc969751bd8c8b02ee2666e901174105f64150612de3ddea547732d\",\n        \"compose.b-studio.yaml\": \"47dad104bfd8dda85053e87b0c6a6890ea29ca54abef121e2e397bfcb185d167\",\n        \"Dockerfile.b-studio\": \"3d35428a8fbb674cf994c90f508264af31edc101fe7ff4f16acf0f924a9dd666\"\n      }\n    },\n    {\n      \"id\": \"has-spec\",\n      \"path\": \"<root>/work/has-spec\",\n      \"addedAt\": \"<time>\"\n    },\n    {\n      \"id\": \"stale\",\n      \"path\": \"<root>/work/stale\",\n      \"addedAt\": \"<time>\",\n      \"generatedHashes\": {\n        \"studio.yaml\": \"9dcf5e99e1dafb3caa9cba8b40ef963820f3ba7e5d6dab92c0bf75ecafa0ab07\",\n        \"compose.b-studio.yaml\": \"9dd3994911bb03e679749fff456594d9f7057a5d8f0480fe2ba11f8d6488679f\",\n        \"Dockerfile.b-studio\": \"51c1c64c04e23ec212a92cf9157e9be2c29470bc95ca3716706bbbd32a3f05f1\"\n      }\n    }\n  ],\n  \"version\": 1\n}\n"
+      },
+      "contentType": null,
+      "method": "OBSERVE",
+      "path": "home/.config/jangseung/projects.json",
+      "status": 0,
+      "step": "마지막 등록 파일"
+    }
+  ],
+  "events": {
+    "streams": []
+  },
+  "disk": {
+    "temporary": []
+  },
+  "docker": {
+    "mutating": [],
+    "atShutdown": [],
+    "readKinds": [],
+    "unknown": []
+  }
+}

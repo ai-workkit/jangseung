@@ -1,0 +1,189 @@
+{
+  "http": [
+    {
+      "body": {
+        "error": "compose.b-studio.yaml이(가) 링크이거나 일반 파일이 아니라 쓰지 않았습니다. 지운 뒤 다시 여세요"
+      },
+      "contentType": "application/json",
+      "method": "POST",
+      "path": "/api/projects/open",
+      "sent": "{\"path\":\"<root>/work/compose-link\",\"apply\":true}",
+      "status": 400,
+      "step": "열기: compose-link의 compose.b-studio.yaml"
+    },
+    {
+      "body": {
+        "error": "compose.b-studio.yaml이(가) 링크이거나 일반 파일이 아니라 쓰지 않았습니다. 지운 뒤 다시 여세요"
+      },
+      "contentType": "application/json",
+      "method": "POST",
+      "path": "/api/projects/mine/relink",
+      "sent": "{\"path\":\"<root>/work/compose-link\",\"apply\":true}",
+      "status": 400,
+      "step": "다시 잇기: compose-link의 compose.b-studio.yaml"
+    },
+    {
+      "body": {
+        "error": "compose.b-studio.yaml이(가) 링크이거나 일반 파일이 아니라 쓰지 않았습니다. 지운 뒤 다시 여세요"
+      },
+      "contentType": "application/json",
+      "method": "POST",
+      "path": "/api/projects/open",
+      "sent": "{\"path\":\"<root>/work/compose-broken\",\"apply\":true}",
+      "status": 400,
+      "step": "열기: compose-broken의 compose.b-studio.yaml"
+    },
+    {
+      "body": {
+        "error": "compose.b-studio.yaml이(가) 링크이거나 일반 파일이 아니라 쓰지 않았습니다. 지운 뒤 다시 여세요"
+      },
+      "contentType": "application/json",
+      "method": "POST",
+      "path": "/api/projects/mine/relink",
+      "sent": "{\"path\":\"<root>/work/compose-broken\",\"apply\":true}",
+      "status": 400,
+      "step": "다시 잇기: compose-broken의 compose.b-studio.yaml"
+    },
+    {
+      "body": {
+        "error": "Dockerfile.b-studio이(가) 링크이거나 일반 파일이 아니라 쓰지 않았습니다. 지운 뒤 다시 여세요"
+      },
+      "contentType": "application/json",
+      "method": "POST",
+      "path": "/api/projects/open",
+      "sent": "{\"path\":\"<root>/work/dockerfile-link\",\"apply\":true}",
+      "status": 400,
+      "step": "열기: dockerfile-link의 Dockerfile.b-studio"
+    },
+    {
+      "body": {
+        "error": "Dockerfile.b-studio이(가) 링크이거나 일반 파일이 아니라 쓰지 않았습니다. 지운 뒤 다시 여세요"
+      },
+      "contentType": "application/json",
+      "method": "POST",
+      "path": "/api/projects/mine/relink",
+      "sent": "{\"path\":\"<root>/work/dockerfile-link\",\"apply\":true}",
+      "status": 400,
+      "step": "다시 잇기: dockerfile-link의 Dockerfile.b-studio"
+    },
+    {
+      "body": {
+        "error": "Dockerfile.b-studio이(가) 링크이거나 일반 파일이 아니라 쓰지 않았습니다. 지운 뒤 다시 여세요"
+      },
+      "contentType": "application/json",
+      "method": "POST",
+      "path": "/api/projects/open",
+      "sent": "{\"path\":\"<root>/work/dockerfile-broken\",\"apply\":true}",
+      "status": 400,
+      "step": "열기: dockerfile-broken의 Dockerfile.b-studio"
+    },
+    {
+      "body": {
+        "error": "Dockerfile.b-studio이(가) 링크이거나 일반 파일이 아니라 쓰지 않았습니다. 지운 뒤 다시 여세요"
+      },
+      "contentType": "application/json",
+      "method": "POST",
+      "path": "/api/projects/mine/relink",
+      "sent": "{\"path\":\"<root>/work/dockerfile-broken\",\"apply\":true}",
+      "status": 400,
+      "step": "다시 잇기: dockerfile-broken의 Dockerfile.b-studio"
+    },
+    {
+      "body": {
+        "error": "studio.yaml이(가) 링크이거나 일반 파일이 아니라 쓰지 않았습니다. 지운 뒤 다시 여세요"
+      },
+      "contentType": "application/json",
+      "method": "POST",
+      "path": "/api/projects/open",
+      "sent": "{\"path\":\"<root>/work/spec-broken\",\"apply\":true}",
+      "status": 400,
+      "step": "열기: spec-broken의 studio.yaml"
+    },
+    {
+      "body": {
+        "error": "studio.yaml이(가) 링크이거나 일반 파일이 아니라 쓰지 않았습니다. 지운 뒤 다시 여세요"
+      },
+      "contentType": "application/json",
+      "method": "POST",
+      "path": "/api/projects/mine/relink",
+      "sent": "{\"path\":\"<root>/work/spec-broken\",\"apply\":true}",
+      "status": 400,
+      "step": "다시 잇기: spec-broken의 studio.yaml"
+    },
+    {
+      "body": {
+        "error": "EISDIR: illegal operation on a directory, open '<root>/work/folder/compose.b-studio.yaml'"
+      },
+      "contentType": "application/json",
+      "method": "POST",
+      "path": "/api/projects/open",
+      "sent": "{\"path\":\"<root>/work/folder\",\"apply\":true}",
+      "status": 400,
+      "step": "자리에 폴더가 있다"
+    },
+    {
+      "body": {
+        "error": "Next.js·Vite·Spring Boot·FastAPI 앱을 찾지 못했습니다. 테스트 명령을 하나 골라 코드·테스트만으로 등록하거나 studio.yaml을 직접 쓰세요"
+      },
+      "contentType": "application/json",
+      "method": "POST",
+      "path": "/api/projects/open",
+      "sent": "{\"path\":\"<root>/work/linked-service\",\"apply\":true}",
+      "status": 400,
+      "step": "하위 폴더가 링크다"
+    },
+    {
+      "body": {
+        "compose-broken/compose.b-studio.yaml": "링크 → ../other/none",
+        "compose-broken/package.json": "{\"dependencies\":{\"next\":\"16.0.0\"},\"scripts\":{\"test\":\"vitest run\"}}",
+        "compose-broken/pnpm-lock.yaml": "",
+        "compose-link/compose.b-studio.yaml": "링크 → ../other/note",
+        "compose-link/package.json": "{\"dependencies\":{\"next\":\"16.0.0\"},\"scripts\":{\"test\":\"vitest run\"}}",
+        "compose-link/pnpm-lock.yaml": "",
+        "dockerfile-broken/Dockerfile.b-studio": "링크 → ../other/none",
+        "dockerfile-broken/package.json": "{\"dependencies\":{\"next\":\"16.0.0\"},\"scripts\":{\"test\":\"vitest run\"}}",
+        "dockerfile-broken/pnpm-lock.yaml": "",
+        "dockerfile-link/Dockerfile.b-studio": "링크 → ../other/note",
+        "dockerfile-link/package.json": "{\"dependencies\":{\"next\":\"16.0.0\"},\"scripts\":{\"test\":\"vitest run\"}}",
+        "dockerfile-link/pnpm-lock.yaml": "",
+        "folder/compose.b-studio.yaml/x": "",
+        "folder/package.json": "{\"dependencies\":{\"next\":\"16.0.0\"},\"scripts\":{\"test\":\"vitest run\"}}",
+        "folder/pnpm-lock.yaml": "",
+        "linked-service/web": "링크 → ../other",
+        "other/note": "다른 파일",
+        "other/package.json": "{\"dependencies\":{\"next\":\"16.0.0\"},\"scripts\":{\"test\":\"vitest run\"}}",
+        "other/pnpm-lock.yaml": "",
+        "spec-broken/package.json": "{\"dependencies\":{\"next\":\"16.0.0\"},\"scripts\":{\"test\":\"vitest run\"}}",
+        "spec-broken/pnpm-lock.yaml": "",
+        "spec-broken/studio.yaml": "링크 → ../other/none"
+      },
+      "contentType": null,
+      "method": "OBSERVE",
+      "path": "work",
+      "status": 0,
+      "step": "어느 폴더에도 쓰지 않았다"
+    },
+    {
+      "body": {
+        ".": "{\"version\":1,\"projects\":[{\"id\":\"mine\",\"path\":\"<root>/work/old\",\"addedAt\":\"2026-01-01T00:00:00.000Z\"}]}"
+      },
+      "contentType": null,
+      "method": "OBSERVE",
+      "path": "home/.config/jangseung/projects.json",
+      "status": 0,
+      "step": "등록 파일도 그대로다"
+    }
+  ],
+  "events": {
+    "streams": []
+  },
+  "disk": {
+    "temporary": []
+  },
+  "docker": {
+    "mutating": [],
+    "atShutdown": [],
+    "readKinds": [],
+    "unknown": []
+  }
+}

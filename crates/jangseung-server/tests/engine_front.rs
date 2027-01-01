@@ -406,7 +406,7 @@ async fn 아직_없는_경로와_메서드는_501이고_경로는_원문이_정�
     stream.read_to_end(&mut head).await.unwrap();
     assert!(String::from_utf8_lossy(&head).starts_with("HTTP/1.1 501"), "{}", String::from_utf8_lossy(&head));
     // 아직 옮기지 않은 경로(세션 터미널의 세 라우트는 ADR-278이, 에이전트 목록과 통로는 ADR-341이 답한다: tests/engine_terminal_route.rs·engine_agents.rs)
-    for target in ["/", "/api/ai-accounts", "/api/sessions/a/terminal/x", "/api/agents/x", "/api/agents/", "/api/sessions/a/status", "/api/projects", "/api/sessions/a/events/x", "/api/fleets"] {
+    for target in ["/", "/api/ai-accounts", "/api/sessions/a/terminal/x", "/api/agents/x", "/api/agents/", "/api/sessions/a/status", "/api/projects/a/token-report", "/api/projects/a/repository/issues", "/api/sessions/a/events/x", "/api/fleets"] {
         let response = get(&engine, target).await;
         assert_eq!(response.status(), 501, "{target}");
         assert_eq!(header(&response, "content-type").as_deref(), Some("application/json"));
@@ -544,7 +544,7 @@ async fn 토큰_파일이_없으면_앞단은_판단하지_않고_세션_데이�
     let env = [("HOME", "/nonexistent-home"), ("JANGSEUNG_LOCAL_TOKEN_FILE", missing.as_str())];
     let engine = start(dir.path(), &env, AuthGate::with_env(Env::from_pairs(env.iter().map(|(k, v)| (k.to_string(), v.to_string()))))).await;
     // 쿠키가 있어도 파일을 읽지 못하면 Defer이고 이 엔진에는 Node가 없으므로 데이터를 주지 않는다(501)
-    for target in ["/api/sessions", "/api/sessions/a", "/api/sessions/a/events"] {
+    for target in ["/api/sessions", "/api/sessions/a", "/api/sessions/a/events", "/api/projects", "/api/folders"] {
         let response = get(&engine, target).await;
         assert_eq!(response.status(), 501, "{target}");
         assert!(!String::from_utf8_lossy(&response.body).contains("projectId"));
