@@ -1,0 +1,340 @@
+{
+  "http": [
+    {
+      "body": [
+        {
+          "error": "studio.yaml 형식이 올바르지 않습니다\n  - name: Invalid string: must match pattern /^[a-z][a-z0-9-]*$/\n  - services: 서비스가 최소 1개 필요합니다",
+          "id": "broken-spec",
+          "name": "broken-spec",
+          "services": []
+        },
+        {
+          "error": "studio.yaml의 YAML 문법이 올바르지 않습니다(2번째 줄 1번째 칸): while parsing a flow sequence, expected ',' or ']'",
+          "id": "broken-yaml",
+          "name": "broken-yaml",
+          "services": []
+        },
+        {
+          "id": "demo",
+          "name": "demo",
+          "services": [
+            {
+              "name": "app",
+              "preview": "browser",
+              "template": "nextjs"
+            }
+          ]
+        },
+        {
+          "error": "폴더가 없습니다: <root>/work/gone",
+          "folder": "<root>/work/gone",
+          "id": "gone",
+          "missing": true,
+          "name": "gone",
+          "services": []
+        },
+        {
+          "error": "폴더가 없습니다: <root>/work/file",
+          "folder": "<root>/work/file",
+          "id": "is-file",
+          "missing": true,
+          "name": "file",
+          "services": []
+        },
+        {
+          "error": "파일이 없습니다: <root>/work/쇼핑몰/studio.yaml",
+          "folder": "<root>/work/쇼핑몰",
+          "id": "no-spec",
+          "name": "쇼핑몰",
+          "services": []
+        },
+        {
+          "error": "폴더를 확인하지 못했습니다(ERR_INVALID_ARG_VALUE): <root>/work/shop\u0000x",
+          "folder": "<root>/work/shop\u0000x",
+          "id": "nul-path",
+          "name": "shop\u0000x",
+          "services": []
+        },
+        {
+          "folder": "<root>/work/shop",
+          "id": "shop",
+          "name": "shop-app",
+          "services": [
+            {
+              "name": "app",
+              "preview": "browser",
+              "template": "nextjs"
+            }
+          ]
+        },
+        {
+          "error": "폴더가 없습니다: <root>/work/file/below",
+          "folder": "<root>/work/file/below",
+          "id": "under-file",
+          "missing": true,
+          "name": "below",
+          "services": []
+        }
+      ],
+      "contentType": "application/json",
+      "method": "GET",
+      "path": "/api/projects",
+      "status": 200,
+      "step": "목록"
+    },
+    {
+      "body": [
+        {
+          "error": "studio.yaml 형식이 올바르지 않습니다\n  - name: Invalid string: must match pattern /^[a-z][a-z0-9-]*$/\n  - services: 서비스가 최소 1개 필요합니다",
+          "id": "broken-spec",
+          "name": "broken-spec",
+          "services": []
+        },
+        {
+          "error": "studio.yaml의 YAML 문법이 올바르지 않습니다(2번째 줄 1번째 칸): while parsing a flow sequence, expected ',' or ']'",
+          "id": "broken-yaml",
+          "name": "broken-yaml",
+          "services": []
+        },
+        {
+          "id": "demo",
+          "name": "demo",
+          "services": [
+            {
+              "name": "app",
+              "preview": "browser",
+              "template": "nextjs"
+            }
+          ]
+        },
+        {
+          "error": "폴더가 없습니다: <root>/work/gone",
+          "folder": "<root>/work/gone",
+          "id": "gone",
+          "missing": true,
+          "name": "gone",
+          "services": []
+        },
+        {
+          "error": "폴더가 없습니다: <root>/work/file",
+          "folder": "<root>/work/file",
+          "id": "is-file",
+          "missing": true,
+          "name": "file",
+          "services": []
+        },
+        {
+          "error": "파일이 없습니다: <root>/work/쇼핑몰/studio.yaml",
+          "folder": "<root>/work/쇼핑몰",
+          "id": "no-spec",
+          "name": "쇼핑몰",
+          "services": []
+        },
+        {
+          "error": "폴더를 확인하지 못했습니다(ERR_INVALID_ARG_VALUE): <root>/work/shop\u0000x",
+          "folder": "<root>/work/shop\u0000x",
+          "id": "nul-path",
+          "name": "shop\u0000x",
+          "services": []
+        },
+        {
+          "folder": "<root>/work/shop",
+          "id": "shop",
+          "name": "shop-app",
+          "services": [
+            {
+              "name": "app",
+              "preview": "browser",
+              "template": "nextjs"
+            }
+          ]
+        },
+        {
+          "error": "폴더가 없습니다: <root>/work/file/below",
+          "folder": "<root>/work/file/below",
+          "id": "under-file",
+          "missing": true,
+          "name": "below",
+          "services": []
+        }
+      ],
+      "contentType": "application/json",
+      "method": "GET",
+      "path": "/api/projects?limit=1",
+      "status": 200,
+      "step": "쿼리는 보지 않는다"
+    },
+    {
+      "body": [
+        {
+          "error": "studio.yaml 형식이 올바르지 않습니다\n  - name: Invalid string: must match pattern /^[a-z][a-z0-9-]*$/\n  - services: 서비스가 최소 1개 필요합니다",
+          "id": "broken-spec",
+          "name": "broken-spec",
+          "services": []
+        },
+        {
+          "error": "studio.yaml의 YAML 문법이 올바르지 않습니다(2번째 줄 1번째 칸): while parsing a flow sequence, expected ',' or ']'",
+          "id": "broken-yaml",
+          "name": "broken-yaml",
+          "services": []
+        },
+        {
+          "id": "demo",
+          "name": "demo",
+          "services": [
+            {
+              "name": "app",
+              "preview": "browser",
+              "template": "nextjs"
+            }
+          ]
+        }
+      ],
+      "contentType": "application/json",
+      "method": "GET",
+      "path": "/api/projects",
+      "status": 200,
+      "step": "등록 파일: 깨진 JSON"
+    },
+    {
+      "body": [
+        {
+          "error": "studio.yaml 형식이 올바르지 않습니다\n  - name: Invalid string: must match pattern /^[a-z][a-z0-9-]*$/\n  - services: 서비스가 최소 1개 필요합니다",
+          "id": "broken-spec",
+          "name": "broken-spec",
+          "services": []
+        },
+        {
+          "error": "studio.yaml의 YAML 문법이 올바르지 않습니다(2번째 줄 1번째 칸): while parsing a flow sequence, expected ',' or ']'",
+          "id": "broken-yaml",
+          "name": "broken-yaml",
+          "services": []
+        },
+        {
+          "id": "demo",
+          "name": "demo",
+          "services": [
+            {
+              "name": "app",
+              "preview": "browser",
+              "template": "nextjs"
+            }
+          ]
+        }
+      ],
+      "contentType": "application/json",
+      "method": "GET",
+      "path": "/api/projects",
+      "status": 200,
+      "step": "등록 파일: 빈 파일"
+    },
+    {
+      "body": [
+        {
+          "error": "studio.yaml 형식이 올바르지 않습니다\n  - name: Invalid string: must match pattern /^[a-z][a-z0-9-]*$/\n  - services: 서비스가 최소 1개 필요합니다",
+          "id": "broken-spec",
+          "name": "broken-spec",
+          "services": []
+        },
+        {
+          "error": "studio.yaml의 YAML 문법이 올바르지 않습니다(2번째 줄 1번째 칸): while parsing a flow sequence, expected ',' or ']'",
+          "id": "broken-yaml",
+          "name": "broken-yaml",
+          "services": []
+        },
+        {
+          "id": "demo",
+          "name": "demo",
+          "services": [
+            {
+              "name": "app",
+              "preview": "browser",
+              "template": "nextjs"
+            }
+          ]
+        }
+      ],
+      "contentType": "application/json",
+      "method": "GET",
+      "path": "/api/projects",
+      "status": 200,
+      "step": "등록 파일: projects가 배열이 아님"
+    },
+    {
+      "body": [
+        {
+          "error": "studio.yaml 형식이 올바르지 않습니다\n  - name: Invalid string: must match pattern /^[a-z][a-z0-9-]*$/\n  - services: 서비스가 최소 1개 필요합니다",
+          "id": "broken-spec",
+          "name": "broken-spec",
+          "services": []
+        },
+        {
+          "error": "studio.yaml의 YAML 문법이 올바르지 않습니다(2번째 줄 1번째 칸): while parsing a flow sequence, expected ',' or ']'",
+          "id": "broken-yaml",
+          "name": "broken-yaml",
+          "services": []
+        },
+        {
+          "id": "demo",
+          "name": "demo",
+          "services": [
+            {
+              "name": "app",
+              "preview": "browser",
+              "template": "nextjs"
+            }
+          ]
+        }
+      ],
+      "contentType": "application/json",
+      "method": "GET",
+      "path": "/api/projects",
+      "status": 200,
+      "step": "등록 파일: 배열"
+    },
+    {
+      "body": [
+        {
+          "error": "studio.yaml 형식이 올바르지 않습니다\n  - name: Invalid string: must match pattern /^[a-z][a-z0-9-]*$/\n  - services: 서비스가 최소 1개 필요합니다",
+          "id": "broken-spec",
+          "name": "broken-spec",
+          "services": []
+        },
+        {
+          "error": "studio.yaml의 YAML 문법이 올바르지 않습니다(2번째 줄 1번째 칸): while parsing a flow sequence, expected ',' or ']'",
+          "id": "broken-yaml",
+          "name": "broken-yaml",
+          "services": []
+        },
+        {
+          "id": "demo",
+          "name": "demo",
+          "services": [
+            {
+              "name": "app",
+              "preview": "browser",
+              "template": "nextjs"
+            }
+          ]
+        }
+      ],
+      "contentType": "application/json",
+      "method": "GET",
+      "path": "/api/projects",
+      "status": 200,
+      "step": "등록 파일: null"
+    }
+  ],
+  "events": {
+    "streams": []
+  },
+  "disk": {
+    "temporary": []
+  },
+  "docker": {
+    "mutating": [],
+    "atShutdown": [],
+    "readKinds": [],
+    "unknown": []
+  }
+}

@@ -1,0 +1,2424 @@
+{
+  "http": [
+    {
+      "body": {
+        "detection": {
+          "defaultInfra": [],
+          "folder": "<root>/detect/next-pnpm",
+          "hasSpec": false,
+          "infra": [],
+          "name": "next-pnpm",
+          "services": [
+            {
+              "dependsOn": [],
+              "dockerfile": "# jangseung이 만든 개발용 이미지. 소스는 compose에서 마운트하고 의존성은 컨테이너 안에서 설치한다\nFROM node:22-bookworm-slim\n\nRUN corepack enable\nWORKDIR /workspace\nENV NEXT_TELEMETRY_DISABLED=1 \\\n    COREPACK_ENABLE_DOWNLOAD_PROMPT=0 \\\n    npm_config_update_notifier=false \\\n    npm_config_store_dir=/cache/pnpm\n\nEXPOSE 3000\nCMD [\"sh\", \"-c\", \"pnpm install --frozen-lockfile && exec pnpm exec next dev --hostname 0.0.0.0 --port 3000\"]\n",
+              "environment": {},
+              "name": "web",
+              "notes": [],
+              "path": ".",
+              "port": 3000,
+              "preview": "browser",
+              "ready": {
+                "path": "/"
+              },
+              "template": "nextjs",
+              "volumes": {
+                "next": ".next",
+                "node-modules": "node_modules",
+                "pnpm-store": "/cache/pnpm"
+              }
+            }
+          ],
+          "warnings": []
+        },
+        "files": [
+          {
+            "content": "# jangseung이 폴더를 보고 만든 설정. 이 파일과 compose.b-studio.yaml·Dockerfile.b-studio는 git 추적에서 빼 두었습니다.\n# 틀린 추측이 있으면 고쳐도 됩니다. 팀과 나누려면 .git/info/exclude에서 빼고 커밋하세요\nversion: 1\nname: next-pnpm\ncompose: compose.b-studio.yaml\n\nservices:\n  web:\n    source: managed\n    template: nextjs\n    path: .\n    port: 3000\n    preview: browser\n    ready: { path: /, timeoutSeconds: 300 }\n",
+            "path": "studio.yaml"
+          },
+          {
+            "content": "# jangseung이 만든 개발용 compose. 샌드박스가 이 파일로 서비스를 띄운다\nservices:\n  web:\n    build: { context: ., dockerfile: Dockerfile.b-studio }\n    working_dir: /workspace\n    volumes:\n      - .:/workspace\n      - web-node-modules:/workspace/node_modules\n      - web-next:/workspace/.next\n      - web-pnpm-store:/cache/pnpm\n\nvolumes:\n  web-node-modules:\n  web-next:\n  web-pnpm-store:\n",
+            "path": "compose.b-studio.yaml"
+          },
+          {
+            "content": "# jangseung이 만든 개발용 이미지. 소스는 compose에서 마운트하고 의존성은 컨테이너 안에서 설치한다\nFROM node:22-bookworm-slim\n\nRUN corepack enable\nWORKDIR /workspace\nENV NEXT_TELEMETRY_DISABLED=1 \\\n    COREPACK_ENABLE_DOWNLOAD_PROMPT=0 \\\n    npm_config_update_notifier=false \\\n    npm_config_store_dir=/cache/pnpm\n\nEXPOSE 3000\nCMD [\"sh\", \"-c\", \"pnpm install --frozen-lockfile && exec pnpm exec next dev --hostname 0.0.0.0 --port 3000\"]\n",
+            "path": "Dockerfile.b-studio"
+          }
+        ]
+      },
+      "contentType": "application/json",
+      "method": "POST",
+      "path": "/api/projects/open",
+      "sent": "{\"path\":\"<root>/detect/next-pnpm\"}",
+      "status": 200,
+      "step": "next-pnpm"
+    },
+    {
+      "body": {
+        "detection": {
+          "defaultInfra": [],
+          "folder": "<root>/detect/next-and-spring",
+          "hasSpec": false,
+          "infra": [],
+          "name": "next-and-spring",
+          "services": [
+            {
+              "dependsOn": [],
+              "dockerfile": "# jangseung이 만든 개발용 이미지. 소스는 compose에서 마운트하고, 의존성은 첫 기동 때 받는다(프록시 설정은 샌드박스가 넣는다)\nFROM eclipse-temurin:17-jdk\n\nWORKDIR /workspace\nENV GRADLE_USER_HOME=/gradle-home\n\nEXPOSE 9090\nCMD [\"./gradlew\", \"bootRun\", \"--no-daemon\", \"--console=plain\"]\n",
+              "environment": {},
+              "mockitoAgentInit": true,
+              "name": "backend",
+              "notes": [
+                "게이트가 이 테스트를 test 단계에서 돌립니다. 너무 느리거나 외부 의존(Testcontainers 등)이 있으면 studio.yaml의 workflow.tests에서 좁히거나 지우세요",
+                "Mockito 같은 inline mock 라이브러리가 쓰는 JVM self-attach가 샌드박스의 공유 폴더 마운트에서는 항상 실패해(컨테이너 root가 만든 파일도 소유자가 호스트 uid로 보임), Gradle init 스크립트로 mockito-core를 -javaagent로 붙였습니다(GRADLE_USER_HOME/init.d). 사용자 프로젝트의 테스트 설정은 건드리지 않습니다",
+                "테스트 워커 JVM의 힙(512m)·메타스페이스(256m) 상한을 Gradle init 스크립트로 걸었습니다(GRADLE_USER_HOME/init.d). 기본값은 컨테이너 메모리 한도가 없을 때 VM 전체 메모리 기준으로 자동으로 잡혀, 개발 서버(bootRun)와 같은 컨테이너에서 돌면 메모리 한도를 넘어 컨테이너가 종료될 수 있었습니다. 이미 maxHeapSize를 정했으면 덮어쓰지 않고, 사용자 프로젝트의 테스트 설정은 건드리지 않습니다",
+                "첫 기동은 의존성을 받느라 몇 분 걸릴 수 있습니다"
+              ],
+              "path": "backend",
+              "port": 9090,
+              "preview": "browser",
+              "ready": {
+                "path": "/actuator/health"
+              },
+              "template": "spring-boot",
+              "testCommand": {
+                "command": [
+                  "./gradlew",
+                  "test",
+                  "--no-daemon",
+                  "--console=plain",
+                  "--project-cache-dir",
+                  "/tmp/gradle-test-cache"
+                ],
+                "maxAttempts": 2
+              },
+              "testMemoryInit": true,
+              "volumes": {
+                "build": "build",
+                "gradle-home": "/gradle-home",
+                "gradle-project": ".gradle"
+              }
+            },
+            {
+              "dependsOn": [],
+              "dockerfile": "# jangseung이 만든 개발용 이미지. 소스는 compose에서 마운트하고 의존성은 컨테이너 안에서 설치한다\nFROM node:22-bookworm-slim\n\nRUN corepack enable\nWORKDIR /workspace\nENV NEXT_TELEMETRY_DISABLED=1 \\\n    COREPACK_ENABLE_DOWNLOAD_PROMPT=0 \\\n    npm_config_update_notifier=false \\\n    npm_config_store_dir=/cache/pnpm\n\nEXPOSE 3000\nCMD [\"sh\", \"-c\", \"npm ci && exec npx next dev --hostname 0.0.0.0 --port 3000\"]\n",
+              "environment": {},
+              "name": "frontend",
+              "notes": [],
+              "path": "frontend",
+              "port": 3000,
+              "preview": "browser",
+              "ready": {
+                "path": "/"
+              },
+              "template": "nextjs",
+              "volumes": {
+                "next": ".next",
+                "node-modules": "node_modules"
+              }
+            }
+          ],
+          "warnings": []
+        },
+        "files": [
+          {
+            "content": "# jangseung이 폴더를 보고 만든 설정. 이 파일과 compose.b-studio.yaml·Dockerfile.b-studio는 git 추적에서 빼 두었습니다.\n# 틀린 추측이 있으면 고쳐도 됩니다. 팀과 나누려면 .git/info/exclude에서 빼고 커밋하세요\nversion: 1\nname: next-and-spring\ncompose: compose.b-studio.yaml\n\nservices:\n  backend:\n    source: managed\n    template: spring-boot\n    path: backend\n    port: 9090\n    preview: browser\n    ready: { path: /actuator/health, timeoutSeconds: 900 }\n    # 확인: 게이트가 이 테스트를 test 단계에서 돌립니다. 너무 느리거나 외부 의존(Testcontainers 등)이 있으면 studio.yaml의 workflow.tests에서 좁히거나 지우세요\n    # 확인: Mockito 같은 inline mock 라이브러리가 쓰는 JVM self-attach가 샌드박스의 공유 폴더 마운트에서는 항상 실패해(컨테이너 root가 만든 파일도 소유자가 호스트 uid로 보임), Gradle init 스크립트로 mockito-core를 -javaagent로 붙였습니다(GRADLE_USER_HOME/init.d). 사용자 프로젝트의 테스트 설정은 건드리지 않습니다\n    # 확인: 테스트 워커 JVM의 힙(512m)·메타스페이스(256m) 상한을 Gradle init 스크립트로 걸었습니다(GRADLE_USER_HOME/init.d). 기본값은 컨테이너 메모리 한도가 없을 때 VM 전체 메모리 기준으로 자동으로 잡혀, 개발 서버(bootRun)와 같은 컨테이너에서 돌면 메모리 한도를 넘어 컨테이너가 종료될 수 있었습니다. 이미 maxHeapSize를 정했으면 덮어쓰지 않고, 사용자 프로젝트의 테스트 설정은 건드리지 않습니다\n    # 확인: 첫 기동은 의존성을 받느라 몇 분 걸릴 수 있습니다\n  frontend:\n    source: managed\n    template: nextjs\n    path: frontend\n    port: 3000\n    preview: browser\n    ready: { path: /, timeoutSeconds: 300 }\n\nworkflow:\n  # 서비스 폴더에서 찾은 테스트 명령입니다(위 서비스의 \"확인:\" 메모 참고). 게이트가 test 단계에서 돌립니다\n  tests:\n    - { name: backend-test, service: backend, command: [\"./gradlew\",\"test\",\"--no-daemon\",\"--console=plain\",\"--project-cache-dir\",\"/tmp/gradle-test-cache\"], maxAttempts: 2 }\n",
+            "path": "studio.yaml"
+          },
+          {
+            "content": "# jangseung이 만든 개발용 compose. 샌드박스가 이 파일로 서비스를 띄운다\nservices:\n  backend:\n    build: { context: ./backend, dockerfile: Dockerfile.b-studio }\n    working_dir: /workspace/backend\n    configs:\n      - source: b_studio_mockito_agent_init\n        target: /gradle-home/init.d/b-studio-mockito-agent.gradle\n      - source: b_studio_test_memory_init\n        target: /gradle-home/init.d/b-studio-test-memory.gradle\n    volumes:\n      - .:/workspace\n      - backend-gradle-home:/gradle-home\n      - backend-gradle-project:/workspace/backend/.gradle\n      - backend-build:/workspace/backend/build\n  frontend:\n    build: { context: ./frontend, dockerfile: Dockerfile.b-studio }\n    working_dir: /workspace/frontend\n    volumes:\n      - .:/workspace\n      - frontend-node-modules:/workspace/frontend/node_modules\n      - frontend-next:/workspace/frontend/.next\n\nvolumes:\n  backend-gradle-home:\n  backend-gradle-project:\n  backend-build:\n  frontend-node-modules:\n  frontend-next:\n\nconfigs:\n  b_studio_mockito_agent_init:\n    content: |\n      // jangseung이 넣은 설정. 샌드박스 컨테이너는 colima 공유 폴더(sshfs) 안에서 도는데,\n      // 공유 폴더 안 파일은 소유자가 호스트 uid로 보여 HotSpot의 Attach Listener가 cwd의 .attach_pid<pid> 트리거 파일을\n      // 무시하고(소유자가 안 맞음) /tmp로 넘어가지도 않는다 — Mockito inline mock maker가 쓰는 JVM self-attach가\n      // 항상 실패한다. Mockito 공식 권장대로 mockito-core를 -javaagent로 붙여 attach 자체를 건너뛴다.\n      // 사용자 프로젝트 파일은 건드리지 않는다 — Gradle이 GRADLE_USER_HOME/init.d에서 자동으로 읽는 스크립트다.\n      allprojects {\n        tasks.withType(Test).configureEach { t ->\n          t.doFirst {\n            if (t.allJvmArgs.any { it.startsWith('-javaagent:') && it.contains('mockito-core') }) return\n            def jar = t.classpath.files.find { it.name ==~ /mockito-core-.*\\.jar/ }\n            if (jar != null) {\n              t.jvmArgs([\"-javaagent:$${jar.absolutePath}\"])\n              logger.lifecycle(\"jangseung: added -javaagent:$${jar.name} to $${t.path} (JVM self-attach is blocked in the sandbox's shared-folder mount)\")\n            }\n          }\n        }\n      }\n\n  b_studio_test_memory_init:\n    content: |\n      // jangseung이 넣은 설정. 테스트 워커 JVM의 기본 힙·메타스페이스 크기는 JVM 에르고노믹스가\n      // \"보이는 메모리\"(이 컨테이너는 메모리 한도를 걸지 않아 colima VM 전체 메모리)를 기준으로 자동으로 잡는다.\n      // 같은 컨테이너에서 개발 서버(bootRun)가 이미 돌고 있으면 두 JVM의 메모리 합이 VM의 남은 메모리를 넘어\n      // 커널이 컨테이너를 통째로 종료시킨다. 사용자가 이미 정한 값은 덮어쓰지 않는다.\n      allprojects {\n        tasks.withType(Test).configureEach { t ->\n          if (!t.maxHeapSize) t.maxHeapSize = '512m'\n          if (!t.jvmArgs.any { it.startsWith('-XX:MaxMetaspaceSize') }) t.jvmArgs(['-XX:MaxMetaspaceSize=256m'])\n        }\n      }\n\n",
+            "path": "compose.b-studio.yaml"
+          },
+          {
+            "content": "# jangseung이 만든 개발용 이미지. 소스는 compose에서 마운트하고, 의존성은 첫 기동 때 받는다(프록시 설정은 샌드박스가 넣는다)\nFROM eclipse-temurin:17-jdk\n\nWORKDIR /workspace\nENV GRADLE_USER_HOME=/gradle-home\n\nEXPOSE 9090\nCMD [\"./gradlew\", \"bootRun\", \"--no-daemon\", \"--console=plain\"]\n",
+            "path": "backend/Dockerfile.b-studio"
+          },
+          {
+            "content": "# jangseung이 만든 개발용 이미지. 소스는 compose에서 마운트하고 의존성은 컨테이너 안에서 설치한다\nFROM node:22-bookworm-slim\n\nRUN corepack enable\nWORKDIR /workspace\nENV NEXT_TELEMETRY_DISABLED=1 \\\n    COREPACK_ENABLE_DOWNLOAD_PROMPT=0 \\\n    npm_config_update_notifier=false \\\n    npm_config_store_dir=/cache/pnpm\n\nEXPOSE 3000\nCMD [\"sh\", \"-c\", \"npm ci && exec npx next dev --hostname 0.0.0.0 --port 3000\"]\n",
+            "path": "frontend/Dockerfile.b-studio"
+          }
+        ]
+      },
+      "contentType": "application/json",
+      "method": "POST",
+      "path": "/api/projects/open",
+      "sent": "{\"path\":\"<root>/detect/next-and-spring\"}",
+      "status": 200,
+      "step": "next-and-spring"
+    },
+    {
+      "body": {
+        "detection": {
+          "defaultInfra": [],
+          "folder": "<root>/detect/fastapi-and-maven",
+          "hasSpec": false,
+          "infra": [],
+          "name": "fastapi-and-maven",
+          "services": [
+            {
+              "contract": "/openapi.json",
+              "dependsOn": [],
+              "dockerfile": "# jangseung이 만든 개발용 이미지. 소스는 compose에서 마운트하고 의존성은 컨테이너 안에서 설치한다\nFROM python:3.12-slim\n\nWORKDIR /workspace\nENV PYTHONDONTWRITEBYTECODE=1 PIP_DISABLE_PIP_VERSION_CHECK=1\n\nEXPOSE 8000\nCMD [\"sh\", \"-c\", \"pip install --no-cache-dir -r requirements.txt && exec uvicorn app.main:server --reload --host 0.0.0.0 --port 8000\"]\n",
+              "environment": {},
+              "name": "api",
+              "notes": [],
+              "path": "api",
+              "port": 8000,
+              "preview": "openapi",
+              "ready": {
+                "path": "/openapi.json"
+              },
+              "template": "fastapi",
+              "volumes": {}
+            },
+            {
+              "dependsOn": [],
+              "dockerfile": "# jangseung이 만든 개발용 이미지. 소스는 compose에서 마운트하고, 의존성은 첫 기동 때 받는다(프록시 설정은 샌드박스가 넣는다)\nFROM maven:3-eclipse-temurin-21\n\nWORKDIR /workspace\nEXPOSE 8080\nCMD [\"mvn\", \"-q\", \"spring-boot:run\"]\n",
+              "environment": {},
+              "name": "legacy",
+              "notes": [
+                "상태 확인 경로를 몰라 \"/\"가 404를 돌려주면 준비된 것으로 봅니다. actuator를 넣거나 studio.yaml의 ready를 고치세요",
+                "게이트가 이 테스트를 test 단계에서 돌립니다. 너무 느리거나 외부 의존(Testcontainers 등)이 있으면 studio.yaml의 workflow.tests에서 좁히거나 지우세요",
+                "이 폴더와 상위 폴더 어디에도 Maven 래퍼가 없어 maven:3-eclipse-temurin-21 이미지의 도구로 실행합니다. 이미지의 버전이 실제 쓰는 버전과 다르면 빌드가 달라질 수 있습니다",
+                "첫 기동은 의존성을 받느라 몇 분 걸릴 수 있습니다"
+              ],
+              "path": "legacy",
+              "port": 8080,
+              "preview": "browser",
+              "ready": {
+                "expectStatus": 404,
+                "path": "/"
+              },
+              "template": "spring-boot",
+              "testCommand": {
+                "command": [
+                  "mvn",
+                  "test"
+                ]
+              },
+              "volumes": {
+                "maven-home": "/root/.m2",
+                "target": "target"
+              }
+            }
+          ],
+          "warnings": []
+        },
+        "files": [
+          {
+            "content": "# jangseung이 폴더를 보고 만든 설정. 이 파일과 compose.b-studio.yaml·Dockerfile.b-studio는 git 추적에서 빼 두었습니다.\n# 틀린 추측이 있으면 고쳐도 됩니다. 팀과 나누려면 .git/info/exclude에서 빼고 커밋하세요\nversion: 1\nname: fastapi-and-maven\ncompose: compose.b-studio.yaml\n\nservices:\n  api:\n    source: managed\n    template: fastapi\n    path: api\n    port: 8000\n    preview: openapi\n    ready: { path: /openapi.json, timeoutSeconds: 300 }\n    contract: { extract: /openapi.json }\n  legacy:\n    source: managed\n    template: spring-boot\n    path: legacy\n    port: 8080\n    preview: browser\n    ready: { path: /, expectStatus: 404, timeoutSeconds: 900 }\n    # 확인: 상태 확인 경로를 몰라 \"/\"가 404를 돌려주면 준비된 것으로 봅니다. actuator를 넣거나 studio.yaml의 ready를 고치세요\n    # 확인: 게이트가 이 테스트를 test 단계에서 돌립니다. 너무 느리거나 외부 의존(Testcontainers 등)이 있으면 studio.yaml의 workflow.tests에서 좁히거나 지우세요\n    # 확인: 이 폴더와 상위 폴더 어디에도 Maven 래퍼가 없어 maven:3-eclipse-temurin-21 이미지의 도구로 실행합니다. 이미지의 버전이 실제 쓰는 버전과 다르면 빌드가 달라질 수 있습니다\n    # 확인: 첫 기동은 의존성을 받느라 몇 분 걸릴 수 있습니다\n\nworkflow:\n  # 서비스 폴더에서 찾은 테스트 명령입니다(위 서비스의 \"확인:\" 메모 참고). 게이트가 test 단계에서 돌립니다\n  tests:\n    - { name: legacy-test, service: legacy, command: [\"mvn\",\"test\"] }\n",
+            "path": "studio.yaml"
+          },
+          {
+            "content": "# jangseung이 만든 개발용 compose. 샌드박스가 이 파일로 서비스를 띄운다\nservices:\n  api:\n    build: { context: ./api, dockerfile: Dockerfile.b-studio }\n    working_dir: /workspace/api\n    volumes:\n      - .:/workspace\n  legacy:\n    build: { context: ./legacy, dockerfile: Dockerfile.b-studio }\n    working_dir: /workspace/legacy\n    volumes:\n      - .:/workspace\n      - legacy-maven-home:/root/.m2\n      - legacy-target:/workspace/legacy/target\n\nvolumes:\n  legacy-maven-home:\n  legacy-target:\n",
+            "path": "compose.b-studio.yaml"
+          },
+          {
+            "content": "# jangseung이 만든 개발용 이미지. 소스는 compose에서 마운트하고 의존성은 컨테이너 안에서 설치한다\nFROM python:3.12-slim\n\nWORKDIR /workspace\nENV PYTHONDONTWRITEBYTECODE=1 PIP_DISABLE_PIP_VERSION_CHECK=1\n\nEXPOSE 8000\nCMD [\"sh\", \"-c\", \"pip install --no-cache-dir -r requirements.txt && exec uvicorn app.main:server --reload --host 0.0.0.0 --port 8000\"]\n",
+            "path": "api/Dockerfile.b-studio"
+          },
+          {
+            "content": "# jangseung이 만든 개발용 이미지. 소스는 compose에서 마운트하고, 의존성은 첫 기동 때 받는다(프록시 설정은 샌드박스가 넣는다)\nFROM maven:3-eclipse-temurin-21\n\nWORKDIR /workspace\nEXPOSE 8080\nCMD [\"mvn\", \"-q\", \"spring-boot:run\"]\n",
+            "path": "legacy/Dockerfile.b-studio"
+          }
+        ]
+      },
+      "contentType": "application/json",
+      "method": "POST",
+      "path": "/api/projects/open",
+      "sent": "{\"path\":\"<root>/detect/fastapi-and-maven\"}",
+      "status": 200,
+      "step": "fastapi-and-maven"
+    },
+    {
+      "body": {
+        "detection": {
+          "defaultInfra": [],
+          "folder": "<root>/detect/gradle-subproject",
+          "hasSpec": false,
+          "infra": [],
+          "name": "gradle-subproject",
+          "services": [
+            {
+              "dependsOn": [],
+              "dockerfile": "# jangseung이 만든 개발용 이미지. 소스는 compose에서 마운트하고, 의존성은 첫 기동 때 받는다(프록시 설정은 샌드박스가 넣는다)\nFROM gradle:jdk17\n\nWORKDIR /workspace\nENV GRADLE_USER_HOME=/gradle-home\n\nEXPOSE 8080\nCMD [\"gradle\", \"bootRun\", \"--no-daemon\", \"--console=plain\"]\n",
+              "environment": {},
+              "mockitoAgentInit": true,
+              "name": "commerce",
+              "notes": [
+                "게이트가 이 테스트를 test 단계에서 돌립니다. 너무 느리거나 외부 의존(Testcontainers 등)이 있으면 studio.yaml의 workflow.tests에서 좁히거나 지우세요",
+                "Mockito 같은 inline mock 라이브러리가 쓰는 JVM self-attach가 샌드박스의 공유 폴더 마운트에서는 항상 실패해(컨테이너 root가 만든 파일도 소유자가 호스트 uid로 보임), Gradle init 스크립트로 mockito-core를 -javaagent로 붙였습니다(GRADLE_USER_HOME/init.d). 사용자 프로젝트의 테스트 설정은 건드리지 않습니다",
+                "테스트 워커 JVM의 힙(512m)·메타스페이스(256m) 상한을 Gradle init 스크립트로 걸었습니다(GRADLE_USER_HOME/init.d). 기본값은 컨테이너 메모리 한도가 없을 때 VM 전체 메모리 기준으로 자동으로 잡혀, 개발 서버(bootRun)와 같은 컨테이너에서 돌면 메모리 한도를 넘어 컨테이너가 종료될 수 있었습니다. 이미 maxHeapSize를 정했으면 덮어쓰지 않고, 사용자 프로젝트의 테스트 설정은 건드리지 않습니다",
+                "이 폴더와 상위 폴더 어디에도 Gradle 래퍼가 없어 gradle:jdk17 이미지의 도구로 실행합니다. 이미지의 버전이 실제 쓰는 버전과 다르면 빌드가 달라질 수 있습니다",
+                "저장소 루트의 settings.gradle(.kts)이 이 폴더를 서브프로젝트로 포함하는 것으로 보입니다. 지금은 이 폴더에서 바로 실행합니다 — 루트에만 Gradle 래퍼·settings.gradle이 있는 진짜 멀티 모듈 빌드라면 실패할 수 있으니, studio.yaml의 path를 저장소 루트로 옮기고 bootRun·test 명령에 `:commerce:작업`처럼 서브프로젝트 경로를 직접 적으세요",
+                "첫 기동은 의존성을 받느라 몇 분 걸릴 수 있습니다"
+              ],
+              "path": "commerce",
+              "port": 8080,
+              "preview": "browser",
+              "ready": {
+                "path": "/actuator/health"
+              },
+              "template": "spring-boot",
+              "testCommand": {
+                "command": [
+                  "gradle",
+                  "test",
+                  "--no-daemon",
+                  "--console=plain",
+                  "--project-cache-dir",
+                  "/tmp/gradle-test-cache"
+                ],
+                "maxAttempts": 2
+              },
+              "testMemoryInit": true,
+              "volumes": {
+                "build": "build",
+                "gradle-home": "/gradle-home",
+                "gradle-project": ".gradle"
+              }
+            }
+          ],
+          "warnings": []
+        },
+        "files": [
+          {
+            "content": "# jangseung이 폴더를 보고 만든 설정. 이 파일과 compose.b-studio.yaml·Dockerfile.b-studio는 git 추적에서 빼 두었습니다.\n# 틀린 추측이 있으면 고쳐도 됩니다. 팀과 나누려면 .git/info/exclude에서 빼고 커밋하세요\nversion: 1\nname: gradle-subproject\ncompose: compose.b-studio.yaml\n\nservices:\n  commerce:\n    source: managed\n    template: spring-boot\n    path: commerce\n    port: 8080\n    preview: browser\n    ready: { path: /actuator/health, timeoutSeconds: 900 }\n    # 확인: 게이트가 이 테스트를 test 단계에서 돌립니다. 너무 느리거나 외부 의존(Testcontainers 등)이 있으면 studio.yaml의 workflow.tests에서 좁히거나 지우세요\n    # 확인: Mockito 같은 inline mock 라이브러리가 쓰는 JVM self-attach가 샌드박스의 공유 폴더 마운트에서는 항상 실패해(컨테이너 root가 만든 파일도 소유자가 호스트 uid로 보임), Gradle init 스크립트로 mockito-core를 -javaagent로 붙였습니다(GRADLE_USER_HOME/init.d). 사용자 프로젝트의 테스트 설정은 건드리지 않습니다\n    # 확인: 테스트 워커 JVM의 힙(512m)·메타스페이스(256m) 상한을 Gradle init 스크립트로 걸었습니다(GRADLE_USER_HOME/init.d). 기본값은 컨테이너 메모리 한도가 없을 때 VM 전체 메모리 기준으로 자동으로 잡혀, 개발 서버(bootRun)와 같은 컨테이너에서 돌면 메모리 한도를 넘어 컨테이너가 종료될 수 있었습니다. 이미 maxHeapSize를 정했으면 덮어쓰지 않고, 사용자 프로젝트의 테스트 설정은 건드리지 않습니다\n    # 확인: 이 폴더와 상위 폴더 어디에도 Gradle 래퍼가 없어 gradle:jdk17 이미지의 도구로 실행합니다. 이미지의 버전이 실제 쓰는 버전과 다르면 빌드가 달라질 수 있습니다\n    # 확인: 저장소 루트의 settings.gradle(.kts)이 이 폴더를 서브프로젝트로 포함하는 것으로 보입니다. 지금은 이 폴더에서 바로 실행합니다 — 루트에만 Gradle 래퍼·settings.gradle이 있는 진짜 멀티 모듈 빌드라면 실패할 수 있으니, studio.yaml의 path를 저장소 루트로 옮기고 bootRun·test 명령에 `:commerce:작업`처럼 서브프로젝트 경로를 직접 적으세요\n    # 확인: 첫 기동은 의존성을 받느라 몇 분 걸릴 수 있습니다\n\nworkflow:\n  # 서비스 폴더에서 찾은 테스트 명령입니다(위 서비스의 \"확인:\" 메모 참고). 게이트가 test 단계에서 돌립니다\n  tests:\n    - { name: commerce-test, service: commerce, command: [\"gradle\",\"test\",\"--no-daemon\",\"--console=plain\",\"--project-cache-dir\",\"/tmp/gradle-test-cache\"], maxAttempts: 2 }\n",
+            "path": "studio.yaml"
+          },
+          {
+            "content": "# jangseung이 만든 개발용 compose. 샌드박스가 이 파일로 서비스를 띄운다\nservices:\n  commerce:\n    build: { context: ./commerce, dockerfile: Dockerfile.b-studio }\n    working_dir: /workspace/commerce\n    configs:\n      - source: b_studio_mockito_agent_init\n        target: /gradle-home/init.d/b-studio-mockito-agent.gradle\n      - source: b_studio_test_memory_init\n        target: /gradle-home/init.d/b-studio-test-memory.gradle\n    volumes:\n      - .:/workspace\n      - commerce-gradle-home:/gradle-home\n      - commerce-gradle-project:/workspace/commerce/.gradle\n      - commerce-build:/workspace/commerce/build\n\nvolumes:\n  commerce-gradle-home:\n  commerce-gradle-project:\n  commerce-build:\n\nconfigs:\n  b_studio_mockito_agent_init:\n    content: |\n      // jangseung이 넣은 설정. 샌드박스 컨테이너는 colima 공유 폴더(sshfs) 안에서 도는데,\n      // 공유 폴더 안 파일은 소유자가 호스트 uid로 보여 HotSpot의 Attach Listener가 cwd의 .attach_pid<pid> 트리거 파일을\n      // 무시하고(소유자가 안 맞음) /tmp로 넘어가지도 않는다 — Mockito inline mock maker가 쓰는 JVM self-attach가\n      // 항상 실패한다. Mockito 공식 권장대로 mockito-core를 -javaagent로 붙여 attach 자체를 건너뛴다.\n      // 사용자 프로젝트 파일은 건드리지 않는다 — Gradle이 GRADLE_USER_HOME/init.d에서 자동으로 읽는 스크립트다.\n      allprojects {\n        tasks.withType(Test).configureEach { t ->\n          t.doFirst {\n            if (t.allJvmArgs.any { it.startsWith('-javaagent:') && it.contains('mockito-core') }) return\n            def jar = t.classpath.files.find { it.name ==~ /mockito-core-.*\\.jar/ }\n            if (jar != null) {\n              t.jvmArgs([\"-javaagent:$${jar.absolutePath}\"])\n              logger.lifecycle(\"jangseung: added -javaagent:$${jar.name} to $${t.path} (JVM self-attach is blocked in the sandbox's shared-folder mount)\")\n            }\n          }\n        }\n      }\n\n  b_studio_test_memory_init:\n    content: |\n      // jangseung이 넣은 설정. 테스트 워커 JVM의 기본 힙·메타스페이스 크기는 JVM 에르고노믹스가\n      // \"보이는 메모리\"(이 컨테이너는 메모리 한도를 걸지 않아 colima VM 전체 메모리)를 기준으로 자동으로 잡는다.\n      // 같은 컨테이너에서 개발 서버(bootRun)가 이미 돌고 있으면 두 JVM의 메모리 합이 VM의 남은 메모리를 넘어\n      // 커널이 컨테이너를 통째로 종료시킨다. 사용자가 이미 정한 값은 덮어쓰지 않는다.\n      allprojects {\n        tasks.withType(Test).configureEach { t ->\n          if (!t.maxHeapSize) t.maxHeapSize = '512m'\n          if (!t.jvmArgs.any { it.startsWith('-XX:MaxMetaspaceSize') }) t.jvmArgs(['-XX:MaxMetaspaceSize=256m'])\n        }\n      }\n\n",
+            "path": "compose.b-studio.yaml"
+          },
+          {
+            "content": "# jangseung이 만든 개발용 이미지. 소스는 compose에서 마운트하고, 의존성은 첫 기동 때 받는다(프록시 설정은 샌드박스가 넣는다)\nFROM gradle:jdk17\n\nWORKDIR /workspace\nENV GRADLE_USER_HOME=/gradle-home\n\nEXPOSE 8080\nCMD [\"gradle\", \"bootRun\", \"--no-daemon\", \"--console=plain\"]\n",
+            "path": "commerce/Dockerfile.b-studio"
+          }
+        ]
+      },
+      "contentType": "application/json",
+      "method": "POST",
+      "path": "/api/projects/open",
+      "sent": "{\"path\":\"<root>/detect/gradle-subproject\"}",
+      "status": 200,
+      "step": "gradle-subproject"
+    },
+    {
+      "body": {
+        "detection": {
+          "defaultInfra": [],
+          "folder": "<root>/detect/pnpm-workspace",
+          "hasSpec": false,
+          "infra": [],
+          "name": "pnpm-workspace",
+          "services": [
+            {
+              "dependsOn": [],
+              "dockerfile": "# jangseung이 만든 개발용 이미지. 소스는 compose에서 마운트하고 의존성은 컨테이너 안에서 설치한다\nFROM node:22-bookworm-slim\n\nRUN corepack enable\nWORKDIR /workspace\nENV NEXT_TELEMETRY_DISABLED=1 \\\n    COREPACK_ENABLE_DOWNLOAD_PROMPT=0 \\\n    npm_config_update_notifier=false \\\n    npm_config_store_dir=/cache/pnpm\n\nEXPOSE 3000\nCMD [\"sh\", \"-c\", \"cd /workspace && pnpm install --frozen-lockfile && cd /workspace/frontend && exec pnpm exec next dev --hostname 0.0.0.0 --port 3000\"]\n",
+              "environment": {},
+              "name": "frontend",
+              "notes": [
+                "pnpm/npm/yarn 워크스페이스로 보여 의존성 설치를 저장소 루트에서 합니다(잠금 파일이 루트에 있습니다)"
+              ],
+              "path": "frontend",
+              "port": 3000,
+              "preview": "browser",
+              "ready": {
+                "path": "/"
+              },
+              "template": "nextjs",
+              "volumes": {
+                "next": ".next",
+                "node-modules": "node_modules",
+                "pnpm-store": "/cache/pnpm"
+              }
+            }
+          ],
+          "warnings": []
+        },
+        "files": [
+          {
+            "content": "# jangseung이 폴더를 보고 만든 설정. 이 파일과 compose.b-studio.yaml·Dockerfile.b-studio는 git 추적에서 빼 두었습니다.\n# 틀린 추측이 있으면 고쳐도 됩니다. 팀과 나누려면 .git/info/exclude에서 빼고 커밋하세요\nversion: 1\nname: pnpm-workspace\ncompose: compose.b-studio.yaml\n\nservices:\n  frontend:\n    source: managed\n    template: nextjs\n    path: frontend\n    port: 3000\n    preview: browser\n    ready: { path: /, timeoutSeconds: 300 }\n    # 확인: pnpm/npm/yarn 워크스페이스로 보여 의존성 설치를 저장소 루트에서 합니다(잠금 파일이 루트에 있습니다)\n",
+            "path": "studio.yaml"
+          },
+          {
+            "content": "# jangseung이 만든 개발용 compose. 샌드박스가 이 파일로 서비스를 띄운다\nservices:\n  frontend:\n    build: { context: ./frontend, dockerfile: Dockerfile.b-studio }\n    working_dir: /workspace/frontend\n    volumes:\n      - .:/workspace\n      - frontend-node-modules:/workspace/frontend/node_modules\n      - frontend-next:/workspace/frontend/.next\n      - frontend-pnpm-store:/cache/pnpm\n\nvolumes:\n  frontend-node-modules:\n  frontend-next:\n  frontend-pnpm-store:\n",
+            "path": "compose.b-studio.yaml"
+          },
+          {
+            "content": "# jangseung이 만든 개발용 이미지. 소스는 compose에서 마운트하고 의존성은 컨테이너 안에서 설치한다\nFROM node:22-bookworm-slim\n\nRUN corepack enable\nWORKDIR /workspace\nENV NEXT_TELEMETRY_DISABLED=1 \\\n    COREPACK_ENABLE_DOWNLOAD_PROMPT=0 \\\n    npm_config_update_notifier=false \\\n    npm_config_store_dir=/cache/pnpm\n\nEXPOSE 3000\nCMD [\"sh\", \"-c\", \"cd /workspace && pnpm install --frozen-lockfile && cd /workspace/frontend && exec pnpm exec next dev --hostname 0.0.0.0 --port 3000\"]\n",
+            "path": "frontend/Dockerfile.b-studio"
+          }
+        ]
+      },
+      "contentType": "application/json",
+      "method": "POST",
+      "path": "/api/projects/open",
+      "sent": "{\"path\":\"<root>/detect/pnpm-workspace\"}",
+      "status": 200,
+      "step": "pnpm-workspace"
+    },
+    {
+      "body": {
+        "detection": {
+          "defaultInfra": [
+            "cache",
+            "db"
+          ],
+          "folder": "<root>/detect/spring-compose",
+          "hasSpec": false,
+          "infra": [
+            {
+              "dependsOn": [],
+              "engine": "postgres",
+              "envFiles": [],
+              "environment": {
+                "POSTGRES_DB": "shop",
+                "POSTGRES_PASSWORD": "shopsecret",
+                "POSTGRES_USER": "shopuser"
+              },
+              "healthcheck": {
+                "test": [
+                  "CMD-SHELL",
+                  "pg_isready -U shopuser -d shop"
+                ]
+              },
+              "image": "postgres:17-alpine",
+              "name": "db",
+              "notes": [],
+              "sourceFile": "compose.yaml",
+              "volumes": {}
+            },
+            {
+              "dependsOn": [],
+              "engine": "redis",
+              "envFiles": [],
+              "environment": {},
+              "healthcheck": {
+                "interval": "2s",
+                "retries": 10,
+                "test": [
+                  "CMD",
+                  "redis-cli",
+                  "ping"
+                ],
+                "timeout": "3s"
+              },
+              "image": "redis:7-alpine",
+              "name": "cache",
+              "notes": [],
+              "sourceFile": "compose.yaml",
+              "volumes": {}
+            }
+          ],
+          "name": "spring-compose",
+          "services": [
+            {
+              "dependsOn": [
+                "db",
+                "cache"
+              ],
+              "dockerfile": "# jangseung이 만든 개발용 이미지. 소스는 compose에서 마운트하고, 의존성은 첫 기동 때 받는다(프록시 설정은 샌드박스가 넣는다)\nFROM gradle:jdk21\n\nWORKDIR /workspace\nENV GRADLE_USER_HOME=/gradle-home\n\nEXPOSE 8080\nCMD [\"gradle\", \"bootRun\", \"--no-daemon\", \"--console=plain\"]\n",
+              "environment": {
+                "SPRING_DATASOURCE_PASSWORD": "shopsecret",
+                "SPRING_DATASOURCE_URL": "jdbc:postgresql://db:5432/shop",
+                "SPRING_DATASOURCE_USERNAME": "shopuser",
+                "SPRING_DATA_REDIS_HOST": "cache"
+              },
+              "mockitoAgentInit": true,
+              "name": "api",
+              "notes": [
+                "상태 확인 경로를 몰라 \"/\"가 404를 돌려주면 준비된 것으로 봅니다. actuator를 넣거나 studio.yaml의 ready를 고치세요",
+                "게이트가 이 테스트를 test 단계에서 돌립니다. 너무 느리거나 외부 의존(Testcontainers 등)이 있으면 studio.yaml의 workflow.tests에서 좁히거나 지우세요",
+                "Mockito 같은 inline mock 라이브러리가 쓰는 JVM self-attach가 샌드박스의 공유 폴더 마운트에서는 항상 실패해(컨테이너 root가 만든 파일도 소유자가 호스트 uid로 보임), Gradle init 스크립트로 mockito-core를 -javaagent로 붙였습니다(GRADLE_USER_HOME/init.d). 사용자 프로젝트의 테스트 설정은 건드리지 않습니다",
+                "테스트 워커 JVM의 힙(512m)·메타스페이스(256m) 상한을 Gradle init 스크립트로 걸었습니다(GRADLE_USER_HOME/init.d). 기본값은 컨테이너 메모리 한도가 없을 때 VM 전체 메모리 기준으로 자동으로 잡혀, 개발 서버(bootRun)와 같은 컨테이너에서 돌면 메모리 한도를 넘어 컨테이너가 종료될 수 있었습니다. 이미 maxHeapSize를 정했으면 덮어쓰지 않고, 사용자 프로젝트의 테스트 설정은 건드리지 않습니다",
+                "이 폴더와 상위 폴더 어디에도 Gradle 래퍼가 없어 gradle:jdk21 이미지의 도구로 실행합니다. 이미지의 버전이 실제 쓰는 버전과 다르면 빌드가 달라질 수 있습니다",
+                "첫 기동은 의존성을 받느라 몇 분 걸릴 수 있습니다",
+                "데이터베이스 접속 정보는 db의 환경 변수에서 그대로 가져왔습니다. 값이 바뀌면 함께 고치세요",
+                "Redis 연결 환경 변수 이름은 추측입니다(REDIS_HOST/REDIS_URL). 코드가 읽는 이름과 맞는지 확인하세요"
+              ],
+              "path": ".",
+              "port": 8080,
+              "preview": "browser",
+              "ready": {
+                "expectStatus": 404,
+                "path": "/"
+              },
+              "template": "spring-boot",
+              "testCommand": {
+                "command": [
+                  "gradle",
+                  "test",
+                  "--no-daemon",
+                  "--console=plain",
+                  "--project-cache-dir",
+                  "/tmp/gradle-test-cache"
+                ],
+                "maxAttempts": 2
+              },
+              "testMemoryInit": true,
+              "volumes": {
+                "build": "build",
+                "gradle-home": "/gradle-home",
+                "gradle-project": ".gradle"
+              }
+            }
+          ],
+          "warnings": []
+        },
+        "files": [
+          {
+            "content": "# jangseung이 폴더를 보고 만든 설정. 이 파일과 compose.b-studio.yaml·Dockerfile.b-studio는 git 추적에서 빼 두었습니다.\n# 틀린 추측이 있으면 고쳐도 됩니다. 팀과 나누려면 .git/info/exclude에서 빼고 커밋하세요\nversion: 1\nname: spring-compose\ncompose: compose.b-studio.yaml\n\nservices:\n  api:\n    source: managed\n    template: spring-boot\n    path: .\n    port: 8080\n    preview: browser\n    ready: { path: /, expectStatus: 404, timeoutSeconds: 900 }\n    # 확인: 상태 확인 경로를 몰라 \"/\"가 404를 돌려주면 준비된 것으로 봅니다. actuator를 넣거나 studio.yaml의 ready를 고치세요\n    # 확인: 게이트가 이 테스트를 test 단계에서 돌립니다. 너무 느리거나 외부 의존(Testcontainers 등)이 있으면 studio.yaml의 workflow.tests에서 좁히거나 지우세요\n    # 확인: Mockito 같은 inline mock 라이브러리가 쓰는 JVM self-attach가 샌드박스의 공유 폴더 마운트에서는 항상 실패해(컨테이너 root가 만든 파일도 소유자가 호스트 uid로 보임), Gradle init 스크립트로 mockito-core를 -javaagent로 붙였습니다(GRADLE_USER_HOME/init.d). 사용자 프로젝트의 테스트 설정은 건드리지 않습니다\n    # 확인: 테스트 워커 JVM의 힙(512m)·메타스페이스(256m) 상한을 Gradle init 스크립트로 걸었습니다(GRADLE_USER_HOME/init.d). 기본값은 컨테이너 메모리 한도가 없을 때 VM 전체 메모리 기준으로 자동으로 잡혀, 개발 서버(bootRun)와 같은 컨테이너에서 돌면 메모리 한도를 넘어 컨테이너가 종료될 수 있었습니다. 이미 maxHeapSize를 정했으면 덮어쓰지 않고, 사용자 프로젝트의 테스트 설정은 건드리지 않습니다\n    # 확인: 이 폴더와 상위 폴더 어디에도 Gradle 래퍼가 없어 gradle:jdk21 이미지의 도구로 실행합니다. 이미지의 버전이 실제 쓰는 버전과 다르면 빌드가 달라질 수 있습니다\n    # 확인: 첫 기동은 의존성을 받느라 몇 분 걸릴 수 있습니다\n    # 확인: 데이터베이스 접속 정보는 db의 환경 변수에서 그대로 가져왔습니다. 값이 바뀌면 함께 고치세요\n    # 확인: Redis 연결 환경 변수 이름은 추측입니다(REDIS_HOST/REDIS_URL). 코드가 읽는 이름과 맞는지 확인하세요\n\n# 체크포인트마다 상태를 저장해, 파일을 되돌릴 때 스키마와 데이터도 같은 시점으로 되돌린다\ndatabases:\n  db: { engine: postgres, database: shop, user: shopuser }\n\nworkflow:\n  # 서비스 폴더에서 찾은 테스트 명령입니다(위 서비스의 \"확인:\" 메모 참고). 게이트가 test 단계에서 돌립니다\n  tests:\n    - { name: api-test, service: api, command: [\"gradle\",\"test\",\"--no-daemon\",\"--console=plain\",\"--project-cache-dir\",\"/tmp/gradle-test-cache\"], maxAttempts: 2 }\n",
+            "path": "studio.yaml"
+          },
+          {
+            "content": "# jangseung이 만든 개발용 compose. 샌드박스가 이 파일로 서비스를 띄운다\nservices:\n  api:\n    build: { context: ., dockerfile: Dockerfile.b-studio }\n    working_dir: /workspace\n    configs:\n      - source: b_studio_mockito_agent_init\n        target: /gradle-home/init.d/b-studio-mockito-agent.gradle\n      - source: b_studio_test_memory_init\n        target: /gradle-home/init.d/b-studio-test-memory.gradle\n    environment:\n      SPRING_DATASOURCE_URL: \"jdbc:postgresql://db:5432/shop\"\n      SPRING_DATASOURCE_USERNAME: shopuser\n      SPRING_DATASOURCE_PASSWORD: shopsecret\n      SPRING_DATA_REDIS_HOST: cache\n    volumes:\n      - .:/workspace\n      - api-gradle-home:/gradle-home\n      - api-gradle-project:/workspace/.gradle\n      - api-build:/workspace/build\n    depends_on:\n      db: { condition: service_healthy }\n      cache: { condition: service_healthy }\n\n  # studio.yaml에 없는 부가 서비스: 샌드박스와 함께 뜨고 함께 사라진다 (기존 compose에서 가져오거나 새로 제안했습니다)\n  db:\n    # compose.yaml에서 가져왔습니다\n    image: postgres:17-alpine\n    environment:\n      POSTGRES_DB: shop\n      POSTGRES_USER: shopuser\n      POSTGRES_PASSWORD: shopsecret\n    healthcheck:\n      test: [\"CMD-SHELL\",\"pg_isready -U shopuser -d shop\"]\n  cache:\n    # compose.yaml에서 가져왔습니다\n    image: redis:7-alpine\n    healthcheck:\n      test: [\"CMD\",\"redis-cli\",\"ping\"]\n      interval: 2s\n      timeout: 3s\n      retries: 10\n\nvolumes:\n  api-gradle-home:\n  api-gradle-project:\n  api-build:\n\nconfigs:\n  b_studio_mockito_agent_init:\n    content: |\n      // jangseung이 넣은 설정. 샌드박스 컨테이너는 colima 공유 폴더(sshfs) 안에서 도는데,\n      // 공유 폴더 안 파일은 소유자가 호스트 uid로 보여 HotSpot의 Attach Listener가 cwd의 .attach_pid<pid> 트리거 파일을\n      // 무시하고(소유자가 안 맞음) /tmp로 넘어가지도 않는다 — Mockito inline mock maker가 쓰는 JVM self-attach가\n      // 항상 실패한다. Mockito 공식 권장대로 mockito-core를 -javaagent로 붙여 attach 자체를 건너뛴다.\n      // 사용자 프로젝트 파일은 건드리지 않는다 — Gradle이 GRADLE_USER_HOME/init.d에서 자동으로 읽는 스크립트다.\n      allprojects {\n        tasks.withType(Test).configureEach { t ->\n          t.doFirst {\n            if (t.allJvmArgs.any { it.startsWith('-javaagent:') && it.contains('mockito-core') }) return\n            def jar = t.classpath.files.find { it.name ==~ /mockito-core-.*\\.jar/ }\n            if (jar != null) {\n              t.jvmArgs([\"-javaagent:$${jar.absolutePath}\"])\n              logger.lifecycle(\"jangseung: added -javaagent:$${jar.name} to $${t.path} (JVM self-attach is blocked in the sandbox's shared-folder mount)\")\n            }\n          }\n        }\n      }\n\n  b_studio_test_memory_init:\n    content: |\n      // jangseung이 넣은 설정. 테스트 워커 JVM의 기본 힙·메타스페이스 크기는 JVM 에르고노믹스가\n      // \"보이는 메모리\"(이 컨테이너는 메모리 한도를 걸지 않아 colima VM 전체 메모리)를 기준으로 자동으로 잡는다.\n      // 같은 컨테이너에서 개발 서버(bootRun)가 이미 돌고 있으면 두 JVM의 메모리 합이 VM의 남은 메모리를 넘어\n      // 커널이 컨테이너를 통째로 종료시킨다. 사용자가 이미 정한 값은 덮어쓰지 않는다.\n      allprojects {\n        tasks.withType(Test).configureEach { t ->\n          if (!t.maxHeapSize) t.maxHeapSize = '512m'\n          if (!t.jvmArgs.any { it.startsWith('-XX:MaxMetaspaceSize') }) t.jvmArgs(['-XX:MaxMetaspaceSize=256m'])\n        }\n      }\n\n",
+            "path": "compose.b-studio.yaml"
+          },
+          {
+            "content": "# jangseung이 만든 개발용 이미지. 소스는 compose에서 마운트하고, 의존성은 첫 기동 때 받는다(프록시 설정은 샌드박스가 넣는다)\nFROM gradle:jdk21\n\nWORKDIR /workspace\nENV GRADLE_USER_HOME=/gradle-home\n\nEXPOSE 8080\nCMD [\"gradle\", \"bootRun\", \"--no-daemon\", \"--console=plain\"]\n",
+            "path": "Dockerfile.b-studio"
+          }
+        ]
+      },
+      "contentType": "application/json",
+      "method": "POST",
+      "path": "/api/projects/open",
+      "sent": "{\"path\":\"<root>/detect/spring-compose\"}",
+      "status": 200,
+      "step": "spring-compose"
+    },
+    {
+      "body": {
+        "detection": {
+          "defaultInfra": [
+            "kafka",
+            "mysql"
+          ],
+          "folder": "<root>/detect/mysql-kafka",
+          "hasSpec": false,
+          "infra": [
+            {
+              "dependsOn": [],
+              "engine": "mysql",
+              "envFiles": [],
+              "environment": {
+                "MYSQL_DATABASE": "becommerce",
+                "MYSQL_PASSWORD": "becommerce",
+                "MYSQL_ROOT_PASSWORD": "root",
+                "MYSQL_USER": "becommerce"
+              },
+              "healthcheck": {
+                "interval": "5s",
+                "retries": 10,
+                "test": [
+                  "CMD",
+                  "mysqladmin",
+                  "ping",
+                  "-h",
+                  "localhost",
+                  "-ubecommerce",
+                  "-pbecommerce"
+                ],
+                "timeout": "3s"
+              },
+              "image": "mysql:8.4",
+              "name": "mysql",
+              "notes": [],
+              "sourceFile": "compose.yaml",
+              "volumes": {}
+            },
+            {
+              "dependsOn": [],
+              "engine": "kafka",
+              "envFiles": [],
+              "environment": {
+                "KAFKA_ADVERTISED_LISTENERS": "PLAINTEXT://localhost:9092,INTERNAL://kafka:29092"
+              },
+              "image": "apache/kafka:3.8.0",
+              "name": "kafka",
+              "notes": [],
+              "sourceFile": "compose.yaml",
+              "volumes": {}
+            }
+          ],
+          "name": "mysql-kafka",
+          "services": [
+            {
+              "dependsOn": [
+                "mysql",
+                "kafka"
+              ],
+              "dockerfile": "# jangseung이 만든 개발용 이미지. 소스는 compose에서 마운트하고, 의존성은 첫 기동 때 받는다(프록시 설정은 샌드박스가 넣는다)\nFROM gradle:jdk21\n\nWORKDIR /workspace\nENV GRADLE_USER_HOME=/gradle-home\n\nEXPOSE 8080\nCMD [\"gradle\", \"bootRun\", \"--no-daemon\", \"--console=plain\"]\n",
+              "environment": {
+                "SPRING_DATASOURCE_PASSWORD": "becommerce",
+                "SPRING_DATASOURCE_URL": "jdbc:mysql://mysql:3306/becommerce",
+                "SPRING_DATASOURCE_USERNAME": "becommerce",
+                "SPRING_KAFKA_BOOTSTRAP_SERVERS": "kafka:29092"
+              },
+              "mockitoAgentInit": true,
+              "name": "api",
+              "notes": [
+                "상태 확인 경로를 몰라 \"/\"가 404를 돌려주면 준비된 것으로 봅니다. actuator를 넣거나 studio.yaml의 ready를 고치세요",
+                "게이트가 이 테스트를 test 단계에서 돌립니다. 너무 느리거나 외부 의존(Testcontainers 등)이 있으면 studio.yaml의 workflow.tests에서 좁히거나 지우세요",
+                "Mockito 같은 inline mock 라이브러리가 쓰는 JVM self-attach가 샌드박스의 공유 폴더 마운트에서는 항상 실패해(컨테이너 root가 만든 파일도 소유자가 호스트 uid로 보임), Gradle init 스크립트로 mockito-core를 -javaagent로 붙였습니다(GRADLE_USER_HOME/init.d). 사용자 프로젝트의 테스트 설정은 건드리지 않습니다",
+                "테스트 워커 JVM의 힙(512m)·메타스페이스(256m) 상한을 Gradle init 스크립트로 걸었습니다(GRADLE_USER_HOME/init.d). 기본값은 컨테이너 메모리 한도가 없을 때 VM 전체 메모리 기준으로 자동으로 잡혀, 개발 서버(bootRun)와 같은 컨테이너에서 돌면 메모리 한도를 넘어 컨테이너가 종료될 수 있었습니다. 이미 maxHeapSize를 정했으면 덮어쓰지 않고, 사용자 프로젝트의 테스트 설정은 건드리지 않습니다",
+                "이 폴더와 상위 폴더 어디에도 Gradle 래퍼가 없어 gradle:jdk21 이미지의 도구로 실행합니다. 이미지의 버전이 실제 쓰는 버전과 다르면 빌드가 달라질 수 있습니다",
+                "첫 기동은 의존성을 받느라 몇 분 걸릴 수 있습니다",
+                "데이터베이스 접속 정보는 mysql의 환경 변수에서 그대로 가져왔습니다. 값이 바뀌면 함께 고치세요",
+                "Kafka 부트스트랩 주소는 kafka의 KAFKA_ADVERTISED_LISTENERS에서 컨테이너 사이 리스너(kafka:29092)를 찾아 채웠습니다"
+              ],
+              "path": ".",
+              "port": 8080,
+              "preview": "browser",
+              "ready": {
+                "expectStatus": 404,
+                "path": "/"
+              },
+              "template": "spring-boot",
+              "testCommand": {
+                "command": [
+                  "gradle",
+                  "test",
+                  "--no-daemon",
+                  "--console=plain",
+                  "--project-cache-dir",
+                  "/tmp/gradle-test-cache"
+                ],
+                "maxAttempts": 2
+              },
+              "testMemoryInit": true,
+              "volumes": {
+                "build": "build",
+                "gradle-home": "/gradle-home",
+                "gradle-project": ".gradle"
+              }
+            }
+          ],
+          "warnings": []
+        },
+        "files": [
+          {
+            "content": "# jangseung이 폴더를 보고 만든 설정. 이 파일과 compose.b-studio.yaml·Dockerfile.b-studio는 git 추적에서 빼 두었습니다.\n# 틀린 추측이 있으면 고쳐도 됩니다. 팀과 나누려면 .git/info/exclude에서 빼고 커밋하세요\nversion: 1\nname: mysql-kafka\ncompose: compose.b-studio.yaml\n\nservices:\n  api:\n    source: managed\n    template: spring-boot\n    path: .\n    port: 8080\n    preview: browser\n    ready: { path: /, expectStatus: 404, timeoutSeconds: 900 }\n    # 확인: 상태 확인 경로를 몰라 \"/\"가 404를 돌려주면 준비된 것으로 봅니다. actuator를 넣거나 studio.yaml의 ready를 고치세요\n    # 확인: 게이트가 이 테스트를 test 단계에서 돌립니다. 너무 느리거나 외부 의존(Testcontainers 등)이 있으면 studio.yaml의 workflow.tests에서 좁히거나 지우세요\n    # 확인: Mockito 같은 inline mock 라이브러리가 쓰는 JVM self-attach가 샌드박스의 공유 폴더 마운트에서는 항상 실패해(컨테이너 root가 만든 파일도 소유자가 호스트 uid로 보임), Gradle init 스크립트로 mockito-core를 -javaagent로 붙였습니다(GRADLE_USER_HOME/init.d). 사용자 프로젝트의 테스트 설정은 건드리지 않습니다\n    # 확인: 테스트 워커 JVM의 힙(512m)·메타스페이스(256m) 상한을 Gradle init 스크립트로 걸었습니다(GRADLE_USER_HOME/init.d). 기본값은 컨테이너 메모리 한도가 없을 때 VM 전체 메모리 기준으로 자동으로 잡혀, 개발 서버(bootRun)와 같은 컨테이너에서 돌면 메모리 한도를 넘어 컨테이너가 종료될 수 있었습니다. 이미 maxHeapSize를 정했으면 덮어쓰지 않고, 사용자 프로젝트의 테스트 설정은 건드리지 않습니다\n    # 확인: 이 폴더와 상위 폴더 어디에도 Gradle 래퍼가 없어 gradle:jdk21 이미지의 도구로 실행합니다. 이미지의 버전이 실제 쓰는 버전과 다르면 빌드가 달라질 수 있습니다\n    # 확인: 첫 기동은 의존성을 받느라 몇 분 걸릴 수 있습니다\n    # 확인: 데이터베이스 접속 정보는 mysql의 환경 변수에서 그대로 가져왔습니다. 값이 바뀌면 함께 고치세요\n    # 확인: Kafka 부트스트랩 주소는 kafka의 KAFKA_ADVERTISED_LISTENERS에서 컨테이너 사이 리스너(kafka:29092)를 찾아 채웠습니다\n\nworkflow:\n  # 서비스 폴더에서 찾은 테스트 명령입니다(위 서비스의 \"확인:\" 메모 참고). 게이트가 test 단계에서 돌립니다\n  tests:\n    - { name: api-test, service: api, command: [\"gradle\",\"test\",\"--no-daemon\",\"--console=plain\",\"--project-cache-dir\",\"/tmp/gradle-test-cache\"], maxAttempts: 2 }\n",
+            "path": "studio.yaml"
+          },
+          {
+            "content": "# jangseung이 만든 개발용 compose. 샌드박스가 이 파일로 서비스를 띄운다\nservices:\n  api:\n    build: { context: ., dockerfile: Dockerfile.b-studio }\n    working_dir: /workspace\n    configs:\n      - source: b_studio_mockito_agent_init\n        target: /gradle-home/init.d/b-studio-mockito-agent.gradle\n      - source: b_studio_test_memory_init\n        target: /gradle-home/init.d/b-studio-test-memory.gradle\n    environment:\n      SPRING_DATASOURCE_URL: \"jdbc:mysql://mysql:3306/becommerce\"\n      SPRING_DATASOURCE_USERNAME: becommerce\n      SPRING_DATASOURCE_PASSWORD: becommerce\n      SPRING_KAFKA_BOOTSTRAP_SERVERS: \"kafka:29092\"\n    volumes:\n      - .:/workspace\n      - api-gradle-home:/gradle-home\n      - api-gradle-project:/workspace/.gradle\n      - api-build:/workspace/build\n    depends_on:\n      mysql: { condition: service_healthy }\n      kafka: { condition: service_started }\n\n  # studio.yaml에 없는 부가 서비스: 샌드박스와 함께 뜨고 함께 사라진다 (기존 compose에서 가져오거나 새로 제안했습니다)\n  mysql:\n    # compose.yaml에서 가져왔습니다\n    image: mysql:8.4\n    environment:\n      MYSQL_DATABASE: becommerce\n      MYSQL_USER: becommerce\n      MYSQL_PASSWORD: becommerce\n      MYSQL_ROOT_PASSWORD: root\n    healthcheck:\n      test: [\"CMD\",\"mysqladmin\",\"ping\",\"-h\",\"localhost\",\"-ubecommerce\",\"-pbecommerce\"]\n      interval: 5s\n      timeout: 3s\n      retries: 10\n  kafka:\n    # compose.yaml에서 가져왔습니다\n    image: apache/kafka:3.8.0\n    environment:\n      KAFKA_ADVERTISED_LISTENERS: \"PLAINTEXT://localhost:9092,INTERNAL://kafka:29092\"\n\nvolumes:\n  api-gradle-home:\n  api-gradle-project:\n  api-build:\n\nconfigs:\n  b_studio_mockito_agent_init:\n    content: |\n      // jangseung이 넣은 설정. 샌드박스 컨테이너는 colima 공유 폴더(sshfs) 안에서 도는데,\n      // 공유 폴더 안 파일은 소유자가 호스트 uid로 보여 HotSpot의 Attach Listener가 cwd의 .attach_pid<pid> 트리거 파일을\n      // 무시하고(소유자가 안 맞음) /tmp로 넘어가지도 않는다 — Mockito inline mock maker가 쓰는 JVM self-attach가\n      // 항상 실패한다. Mockito 공식 권장대로 mockito-core를 -javaagent로 붙여 attach 자체를 건너뛴다.\n      // 사용자 프로젝트 파일은 건드리지 않는다 — Gradle이 GRADLE_USER_HOME/init.d에서 자동으로 읽는 스크립트다.\n      allprojects {\n        tasks.withType(Test).configureEach { t ->\n          t.doFirst {\n            if (t.allJvmArgs.any { it.startsWith('-javaagent:') && it.contains('mockito-core') }) return\n            def jar = t.classpath.files.find { it.name ==~ /mockito-core-.*\\.jar/ }\n            if (jar != null) {\n              t.jvmArgs([\"-javaagent:$${jar.absolutePath}\"])\n              logger.lifecycle(\"jangseung: added -javaagent:$${jar.name} to $${t.path} (JVM self-attach is blocked in the sandbox's shared-folder mount)\")\n            }\n          }\n        }\n      }\n\n  b_studio_test_memory_init:\n    content: |\n      // jangseung이 넣은 설정. 테스트 워커 JVM의 기본 힙·메타스페이스 크기는 JVM 에르고노믹스가\n      // \"보이는 메모리\"(이 컨테이너는 메모리 한도를 걸지 않아 colima VM 전체 메모리)를 기준으로 자동으로 잡는다.\n      // 같은 컨테이너에서 개발 서버(bootRun)가 이미 돌고 있으면 두 JVM의 메모리 합이 VM의 남은 메모리를 넘어\n      // 커널이 컨테이너를 통째로 종료시킨다. 사용자가 이미 정한 값은 덮어쓰지 않는다.\n      allprojects {\n        tasks.withType(Test).configureEach { t ->\n          if (!t.maxHeapSize) t.maxHeapSize = '512m'\n          if (!t.jvmArgs.any { it.startsWith('-XX:MaxMetaspaceSize') }) t.jvmArgs(['-XX:MaxMetaspaceSize=256m'])\n        }\n      }\n\n",
+            "path": "compose.b-studio.yaml"
+          },
+          {
+            "content": "# jangseung이 만든 개발용 이미지. 소스는 compose에서 마운트하고, 의존성은 첫 기동 때 받는다(프록시 설정은 샌드박스가 넣는다)\nFROM gradle:jdk21\n\nWORKDIR /workspace\nENV GRADLE_USER_HOME=/gradle-home\n\nEXPOSE 8080\nCMD [\"gradle\", \"bootRun\", \"--no-daemon\", \"--console=plain\"]\n",
+            "path": "Dockerfile.b-studio"
+          }
+        ]
+      },
+      "contentType": "application/json",
+      "method": "POST",
+      "path": "/api/projects/open",
+      "sent": "{\"path\":\"<root>/detect/mysql-kafka\"}",
+      "status": 200,
+      "step": "mysql-kafka"
+    },
+    {
+      "body": {
+        "detection": {
+          "defaultInfra": [
+            "mysql"
+          ],
+          "folder": "<root>/detect/env-file",
+          "hasSpec": false,
+          "infra": [
+            {
+              "dependsOn": [],
+              "engine": "mysql",
+              "envFiles": [
+                ".env"
+              ],
+              "environment": {
+                "MYSQL_DATABASE": "app",
+                "MYSQL_PASSWORD": "app",
+                "MYSQL_ROOT_PASSWORD": "root",
+                "MYSQL_USER": "app"
+              },
+              "healthcheck": {
+                "interval": "5s",
+                "retries": 10,
+                "test": [
+                  "CMD",
+                  "mysqladmin",
+                  "ping",
+                  "-h",
+                  "localhost",
+                  "-uapp",
+                  "-papp"
+                ],
+                "timeout": "3s"
+              },
+              "image": "mysql:8.0",
+              "name": "mysql",
+              "notes": [
+                "원래 compose는 env_file(.env)로 받는데, 샌드박스 복사본에는 .env가 들어가지 않아 개발용 값을 넣었습니다"
+              ],
+              "sourceFile": "compose.yaml",
+              "volumes": {}
+            },
+            {
+              "command": "redis-server --appendonly yes",
+              "dependsOn": [],
+              "engine": "redis",
+              "envFiles": [],
+              "environment": {},
+              "healthcheck": {
+                "interval": "2s",
+                "retries": 10,
+                "test": [
+                  "CMD",
+                  "redis-cli",
+                  "ping"
+                ],
+                "timeout": "3s"
+              },
+              "image": "redis:7-alpine",
+              "name": "redis",
+              "notes": [],
+              "sourceFile": "compose.yaml",
+              "volumes": {}
+            }
+          ],
+          "name": "env-file",
+          "services": [
+            {
+              "dependsOn": [
+                "mysql"
+              ],
+              "dockerfile": "# jangseung이 만든 개발용 이미지. 소스는 compose에서 마운트하고, 의존성은 첫 기동 때 받는다(프록시 설정은 샌드박스가 넣는다)\nFROM gradle:jdk21\n\nWORKDIR /workspace\nENV GRADLE_USER_HOME=/gradle-home\n\nEXPOSE 8080\nCMD [\"gradle\", \"bootRun\", \"--no-daemon\", \"--console=plain\"]\n",
+              "environment": {
+                "SPRING_DATASOURCE_PASSWORD": "app",
+                "SPRING_DATASOURCE_URL": "jdbc:mysql://mysql:3306/app",
+                "SPRING_DATASOURCE_USERNAME": "app"
+              },
+              "mockitoAgentInit": true,
+              "name": "api",
+              "notes": [
+                "상태 확인 경로를 몰라 \"/\"가 404를 돌려주면 준비된 것으로 봅니다. actuator를 넣거나 studio.yaml의 ready를 고치세요",
+                "게이트가 이 테스트를 test 단계에서 돌립니다. 너무 느리거나 외부 의존(Testcontainers 등)이 있으면 studio.yaml의 workflow.tests에서 좁히거나 지우세요",
+                "Mockito 같은 inline mock 라이브러리가 쓰는 JVM self-attach가 샌드박스의 공유 폴더 마운트에서는 항상 실패해(컨테이너 root가 만든 파일도 소유자가 호스트 uid로 보임), Gradle init 스크립트로 mockito-core를 -javaagent로 붙였습니다(GRADLE_USER_HOME/init.d). 사용자 프로젝트의 테스트 설정은 건드리지 않습니다",
+                "테스트 워커 JVM의 힙(512m)·메타스페이스(256m) 상한을 Gradle init 스크립트로 걸었습니다(GRADLE_USER_HOME/init.d). 기본값은 컨테이너 메모리 한도가 없을 때 VM 전체 메모리 기준으로 자동으로 잡혀, 개발 서버(bootRun)와 같은 컨테이너에서 돌면 메모리 한도를 넘어 컨테이너가 종료될 수 있었습니다. 이미 maxHeapSize를 정했으면 덮어쓰지 않고, 사용자 프로젝트의 테스트 설정은 건드리지 않습니다",
+                "이 폴더와 상위 폴더 어디에도 Gradle 래퍼가 없어 gradle:jdk21 이미지의 도구로 실행합니다. 이미지의 버전이 실제 쓰는 버전과 다르면 빌드가 달라질 수 있습니다",
+                "첫 기동은 의존성을 받느라 몇 분 걸릴 수 있습니다",
+                "mysql은(는) 개발용 기본값을 쓰고 있습니다(부가 서비스 목록의 메모를 보세요). 운영 배포 전에 반드시 바꾸세요"
+              ],
+              "path": ".",
+              "port": 8080,
+              "preview": "browser",
+              "ready": {
+                "expectStatus": 404,
+                "path": "/"
+              },
+              "template": "spring-boot",
+              "testCommand": {
+                "command": [
+                  "gradle",
+                  "test",
+                  "--no-daemon",
+                  "--console=plain",
+                  "--project-cache-dir",
+                  "/tmp/gradle-test-cache"
+                ],
+                "maxAttempts": 2
+              },
+              "testMemoryInit": true,
+              "volumes": {
+                "build": "build",
+                "gradle-home": "/gradle-home",
+                "gradle-project": ".gradle"
+              }
+            }
+          ],
+          "warnings": []
+        },
+        "files": [
+          {
+            "content": "# jangseung이 폴더를 보고 만든 설정. 이 파일과 compose.b-studio.yaml·Dockerfile.b-studio는 git 추적에서 빼 두었습니다.\n# 틀린 추측이 있으면 고쳐도 됩니다. 팀과 나누려면 .git/info/exclude에서 빼고 커밋하세요\nversion: 1\nname: env-file\ncompose: compose.b-studio.yaml\n\nservices:\n  api:\n    source: managed\n    template: spring-boot\n    path: .\n    port: 8080\n    preview: browser\n    ready: { path: /, expectStatus: 404, timeoutSeconds: 900 }\n    # 확인: 상태 확인 경로를 몰라 \"/\"가 404를 돌려주면 준비된 것으로 봅니다. actuator를 넣거나 studio.yaml의 ready를 고치세요\n    # 확인: 게이트가 이 테스트를 test 단계에서 돌립니다. 너무 느리거나 외부 의존(Testcontainers 등)이 있으면 studio.yaml의 workflow.tests에서 좁히거나 지우세요\n    # 확인: Mockito 같은 inline mock 라이브러리가 쓰는 JVM self-attach가 샌드박스의 공유 폴더 마운트에서는 항상 실패해(컨테이너 root가 만든 파일도 소유자가 호스트 uid로 보임), Gradle init 스크립트로 mockito-core를 -javaagent로 붙였습니다(GRADLE_USER_HOME/init.d). 사용자 프로젝트의 테스트 설정은 건드리지 않습니다\n    # 확인: 테스트 워커 JVM의 힙(512m)·메타스페이스(256m) 상한을 Gradle init 스크립트로 걸었습니다(GRADLE_USER_HOME/init.d). 기본값은 컨테이너 메모리 한도가 없을 때 VM 전체 메모리 기준으로 자동으로 잡혀, 개발 서버(bootRun)와 같은 컨테이너에서 돌면 메모리 한도를 넘어 컨테이너가 종료될 수 있었습니다. 이미 maxHeapSize를 정했으면 덮어쓰지 않고, 사용자 프로젝트의 테스트 설정은 건드리지 않습니다\n    # 확인: 이 폴더와 상위 폴더 어디에도 Gradle 래퍼가 없어 gradle:jdk21 이미지의 도구로 실행합니다. 이미지의 버전이 실제 쓰는 버전과 다르면 빌드가 달라질 수 있습니다\n    # 확인: 첫 기동은 의존성을 받느라 몇 분 걸릴 수 있습니다\n    # 확인: mysql은(는) 개발용 기본값을 쓰고 있습니다(부가 서비스 목록의 메모를 보세요). 운영 배포 전에 반드시 바꾸세요\n\nworkflow:\n  # 서비스 폴더에서 찾은 테스트 명령입니다(위 서비스의 \"확인:\" 메모 참고). 게이트가 test 단계에서 돌립니다\n  tests:\n    - { name: api-test, service: api, command: [\"gradle\",\"test\",\"--no-daemon\",\"--console=plain\",\"--project-cache-dir\",\"/tmp/gradle-test-cache\"], maxAttempts: 2 }\n",
+            "path": "studio.yaml"
+          },
+          {
+            "content": "# jangseung이 만든 개발용 compose. 샌드박스가 이 파일로 서비스를 띄운다\nservices:\n  api:\n    build: { context: ., dockerfile: Dockerfile.b-studio }\n    working_dir: /workspace\n    configs:\n      - source: b_studio_mockito_agent_init\n        target: /gradle-home/init.d/b-studio-mockito-agent.gradle\n      - source: b_studio_test_memory_init\n        target: /gradle-home/init.d/b-studio-test-memory.gradle\n    environment:\n      SPRING_DATASOURCE_URL: \"jdbc:mysql://mysql:3306/app\"\n      SPRING_DATASOURCE_USERNAME: app\n      SPRING_DATASOURCE_PASSWORD: app\n    volumes:\n      - .:/workspace\n      - api-gradle-home:/gradle-home\n      - api-gradle-project:/workspace/.gradle\n      - api-build:/workspace/build\n    depends_on:\n      mysql: { condition: service_healthy }\n\n  # studio.yaml에 없는 부가 서비스: 샌드박스와 함께 뜨고 함께 사라진다 (기존 compose에서 가져오거나 새로 제안했습니다)\n  mysql:\n    # compose.yaml에서 가져왔습니다\n    # 확인: 원래 compose는 env_file(.env)로 받는데, 샌드박스 복사본에는 .env가 들어가지 않아 개발용 값을 넣었습니다\n    image: mysql:8.0\n    environment:\n      MYSQL_DATABASE: app\n      MYSQL_USER: app\n      MYSQL_PASSWORD: app\n      MYSQL_ROOT_PASSWORD: root\n    healthcheck:\n      test: [\"CMD\",\"mysqladmin\",\"ping\",\"-h\",\"localhost\",\"-uapp\",\"-papp\"]\n      interval: 5s\n      timeout: 3s\n      retries: 10\n  redis:\n    # compose.yaml에서 가져왔습니다\n    image: redis:7-alpine\n    command: \"redis-server --appendonly yes\"\n    healthcheck:\n      test: [\"CMD\",\"redis-cli\",\"ping\"]\n      interval: 2s\n      timeout: 3s\n      retries: 10\n\nvolumes:\n  api-gradle-home:\n  api-gradle-project:\n  api-build:\n\nconfigs:\n  b_studio_mockito_agent_init:\n    content: |\n      // jangseung이 넣은 설정. 샌드박스 컨테이너는 colima 공유 폴더(sshfs) 안에서 도는데,\n      // 공유 폴더 안 파일은 소유자가 호스트 uid로 보여 HotSpot의 Attach Listener가 cwd의 .attach_pid<pid> 트리거 파일을\n      // 무시하고(소유자가 안 맞음) /tmp로 넘어가지도 않는다 — Mockito inline mock maker가 쓰는 JVM self-attach가\n      // 항상 실패한다. Mockito 공식 권장대로 mockito-core를 -javaagent로 붙여 attach 자체를 건너뛴다.\n      // 사용자 프로젝트 파일은 건드리지 않는다 — Gradle이 GRADLE_USER_HOME/init.d에서 자동으로 읽는 스크립트다.\n      allprojects {\n        tasks.withType(Test).configureEach { t ->\n          t.doFirst {\n            if (t.allJvmArgs.any { it.startsWith('-javaagent:') && it.contains('mockito-core') }) return\n            def jar = t.classpath.files.find { it.name ==~ /mockito-core-.*\\.jar/ }\n            if (jar != null) {\n              t.jvmArgs([\"-javaagent:$${jar.absolutePath}\"])\n              logger.lifecycle(\"jangseung: added -javaagent:$${jar.name} to $${t.path} (JVM self-attach is blocked in the sandbox's shared-folder mount)\")\n            }\n          }\n        }\n      }\n\n  b_studio_test_memory_init:\n    content: |\n      // jangseung이 넣은 설정. 테스트 워커 JVM의 기본 힙·메타스페이스 크기는 JVM 에르고노믹스가\n      // \"보이는 메모리\"(이 컨테이너는 메모리 한도를 걸지 않아 colima VM 전체 메모리)를 기준으로 자동으로 잡는다.\n      // 같은 컨테이너에서 개발 서버(bootRun)가 이미 돌고 있으면 두 JVM의 메모리 합이 VM의 남은 메모리를 넘어\n      // 커널이 컨테이너를 통째로 종료시킨다. 사용자가 이미 정한 값은 덮어쓰지 않는다.\n      allprojects {\n        tasks.withType(Test).configureEach { t ->\n          if (!t.maxHeapSize) t.maxHeapSize = '512m'\n          if (!t.jvmArgs.any { it.startsWith('-XX:MaxMetaspaceSize') }) t.jvmArgs(['-XX:MaxMetaspaceSize=256m'])\n        }\n      }\n\n",
+            "path": "compose.b-studio.yaml"
+          },
+          {
+            "content": "# jangseung이 만든 개발용 이미지. 소스는 compose에서 마운트하고, 의존성은 첫 기동 때 받는다(프록시 설정은 샌드박스가 넣는다)\nFROM gradle:jdk21\n\nWORKDIR /workspace\nENV GRADLE_USER_HOME=/gradle-home\n\nEXPOSE 8080\nCMD [\"gradle\", \"bootRun\", \"--no-daemon\", \"--console=plain\"]\n",
+            "path": "Dockerfile.b-studio"
+          }
+        ]
+      },
+      "contentType": "application/json",
+      "method": "POST",
+      "path": "/api/projects/open",
+      "sent": "{\"path\":\"<root>/detect/env-file\"}",
+      "status": 200,
+      "step": "env-file"
+    },
+    {
+      "body": {
+        "detection": {
+          "defaultInfra": [
+            "backend"
+          ],
+          "folder": "<root>/detect/frontend-url-compose",
+          "frontendBackendWiring": {
+            "backendProbePath": "/actuator/health",
+            "backendService": "backend",
+            "frontendService": "frontend"
+          },
+          "hasSpec": false,
+          "infra": [],
+          "name": "frontend-url-compose",
+          "services": [
+            {
+              "dependsOn": [],
+              "dockerfile": "# jangseung이 만든 개발용 이미지. 소스는 compose에서 마운트하고, 의존성은 첫 기동 때 받는다(프록시 설정은 샌드박스가 넣는다)\nFROM eclipse-temurin:17-jdk\n\nWORKDIR /workspace\nENV GRADLE_USER_HOME=/gradle-home\n\nEXPOSE 8080\nCMD [\"./gradlew\", \"bootRun\", \"--no-daemon\", \"--console=plain\"]\n",
+              "environment": {
+                "APP_CORS_ALLOWED_ORIGIN_PATTERNS": "${CORS_ALLOWED_ORIGINS:-http://localhost:*,http://127.0.0.1:*}"
+              },
+              "mockitoAgentInit": true,
+              "name": "backend",
+              "notes": [
+                "게이트가 이 테스트를 test 단계에서 돌립니다. 너무 느리거나 외부 의존(Testcontainers 등)이 있으면 studio.yaml의 workflow.tests에서 좁히거나 지우세요",
+                "Mockito 같은 inline mock 라이브러리가 쓰는 JVM self-attach가 샌드박스의 공유 폴더 마운트에서는 항상 실패해(컨테이너 root가 만든 파일도 소유자가 호스트 uid로 보임), Gradle init 스크립트로 mockito-core를 -javaagent로 붙였습니다(GRADLE_USER_HOME/init.d). 사용자 프로젝트의 테스트 설정은 건드리지 않습니다",
+                "테스트 워커 JVM의 힙(512m)·메타스페이스(256m) 상한을 Gradle init 스크립트로 걸었습니다(GRADLE_USER_HOME/init.d). 기본값은 컨테이너 메모리 한도가 없을 때 VM 전체 메모리 기준으로 자동으로 잡혀, 개발 서버(bootRun)와 같은 컨테이너에서 돌면 메모리 한도를 넘어 컨테이너가 종료될 수 있었습니다. 이미 maxHeapSize를 정했으면 덮어쓰지 않고, 사용자 프로젝트의 테스트 설정은 건드리지 않습니다",
+                "첫 기동은 의존성을 받느라 몇 분 걸릴 수 있습니다",
+                "CORS 허용 출처 설정을 원본 compose(docker-compose.yml)에서 그대로 가져왔습니다: APP_CORS_ALLOWED_ORIGIN_PATTERNS"
+              ],
+              "path": "backend",
+              "port": 8080,
+              "preview": "browser",
+              "ready": {
+                "path": "/actuator/health"
+              },
+              "template": "spring-boot",
+              "testCommand": {
+                "command": [
+                  "./gradlew",
+                  "test",
+                  "--no-daemon",
+                  "--console=plain",
+                  "--project-cache-dir",
+                  "/tmp/gradle-test-cache"
+                ],
+                "maxAttempts": 2
+              },
+              "testMemoryInit": true,
+              "volumes": {
+                "build": "build",
+                "gradle-home": "/gradle-home",
+                "gradle-project": ".gradle"
+              }
+            },
+            {
+              "dependsOn": [
+                "backend"
+              ],
+              "dockerfile": "# jangseung이 만든 개발용 이미지. 소스는 compose에서 마운트하고 의존성은 컨테이너 안에서 설치한다\nFROM node:22-bookworm-slim\n\nRUN corepack enable\nWORKDIR /workspace\nENV NEXT_TELEMETRY_DISABLED=1 \\\n    COREPACK_ENABLE_DOWNLOAD_PROMPT=0 \\\n    npm_config_update_notifier=false \\\n    npm_config_store_dir=/cache/pnpm\n\nEXPOSE 3000\nCMD [\"sh\", \"-c\", \"npm ci && exec npx next dev --hostname 0.0.0.0 --port 3000\"]\n",
+              "environment": {
+                "NEXT_PUBLIC_API_BASE_URL": "${b-studio:services.backend.publicUrl}/api"
+              },
+              "name": "frontend",
+              "notes": [
+                "frontend가 backend 주소를 NEXT_PUBLIC_API_BASE_URL로 받습니다 — 샌드박스 주소로 자동 연결합니다"
+              ],
+              "path": "frontend",
+              "port": 3000,
+              "preview": "browser",
+              "ready": {
+                "path": "/"
+              },
+              "template": "nextjs",
+              "volumes": {
+                "next": ".next",
+                "node-modules": "node_modules"
+              }
+            }
+          ],
+          "warnings": []
+        },
+        "files": [
+          {
+            "content": "# jangseung이 폴더를 보고 만든 설정. 이 파일과 compose.b-studio.yaml·Dockerfile.b-studio는 git 추적에서 빼 두었습니다.\n# 틀린 추측이 있으면 고쳐도 됩니다. 팀과 나누려면 .git/info/exclude에서 빼고 커밋하세요\nversion: 1\nname: frontend-url-compose\ncompose: compose.b-studio.yaml\n\nservices:\n  backend:\n    source: managed\n    template: spring-boot\n    path: backend\n    port: 8080\n    preview: browser\n    ready: { path: /actuator/health, timeoutSeconds: 900 }\n    # 확인: 게이트가 이 테스트를 test 단계에서 돌립니다. 너무 느리거나 외부 의존(Testcontainers 등)이 있으면 studio.yaml의 workflow.tests에서 좁히거나 지우세요\n    # 확인: Mockito 같은 inline mock 라이브러리가 쓰는 JVM self-attach가 샌드박스의 공유 폴더 마운트에서는 항상 실패해(컨테이너 root가 만든 파일도 소유자가 호스트 uid로 보임), Gradle init 스크립트로 mockito-core를 -javaagent로 붙였습니다(GRADLE_USER_HOME/init.d). 사용자 프로젝트의 테스트 설정은 건드리지 않습니다\n    # 확인: 테스트 워커 JVM의 힙(512m)·메타스페이스(256m) 상한을 Gradle init 스크립트로 걸었습니다(GRADLE_USER_HOME/init.d). 기본값은 컨테이너 메모리 한도가 없을 때 VM 전체 메모리 기준으로 자동으로 잡혀, 개발 서버(bootRun)와 같은 컨테이너에서 돌면 메모리 한도를 넘어 컨테이너가 종료될 수 있었습니다. 이미 maxHeapSize를 정했으면 덮어쓰지 않고, 사용자 프로젝트의 테스트 설정은 건드리지 않습니다\n    # 확인: 첫 기동은 의존성을 받느라 몇 분 걸릴 수 있습니다\n    # 확인: CORS 허용 출처 설정을 원본 compose(docker-compose.yml)에서 그대로 가져왔습니다: APP_CORS_ALLOWED_ORIGIN_PATTERNS\n  frontend:\n    source: managed\n    template: nextjs\n    path: frontend\n    port: 3000\n    preview: browser\n    ready: { path: /, timeoutSeconds: 300 }\n    # 확인: frontend가 backend 주소를 NEXT_PUBLIC_API_BASE_URL로 받습니다 — 샌드박스 주소로 자동 연결합니다\n\nworkflow:\n  # 서비스 폴더에서 찾은 테스트 명령입니다(위 서비스의 \"확인:\" 메모 참고). 게이트가 test 단계에서 돌립니다\n  tests:\n    - { name: backend-test, service: backend, command: [\"./gradlew\",\"test\",\"--no-daemon\",\"--console=plain\",\"--project-cache-dir\",\"/tmp/gradle-test-cache\"], maxAttempts: 2 }\n  # 프론트엔드가 백엔드 주소를 자동으로 연결해 받습니다(위 서비스의 \"확인:\" 메모 참고). 화면은 뜨는데 API 호출만 깨지는\n  # 경우를 검증 게이트가 잡도록 기본 화면 확인을 하나 만들었습니다\n  pageChecks:\n    - { service: frontend, path: /, mode: browser, fallbackProbe: { service: backend, path: /actuator/health } }\n",
+            "path": "studio.yaml"
+          },
+          {
+            "content": "# jangseung이 만든 개발용 compose. 샌드박스가 이 파일로 서비스를 띄운다\nservices:\n  backend:\n    build: { context: ./backend, dockerfile: Dockerfile.b-studio }\n    working_dir: /workspace/backend\n    configs:\n      - source: b_studio_mockito_agent_init\n        target: /gradle-home/init.d/b-studio-mockito-agent.gradle\n      - source: b_studio_test_memory_init\n        target: /gradle-home/init.d/b-studio-test-memory.gradle\n    environment:\n      APP_CORS_ALLOWED_ORIGIN_PATTERNS: \"${CORS_ALLOWED_ORIGINS:-http://localhost:*,http://127.0.0.1:*}\"\n    volumes:\n      - .:/workspace\n      - backend-gradle-home:/gradle-home\n      - backend-gradle-project:/workspace/backend/.gradle\n      - backend-build:/workspace/backend/build\n  frontend:\n    build: { context: ./frontend, dockerfile: Dockerfile.b-studio }\n    working_dir: /workspace/frontend\n    environment:\n      NEXT_PUBLIC_API_BASE_URL: \"${b-studio:services.backend.publicUrl}/api\"\n    volumes:\n      - .:/workspace\n      - frontend-node-modules:/workspace/frontend/node_modules\n      - frontend-next:/workspace/frontend/.next\n    depends_on:\n      backend: { condition: service_started }\n\nvolumes:\n  backend-gradle-home:\n  backend-gradle-project:\n  backend-build:\n  frontend-node-modules:\n  frontend-next:\n\nconfigs:\n  b_studio_mockito_agent_init:\n    content: |\n      // jangseung이 넣은 설정. 샌드박스 컨테이너는 colima 공유 폴더(sshfs) 안에서 도는데,\n      // 공유 폴더 안 파일은 소유자가 호스트 uid로 보여 HotSpot의 Attach Listener가 cwd의 .attach_pid<pid> 트리거 파일을\n      // 무시하고(소유자가 안 맞음) /tmp로 넘어가지도 않는다 — Mockito inline mock maker가 쓰는 JVM self-attach가\n      // 항상 실패한다. Mockito 공식 권장대로 mockito-core를 -javaagent로 붙여 attach 자체를 건너뛴다.\n      // 사용자 프로젝트 파일은 건드리지 않는다 — Gradle이 GRADLE_USER_HOME/init.d에서 자동으로 읽는 스크립트다.\n      allprojects {\n        tasks.withType(Test).configureEach { t ->\n          t.doFirst {\n            if (t.allJvmArgs.any { it.startsWith('-javaagent:') && it.contains('mockito-core') }) return\n            def jar = t.classpath.files.find { it.name ==~ /mockito-core-.*\\.jar/ }\n            if (jar != null) {\n              t.jvmArgs([\"-javaagent:$${jar.absolutePath}\"])\n              logger.lifecycle(\"jangseung: added -javaagent:$${jar.name} to $${t.path} (JVM self-attach is blocked in the sandbox's shared-folder mount)\")\n            }\n          }\n        }\n      }\n\n  b_studio_test_memory_init:\n    content: |\n      // jangseung이 넣은 설정. 테스트 워커 JVM의 기본 힙·메타스페이스 크기는 JVM 에르고노믹스가\n      // \"보이는 메모리\"(이 컨테이너는 메모리 한도를 걸지 않아 colima VM 전체 메모리)를 기준으로 자동으로 잡는다.\n      // 같은 컨테이너에서 개발 서버(bootRun)가 이미 돌고 있으면 두 JVM의 메모리 합이 VM의 남은 메모리를 넘어\n      // 커널이 컨테이너를 통째로 종료시킨다. 사용자가 이미 정한 값은 덮어쓰지 않는다.\n      allprojects {\n        tasks.withType(Test).configureEach { t ->\n          if (!t.maxHeapSize) t.maxHeapSize = '512m'\n          if (!t.jvmArgs.any { it.startsWith('-XX:MaxMetaspaceSize') }) t.jvmArgs(['-XX:MaxMetaspaceSize=256m'])\n        }\n      }\n\n",
+            "path": "compose.b-studio.yaml"
+          },
+          {
+            "content": "# jangseung이 만든 개발용 이미지. 소스는 compose에서 마운트하고, 의존성은 첫 기동 때 받는다(프록시 설정은 샌드박스가 넣는다)\nFROM eclipse-temurin:17-jdk\n\nWORKDIR /workspace\nENV GRADLE_USER_HOME=/gradle-home\n\nEXPOSE 8080\nCMD [\"./gradlew\", \"bootRun\", \"--no-daemon\", \"--console=plain\"]\n",
+            "path": "backend/Dockerfile.b-studio"
+          },
+          {
+            "content": "# jangseung이 만든 개발용 이미지. 소스는 compose에서 마운트하고 의존성은 컨테이너 안에서 설치한다\nFROM node:22-bookworm-slim\n\nRUN corepack enable\nWORKDIR /workspace\nENV NEXT_TELEMETRY_DISABLED=1 \\\n    COREPACK_ENABLE_DOWNLOAD_PROMPT=0 \\\n    npm_config_update_notifier=false \\\n    npm_config_store_dir=/cache/pnpm\n\nEXPOSE 3000\nCMD [\"sh\", \"-c\", \"npm ci && exec npx next dev --hostname 0.0.0.0 --port 3000\"]\n",
+            "path": "frontend/Dockerfile.b-studio"
+          }
+        ]
+      },
+      "contentType": "application/json",
+      "method": "POST",
+      "path": "/api/projects/open",
+      "sent": "{\"path\":\"<root>/detect/frontend-url-compose\"}",
+      "status": 200,
+      "step": "frontend-url-compose"
+    },
+    {
+      "body": {
+        "detection": {
+          "defaultInfra": [
+            "payments"
+          ],
+          "folder": "<root>/detect/backend-by-port",
+          "frontendBackendWiring": {
+            "backendProbePath": "/actuator/health",
+            "backendService": "payments",
+            "frontendService": "frontend"
+          },
+          "hasSpec": false,
+          "infra": [],
+          "name": "backend-by-port",
+          "services": [
+            {
+              "dependsOn": [],
+              "dockerfile": "# jangseung이 만든 개발용 이미지. 소스는 compose에서 마운트하고, 의존성은 첫 기동 때 받는다(프록시 설정은 샌드박스가 넣는다)\nFROM gradle:jdk17\n\nWORKDIR /workspace\nENV GRADLE_USER_HOME=/gradle-home\n\nEXPOSE 8080\nCMD [\"gradle\", \"bootRun\", \"--no-daemon\", \"--console=plain\"]\n",
+              "environment": {},
+              "mockitoAgentInit": true,
+              "name": "commerce",
+              "notes": [
+                "게이트가 이 테스트를 test 단계에서 돌립니다. 너무 느리거나 외부 의존(Testcontainers 등)이 있으면 studio.yaml의 workflow.tests에서 좁히거나 지우세요",
+                "Mockito 같은 inline mock 라이브러리가 쓰는 JVM self-attach가 샌드박스의 공유 폴더 마운트에서는 항상 실패해(컨테이너 root가 만든 파일도 소유자가 호스트 uid로 보임), Gradle init 스크립트로 mockito-core를 -javaagent로 붙였습니다(GRADLE_USER_HOME/init.d). 사용자 프로젝트의 테스트 설정은 건드리지 않습니다",
+                "테스트 워커 JVM의 힙(512m)·메타스페이스(256m) 상한을 Gradle init 스크립트로 걸었습니다(GRADLE_USER_HOME/init.d). 기본값은 컨테이너 메모리 한도가 없을 때 VM 전체 메모리 기준으로 자동으로 잡혀, 개발 서버(bootRun)와 같은 컨테이너에서 돌면 메모리 한도를 넘어 컨테이너가 종료될 수 있었습니다. 이미 maxHeapSize를 정했으면 덮어쓰지 않고, 사용자 프로젝트의 테스트 설정은 건드리지 않습니다",
+                "이 폴더와 상위 폴더 어디에도 Gradle 래퍼가 없어 gradle:jdk17 이미지의 도구로 실행합니다. 이미지의 버전이 실제 쓰는 버전과 다르면 빌드가 달라질 수 있습니다",
+                "첫 기동은 의존성을 받느라 몇 분 걸릴 수 있습니다"
+              ],
+              "path": "commerce",
+              "port": 8080,
+              "preview": "browser",
+              "ready": {
+                "path": "/actuator/health"
+              },
+              "template": "spring-boot",
+              "testCommand": {
+                "command": [
+                  "gradle",
+                  "test",
+                  "--no-daemon",
+                  "--console=plain",
+                  "--project-cache-dir",
+                  "/tmp/gradle-test-cache"
+                ],
+                "maxAttempts": 2
+              },
+              "testMemoryInit": true,
+              "volumes": {
+                "build": "build",
+                "gradle-home": "/gradle-home",
+                "gradle-project": ".gradle"
+              }
+            },
+            {
+              "dependsOn": [
+                "payments"
+              ],
+              "dockerfile": "# jangseung이 만든 개발용 이미지. 소스는 compose에서 마운트하고 의존성은 컨테이너 안에서 설치한다\nFROM node:22-bookworm-slim\n\nRUN corepack enable\nWORKDIR /workspace\nENV NEXT_TELEMETRY_DISABLED=1 \\\n    COREPACK_ENABLE_DOWNLOAD_PROMPT=0 \\\n    npm_config_update_notifier=false \\\n    npm_config_store_dir=/cache/pnpm\n\nEXPOSE 3000\nCMD [\"sh\", \"-c\", \"npm ci && exec npx next dev --hostname 0.0.0.0 --port 3000\"]\n",
+              "environment": {
+                "SPRING_API": "http://payments:9090"
+              },
+              "name": "frontend",
+              "notes": [
+                "frontend가 payments 주소를 SPRING_API로 받습니다 — 컨테이너 사이 주소(http://payments:9090)로 바로 연결합니다 (원본 compose에 선언돼 있지 않아 코드에서 추정했습니다: lib/api.ts의 기본값. 다른 변수를 쓰면 SPRING_API 대신 studio.yaml의 값을 고치세요)"
+              ],
+              "path": "frontend",
+              "port": 3000,
+              "preview": "browser",
+              "ready": {
+                "path": "/"
+              },
+              "template": "nextjs",
+              "volumes": {
+                "next": ".next",
+                "node-modules": "node_modules"
+              }
+            },
+            {
+              "dependsOn": [],
+              "dockerfile": "# jangseung이 만든 개발용 이미지. 소스는 compose에서 마운트하고, 의존성은 첫 기동 때 받는다(프록시 설정은 샌드박스가 넣는다)\nFROM gradle:jdk17\n\nWORKDIR /workspace\nENV GRADLE_USER_HOME=/gradle-home\n\nEXPOSE 9090\nCMD [\"gradle\", \"bootRun\", \"--no-daemon\", \"--console=plain\"]\n",
+              "environment": {},
+              "mockitoAgentInit": true,
+              "name": "payments",
+              "notes": [
+                "게이트가 이 테스트를 test 단계에서 돌립니다. 너무 느리거나 외부 의존(Testcontainers 등)이 있으면 studio.yaml의 workflow.tests에서 좁히거나 지우세요",
+                "Mockito 같은 inline mock 라이브러리가 쓰는 JVM self-attach가 샌드박스의 공유 폴더 마운트에서는 항상 실패해(컨테이너 root가 만든 파일도 소유자가 호스트 uid로 보임), Gradle init 스크립트로 mockito-core를 -javaagent로 붙였습니다(GRADLE_USER_HOME/init.d). 사용자 프로젝트의 테스트 설정은 건드리지 않습니다",
+                "테스트 워커 JVM의 힙(512m)·메타스페이스(256m) 상한을 Gradle init 스크립트로 걸었습니다(GRADLE_USER_HOME/init.d). 기본값은 컨테이너 메모리 한도가 없을 때 VM 전체 메모리 기준으로 자동으로 잡혀, 개발 서버(bootRun)와 같은 컨테이너에서 돌면 메모리 한도를 넘어 컨테이너가 종료될 수 있었습니다. 이미 maxHeapSize를 정했으면 덮어쓰지 않고, 사용자 프로젝트의 테스트 설정은 건드리지 않습니다",
+                "이 폴더와 상위 폴더 어디에도 Gradle 래퍼가 없어 gradle:jdk17 이미지의 도구로 실행합니다. 이미지의 버전이 실제 쓰는 버전과 다르면 빌드가 달라질 수 있습니다",
+                "첫 기동은 의존성을 받느라 몇 분 걸릴 수 있습니다"
+              ],
+              "path": "payments",
+              "port": 9090,
+              "preview": "browser",
+              "ready": {
+                "path": "/actuator/health"
+              },
+              "template": "spring-boot",
+              "testCommand": {
+                "command": [
+                  "gradle",
+                  "test",
+                  "--no-daemon",
+                  "--console=plain",
+                  "--project-cache-dir",
+                  "/tmp/gradle-test-cache"
+                ],
+                "maxAttempts": 2
+              },
+              "testMemoryInit": true,
+              "volumes": {
+                "build": "build",
+                "gradle-home": "/gradle-home",
+                "gradle-project": ".gradle"
+              }
+            }
+          ],
+          "warnings": []
+        },
+        "files": [
+          {
+            "content": "# jangseung이 폴더를 보고 만든 설정. 이 파일과 compose.b-studio.yaml·Dockerfile.b-studio는 git 추적에서 빼 두었습니다.\n# 틀린 추측이 있으면 고쳐도 됩니다. 팀과 나누려면 .git/info/exclude에서 빼고 커밋하세요\nversion: 1\nname: backend-by-port\ncompose: compose.b-studio.yaml\n\nservices:\n  commerce:\n    source: managed\n    template: spring-boot\n    path: commerce\n    port: 8080\n    preview: browser\n    ready: { path: /actuator/health, timeoutSeconds: 900 }\n    # 확인: 게이트가 이 테스트를 test 단계에서 돌립니다. 너무 느리거나 외부 의존(Testcontainers 등)이 있으면 studio.yaml의 workflow.tests에서 좁히거나 지우세요\n    # 확인: Mockito 같은 inline mock 라이브러리가 쓰는 JVM self-attach가 샌드박스의 공유 폴더 마운트에서는 항상 실패해(컨테이너 root가 만든 파일도 소유자가 호스트 uid로 보임), Gradle init 스크립트로 mockito-core를 -javaagent로 붙였습니다(GRADLE_USER_HOME/init.d). 사용자 프로젝트의 테스트 설정은 건드리지 않습니다\n    # 확인: 테스트 워커 JVM의 힙(512m)·메타스페이스(256m) 상한을 Gradle init 스크립트로 걸었습니다(GRADLE_USER_HOME/init.d). 기본값은 컨테이너 메모리 한도가 없을 때 VM 전체 메모리 기준으로 자동으로 잡혀, 개발 서버(bootRun)와 같은 컨테이너에서 돌면 메모리 한도를 넘어 컨테이너가 종료될 수 있었습니다. 이미 maxHeapSize를 정했으면 덮어쓰지 않고, 사용자 프로젝트의 테스트 설정은 건드리지 않습니다\n    # 확인: 이 폴더와 상위 폴더 어디에도 Gradle 래퍼가 없어 gradle:jdk17 이미지의 도구로 실행합니다. 이미지의 버전이 실제 쓰는 버전과 다르면 빌드가 달라질 수 있습니다\n    # 확인: 첫 기동은 의존성을 받느라 몇 분 걸릴 수 있습니다\n  frontend:\n    source: managed\n    template: nextjs\n    path: frontend\n    port: 3000\n    preview: browser\n    ready: { path: /, timeoutSeconds: 300 }\n    # 확인: frontend가 payments 주소를 SPRING_API로 받습니다 — 컨테이너 사이 주소(http://payments:9090)로 바로 연결합니다 (원본 compose에 선언돼 있지 않아 코드에서 추정했습니다: lib/api.ts의 기본값. 다른 변수를 쓰면 SPRING_API 대신 studio.yaml의 값을 고치세요)\n  payments:\n    source: managed\n    template: spring-boot\n    path: payments\n    port: 9090\n    preview: browser\n    ready: { path: /actuator/health, timeoutSeconds: 900 }\n    # 확인: 게이트가 이 테스트를 test 단계에서 돌립니다. 너무 느리거나 외부 의존(Testcontainers 등)이 있으면 studio.yaml의 workflow.tests에서 좁히거나 지우세요\n    # 확인: Mockito 같은 inline mock 라이브러리가 쓰는 JVM self-attach가 샌드박스의 공유 폴더 마운트에서는 항상 실패해(컨테이너 root가 만든 파일도 소유자가 호스트 uid로 보임), Gradle init 스크립트로 mockito-core를 -javaagent로 붙였습니다(GRADLE_USER_HOME/init.d). 사용자 프로젝트의 테스트 설정은 건드리지 않습니다\n    # 확인: 테스트 워커 JVM의 힙(512m)·메타스페이스(256m) 상한을 Gradle init 스크립트로 걸었습니다(GRADLE_USER_HOME/init.d). 기본값은 컨테이너 메모리 한도가 없을 때 VM 전체 메모리 기준으로 자동으로 잡혀, 개발 서버(bootRun)와 같은 컨테이너에서 돌면 메모리 한도를 넘어 컨테이너가 종료될 수 있었습니다. 이미 maxHeapSize를 정했으면 덮어쓰지 않고, 사용자 프로젝트의 테스트 설정은 건드리지 않습니다\n    # 확인: 이 폴더와 상위 폴더 어디에도 Gradle 래퍼가 없어 gradle:jdk17 이미지의 도구로 실행합니다. 이미지의 버전이 실제 쓰는 버전과 다르면 빌드가 달라질 수 있습니다\n    # 확인: 첫 기동은 의존성을 받느라 몇 분 걸릴 수 있습니다\n\nworkflow:\n  # 서비스 폴더에서 찾은 테스트 명령입니다(위 서비스의 \"확인:\" 메모 참고). 게이트가 test 단계에서 돌립니다\n  tests:\n    - { name: commerce-test, service: commerce, command: [\"gradle\",\"test\",\"--no-daemon\",\"--console=plain\",\"--project-cache-dir\",\"/tmp/gradle-test-cache\"], maxAttempts: 2 }\n    - { name: payments-test, service: payments, command: [\"gradle\",\"test\",\"--no-daemon\",\"--console=plain\",\"--project-cache-dir\",\"/tmp/gradle-test-cache\"], maxAttempts: 2 }\n  # 프론트엔드가 백엔드 주소를 자동으로 연결해 받습니다(위 서비스의 \"확인:\" 메모 참고). 화면은 뜨는데 API 호출만 깨지는\n  # 경우를 검증 게이트가 잡도록 기본 화면 확인을 하나 만들었습니다\n  pageChecks:\n    - { service: frontend, path: /, mode: browser, fallbackProbe: { service: payments, path: /actuator/health } }\n",
+            "path": "studio.yaml"
+          },
+          {
+            "content": "# jangseung이 만든 개발용 compose. 샌드박스가 이 파일로 서비스를 띄운다\nservices:\n  commerce:\n    build: { context: ./commerce, dockerfile: Dockerfile.b-studio }\n    working_dir: /workspace/commerce\n    configs:\n      - source: b_studio_mockito_agent_init\n        target: /gradle-home/init.d/b-studio-mockito-agent.gradle\n      - source: b_studio_test_memory_init\n        target: /gradle-home/init.d/b-studio-test-memory.gradle\n    volumes:\n      - .:/workspace\n      - commerce-gradle-home:/gradle-home\n      - commerce-gradle-project:/workspace/commerce/.gradle\n      - commerce-build:/workspace/commerce/build\n  frontend:\n    build: { context: ./frontend, dockerfile: Dockerfile.b-studio }\n    working_dir: /workspace/frontend\n    environment:\n      SPRING_API: \"http://payments:9090\"\n    volumes:\n      - .:/workspace\n      - frontend-node-modules:/workspace/frontend/node_modules\n      - frontend-next:/workspace/frontend/.next\n    depends_on:\n      payments: { condition: service_started }\n  payments:\n    build: { context: ./payments, dockerfile: Dockerfile.b-studio }\n    working_dir: /workspace/payments\n    configs:\n      - source: b_studio_mockito_agent_init\n        target: /gradle-home/init.d/b-studio-mockito-agent.gradle\n      - source: b_studio_test_memory_init\n        target: /gradle-home/init.d/b-studio-test-memory.gradle\n    volumes:\n      - .:/workspace\n      - payments-gradle-home:/gradle-home\n      - payments-gradle-project:/workspace/payments/.gradle\n      - payments-build:/workspace/payments/build\n\nvolumes:\n  commerce-gradle-home:\n  commerce-gradle-project:\n  commerce-build:\n  frontend-node-modules:\n  frontend-next:\n  payments-gradle-home:\n  payments-gradle-project:\n  payments-build:\n\nconfigs:\n  b_studio_mockito_agent_init:\n    content: |\n      // jangseung이 넣은 설정. 샌드박스 컨테이너는 colima 공유 폴더(sshfs) 안에서 도는데,\n      // 공유 폴더 안 파일은 소유자가 호스트 uid로 보여 HotSpot의 Attach Listener가 cwd의 .attach_pid<pid> 트리거 파일을\n      // 무시하고(소유자가 안 맞음) /tmp로 넘어가지도 않는다 — Mockito inline mock maker가 쓰는 JVM self-attach가\n      // 항상 실패한다. Mockito 공식 권장대로 mockito-core를 -javaagent로 붙여 attach 자체를 건너뛴다.\n      // 사용자 프로젝트 파일은 건드리지 않는다 — Gradle이 GRADLE_USER_HOME/init.d에서 자동으로 읽는 스크립트다.\n      allprojects {\n        tasks.withType(Test).configureEach { t ->\n          t.doFirst {\n            if (t.allJvmArgs.any { it.startsWith('-javaagent:') && it.contains('mockito-core') }) return\n            def jar = t.classpath.files.find { it.name ==~ /mockito-core-.*\\.jar/ }\n            if (jar != null) {\n              t.jvmArgs([\"-javaagent:$${jar.absolutePath}\"])\n              logger.lifecycle(\"jangseung: added -javaagent:$${jar.name} to $${t.path} (JVM self-attach is blocked in the sandbox's shared-folder mount)\")\n            }\n          }\n        }\n      }\n\n  b_studio_test_memory_init:\n    content: |\n      // jangseung이 넣은 설정. 테스트 워커 JVM의 기본 힙·메타스페이스 크기는 JVM 에르고노믹스가\n      // \"보이는 메모리\"(이 컨테이너는 메모리 한도를 걸지 않아 colima VM 전체 메모리)를 기준으로 자동으로 잡는다.\n      // 같은 컨테이너에서 개발 서버(bootRun)가 이미 돌고 있으면 두 JVM의 메모리 합이 VM의 남은 메모리를 넘어\n      // 커널이 컨테이너를 통째로 종료시킨다. 사용자가 이미 정한 값은 덮어쓰지 않는다.\n      allprojects {\n        tasks.withType(Test).configureEach { t ->\n          if (!t.maxHeapSize) t.maxHeapSize = '512m'\n          if (!t.jvmArgs.any { it.startsWith('-XX:MaxMetaspaceSize') }) t.jvmArgs(['-XX:MaxMetaspaceSize=256m'])\n        }\n      }\n\n",
+            "path": "compose.b-studio.yaml"
+          },
+          {
+            "content": "# jangseung이 만든 개발용 이미지. 소스는 compose에서 마운트하고, 의존성은 첫 기동 때 받는다(프록시 설정은 샌드박스가 넣는다)\nFROM gradle:jdk17\n\nWORKDIR /workspace\nENV GRADLE_USER_HOME=/gradle-home\n\nEXPOSE 8080\nCMD [\"gradle\", \"bootRun\", \"--no-daemon\", \"--console=plain\"]\n",
+            "path": "commerce/Dockerfile.b-studio"
+          },
+          {
+            "content": "# jangseung이 만든 개발용 이미지. 소스는 compose에서 마운트하고 의존성은 컨테이너 안에서 설치한다\nFROM node:22-bookworm-slim\n\nRUN corepack enable\nWORKDIR /workspace\nENV NEXT_TELEMETRY_DISABLED=1 \\\n    COREPACK_ENABLE_DOWNLOAD_PROMPT=0 \\\n    npm_config_update_notifier=false \\\n    npm_config_store_dir=/cache/pnpm\n\nEXPOSE 3000\nCMD [\"sh\", \"-c\", \"npm ci && exec npx next dev --hostname 0.0.0.0 --port 3000\"]\n",
+            "path": "frontend/Dockerfile.b-studio"
+          },
+          {
+            "content": "# jangseung이 만든 개발용 이미지. 소스는 compose에서 마운트하고, 의존성은 첫 기동 때 받는다(프록시 설정은 샌드박스가 넣는다)\nFROM gradle:jdk17\n\nWORKDIR /workspace\nENV GRADLE_USER_HOME=/gradle-home\n\nEXPOSE 9090\nCMD [\"gradle\", \"bootRun\", \"--no-daemon\", \"--console=plain\"]\n",
+            "path": "payments/Dockerfile.b-studio"
+          }
+        ]
+      },
+      "contentType": "application/json",
+      "method": "POST",
+      "path": "/api/projects/open",
+      "sent": "{\"path\":\"<root>/detect/backend-by-port\"}",
+      "status": 200,
+      "step": "backend-by-port"
+    },
+    {
+      "body": {
+        "detection": {
+          "defaultInfra": [],
+          "folder": "<root>/detect/backend-ambiguous",
+          "hasSpec": false,
+          "infra": [],
+          "name": "backend-ambiguous",
+          "services": [
+            {
+              "dependsOn": [],
+              "dockerfile": "# jangseung이 만든 개발용 이미지. 소스는 compose에서 마운트하고, 의존성은 첫 기동 때 받는다(프록시 설정은 샌드박스가 넣는다)\nFROM gradle:jdk17\n\nWORKDIR /workspace\nENV GRADLE_USER_HOME=/gradle-home\n\nEXPOSE 8080\nCMD [\"gradle\", \"bootRun\", \"--no-daemon\", \"--console=plain\"]\n",
+              "environment": {},
+              "mockitoAgentInit": true,
+              "name": "commerce",
+              "notes": [
+                "게이트가 이 테스트를 test 단계에서 돌립니다. 너무 느리거나 외부 의존(Testcontainers 등)이 있으면 studio.yaml의 workflow.tests에서 좁히거나 지우세요",
+                "Mockito 같은 inline mock 라이브러리가 쓰는 JVM self-attach가 샌드박스의 공유 폴더 마운트에서는 항상 실패해(컨테이너 root가 만든 파일도 소유자가 호스트 uid로 보임), Gradle init 스크립트로 mockito-core를 -javaagent로 붙였습니다(GRADLE_USER_HOME/init.d). 사용자 프로젝트의 테스트 설정은 건드리지 않습니다",
+                "테스트 워커 JVM의 힙(512m)·메타스페이스(256m) 상한을 Gradle init 스크립트로 걸었습니다(GRADLE_USER_HOME/init.d). 기본값은 컨테이너 메모리 한도가 없을 때 VM 전체 메모리 기준으로 자동으로 잡혀, 개발 서버(bootRun)와 같은 컨테이너에서 돌면 메모리 한도를 넘어 컨테이너가 종료될 수 있었습니다. 이미 maxHeapSize를 정했으면 덮어쓰지 않고, 사용자 프로젝트의 테스트 설정은 건드리지 않습니다",
+                "이 폴더와 상위 폴더 어디에도 Gradle 래퍼가 없어 gradle:jdk17 이미지의 도구로 실행합니다. 이미지의 버전이 실제 쓰는 버전과 다르면 빌드가 달라질 수 있습니다",
+                "첫 기동은 의존성을 받느라 몇 분 걸릴 수 있습니다"
+              ],
+              "path": "commerce",
+              "port": 8080,
+              "preview": "browser",
+              "ready": {
+                "path": "/actuator/health"
+              },
+              "template": "spring-boot",
+              "testCommand": {
+                "command": [
+                  "gradle",
+                  "test",
+                  "--no-daemon",
+                  "--console=plain",
+                  "--project-cache-dir",
+                  "/tmp/gradle-test-cache"
+                ],
+                "maxAttempts": 2
+              },
+              "testMemoryInit": true,
+              "volumes": {
+                "build": "build",
+                "gradle-home": "/gradle-home",
+                "gradle-project": ".gradle"
+              }
+            },
+            {
+              "dependsOn": [],
+              "dockerfile": "# jangseung이 만든 개발용 이미지. 소스는 compose에서 마운트하고 의존성은 컨테이너 안에서 설치한다\nFROM node:22-bookworm-slim\n\nRUN corepack enable\nWORKDIR /workspace\nENV NEXT_TELEMETRY_DISABLED=1 \\\n    COREPACK_ENABLE_DOWNLOAD_PROMPT=0 \\\n    npm_config_update_notifier=false \\\n    npm_config_store_dir=/cache/pnpm\n\nEXPOSE 3000\nCMD [\"sh\", \"-c\", \"npm ci && exec npx next dev --hostname 0.0.0.0 --port 3000\"]\n",
+              "environment": {},
+              "name": "frontend",
+              "notes": [
+                "변수 SPRING_API가 백엔드 주소로 보이지만 어느 서비스인지 몰라 채우지 않았습니다"
+              ],
+              "path": "frontend",
+              "port": 3000,
+              "preview": "browser",
+              "ready": {
+                "path": "/"
+              },
+              "template": "nextjs",
+              "volumes": {
+                "next": ".next",
+                "node-modules": "node_modules"
+              }
+            },
+            {
+              "dependsOn": [],
+              "dockerfile": "# jangseung이 만든 개발용 이미지. 소스는 compose에서 마운트하고, 의존성은 첫 기동 때 받는다(프록시 설정은 샌드박스가 넣는다)\nFROM gradle:jdk17\n\nWORKDIR /workspace\nENV GRADLE_USER_HOME=/gradle-home\n\nEXPOSE 8080\nCMD [\"gradle\", \"bootRun\", \"--no-daemon\", \"--console=plain\"]\n",
+              "environment": {},
+              "mockitoAgentInit": true,
+              "name": "payments",
+              "notes": [
+                "게이트가 이 테스트를 test 단계에서 돌립니다. 너무 느리거나 외부 의존(Testcontainers 등)이 있으면 studio.yaml의 workflow.tests에서 좁히거나 지우세요",
+                "Mockito 같은 inline mock 라이브러리가 쓰는 JVM self-attach가 샌드박스의 공유 폴더 마운트에서는 항상 실패해(컨테이너 root가 만든 파일도 소유자가 호스트 uid로 보임), Gradle init 스크립트로 mockito-core를 -javaagent로 붙였습니다(GRADLE_USER_HOME/init.d). 사용자 프로젝트의 테스트 설정은 건드리지 않습니다",
+                "테스트 워커 JVM의 힙(512m)·메타스페이스(256m) 상한을 Gradle init 스크립트로 걸었습니다(GRADLE_USER_HOME/init.d). 기본값은 컨테이너 메모리 한도가 없을 때 VM 전체 메모리 기준으로 자동으로 잡혀, 개발 서버(bootRun)와 같은 컨테이너에서 돌면 메모리 한도를 넘어 컨테이너가 종료될 수 있었습니다. 이미 maxHeapSize를 정했으면 덮어쓰지 않고, 사용자 프로젝트의 테스트 설정은 건드리지 않습니다",
+                "이 폴더와 상위 폴더 어디에도 Gradle 래퍼가 없어 gradle:jdk17 이미지의 도구로 실행합니다. 이미지의 버전이 실제 쓰는 버전과 다르면 빌드가 달라질 수 있습니다",
+                "첫 기동은 의존성을 받느라 몇 분 걸릴 수 있습니다"
+              ],
+              "path": "payments",
+              "port": 8080,
+              "preview": "browser",
+              "ready": {
+                "path": "/actuator/health"
+              },
+              "template": "spring-boot",
+              "testCommand": {
+                "command": [
+                  "gradle",
+                  "test",
+                  "--no-daemon",
+                  "--console=plain",
+                  "--project-cache-dir",
+                  "/tmp/gradle-test-cache"
+                ],
+                "maxAttempts": 2
+              },
+              "testMemoryInit": true,
+              "volumes": {
+                "build": "build",
+                "gradle-home": "/gradle-home",
+                "gradle-project": ".gradle"
+              }
+            }
+          ],
+          "warnings": []
+        },
+        "files": [
+          {
+            "content": "# jangseung이 폴더를 보고 만든 설정. 이 파일과 compose.b-studio.yaml·Dockerfile.b-studio는 git 추적에서 빼 두었습니다.\n# 틀린 추측이 있으면 고쳐도 됩니다. 팀과 나누려면 .git/info/exclude에서 빼고 커밋하세요\nversion: 1\nname: backend-ambiguous\ncompose: compose.b-studio.yaml\n\nservices:\n  commerce:\n    source: managed\n    template: spring-boot\n    path: commerce\n    port: 8080\n    preview: browser\n    ready: { path: /actuator/health, timeoutSeconds: 900 }\n    # 확인: 게이트가 이 테스트를 test 단계에서 돌립니다. 너무 느리거나 외부 의존(Testcontainers 등)이 있으면 studio.yaml의 workflow.tests에서 좁히거나 지우세요\n    # 확인: Mockito 같은 inline mock 라이브러리가 쓰는 JVM self-attach가 샌드박스의 공유 폴더 마운트에서는 항상 실패해(컨테이너 root가 만든 파일도 소유자가 호스트 uid로 보임), Gradle init 스크립트로 mockito-core를 -javaagent로 붙였습니다(GRADLE_USER_HOME/init.d). 사용자 프로젝트의 테스트 설정은 건드리지 않습니다\n    # 확인: 테스트 워커 JVM의 힙(512m)·메타스페이스(256m) 상한을 Gradle init 스크립트로 걸었습니다(GRADLE_USER_HOME/init.d). 기본값은 컨테이너 메모리 한도가 없을 때 VM 전체 메모리 기준으로 자동으로 잡혀, 개발 서버(bootRun)와 같은 컨테이너에서 돌면 메모리 한도를 넘어 컨테이너가 종료될 수 있었습니다. 이미 maxHeapSize를 정했으면 덮어쓰지 않고, 사용자 프로젝트의 테스트 설정은 건드리지 않습니다\n    # 확인: 이 폴더와 상위 폴더 어디에도 Gradle 래퍼가 없어 gradle:jdk17 이미지의 도구로 실행합니다. 이미지의 버전이 실제 쓰는 버전과 다르면 빌드가 달라질 수 있습니다\n    # 확인: 첫 기동은 의존성을 받느라 몇 분 걸릴 수 있습니다\n  frontend:\n    source: managed\n    template: nextjs\n    path: frontend\n    port: 3000\n    preview: browser\n    ready: { path: /, timeoutSeconds: 300 }\n    # 확인: 변수 SPRING_API가 백엔드 주소로 보이지만 어느 서비스인지 몰라 채우지 않았습니다\n  payments:\n    source: managed\n    template: spring-boot\n    path: payments\n    port: 8080\n    preview: browser\n    ready: { path: /actuator/health, timeoutSeconds: 900 }\n    # 확인: 게이트가 이 테스트를 test 단계에서 돌립니다. 너무 느리거나 외부 의존(Testcontainers 등)이 있으면 studio.yaml의 workflow.tests에서 좁히거나 지우세요\n    # 확인: Mockito 같은 inline mock 라이브러리가 쓰는 JVM self-attach가 샌드박스의 공유 폴더 마운트에서는 항상 실패해(컨테이너 root가 만든 파일도 소유자가 호스트 uid로 보임), Gradle init 스크립트로 mockito-core를 -javaagent로 붙였습니다(GRADLE_USER_HOME/init.d). 사용자 프로젝트의 테스트 설정은 건드리지 않습니다\n    # 확인: 테스트 워커 JVM의 힙(512m)·메타스페이스(256m) 상한을 Gradle init 스크립트로 걸었습니다(GRADLE_USER_HOME/init.d). 기본값은 컨테이너 메모리 한도가 없을 때 VM 전체 메모리 기준으로 자동으로 잡혀, 개발 서버(bootRun)와 같은 컨테이너에서 돌면 메모리 한도를 넘어 컨테이너가 종료될 수 있었습니다. 이미 maxHeapSize를 정했으면 덮어쓰지 않고, 사용자 프로젝트의 테스트 설정은 건드리지 않습니다\n    # 확인: 이 폴더와 상위 폴더 어디에도 Gradle 래퍼가 없어 gradle:jdk17 이미지의 도구로 실행합니다. 이미지의 버전이 실제 쓰는 버전과 다르면 빌드가 달라질 수 있습니다\n    # 확인: 첫 기동은 의존성을 받느라 몇 분 걸릴 수 있습니다\n\nworkflow:\n  # 서비스 폴더에서 찾은 테스트 명령입니다(위 서비스의 \"확인:\" 메모 참고). 게이트가 test 단계에서 돌립니다\n  tests:\n    - { name: commerce-test, service: commerce, command: [\"gradle\",\"test\",\"--no-daemon\",\"--console=plain\",\"--project-cache-dir\",\"/tmp/gradle-test-cache\"], maxAttempts: 2 }\n    - { name: payments-test, service: payments, command: [\"gradle\",\"test\",\"--no-daemon\",\"--console=plain\",\"--project-cache-dir\",\"/tmp/gradle-test-cache\"], maxAttempts: 2 }\n",
+            "path": "studio.yaml"
+          },
+          {
+            "content": "# jangseung이 만든 개발용 compose. 샌드박스가 이 파일로 서비스를 띄운다\nservices:\n  commerce:\n    build: { context: ./commerce, dockerfile: Dockerfile.b-studio }\n    working_dir: /workspace/commerce\n    configs:\n      - source: b_studio_mockito_agent_init\n        target: /gradle-home/init.d/b-studio-mockito-agent.gradle\n      - source: b_studio_test_memory_init\n        target: /gradle-home/init.d/b-studio-test-memory.gradle\n    volumes:\n      - .:/workspace\n      - commerce-gradle-home:/gradle-home\n      - commerce-gradle-project:/workspace/commerce/.gradle\n      - commerce-build:/workspace/commerce/build\n  frontend:\n    build: { context: ./frontend, dockerfile: Dockerfile.b-studio }\n    working_dir: /workspace/frontend\n    volumes:\n      - .:/workspace\n      - frontend-node-modules:/workspace/frontend/node_modules\n      - frontend-next:/workspace/frontend/.next\n  payments:\n    build: { context: ./payments, dockerfile: Dockerfile.b-studio }\n    working_dir: /workspace/payments\n    configs:\n      - source: b_studio_mockito_agent_init\n        target: /gradle-home/init.d/b-studio-mockito-agent.gradle\n      - source: b_studio_test_memory_init\n        target: /gradle-home/init.d/b-studio-test-memory.gradle\n    volumes:\n      - .:/workspace\n      - payments-gradle-home:/gradle-home\n      - payments-gradle-project:/workspace/payments/.gradle\n      - payments-build:/workspace/payments/build\n\nvolumes:\n  commerce-gradle-home:\n  commerce-gradle-project:\n  commerce-build:\n  frontend-node-modules:\n  frontend-next:\n  payments-gradle-home:\n  payments-gradle-project:\n  payments-build:\n\nconfigs:\n  b_studio_mockito_agent_init:\n    content: |\n      // jangseung이 넣은 설정. 샌드박스 컨테이너는 colima 공유 폴더(sshfs) 안에서 도는데,\n      // 공유 폴더 안 파일은 소유자가 호스트 uid로 보여 HotSpot의 Attach Listener가 cwd의 .attach_pid<pid> 트리거 파일을\n      // 무시하고(소유자가 안 맞음) /tmp로 넘어가지도 않는다 — Mockito inline mock maker가 쓰는 JVM self-attach가\n      // 항상 실패한다. Mockito 공식 권장대로 mockito-core를 -javaagent로 붙여 attach 자체를 건너뛴다.\n      // 사용자 프로젝트 파일은 건드리지 않는다 — Gradle이 GRADLE_USER_HOME/init.d에서 자동으로 읽는 스크립트다.\n      allprojects {\n        tasks.withType(Test).configureEach { t ->\n          t.doFirst {\n            if (t.allJvmArgs.any { it.startsWith('-javaagent:') && it.contains('mockito-core') }) return\n            def jar = t.classpath.files.find { it.name ==~ /mockito-core-.*\\.jar/ }\n            if (jar != null) {\n              t.jvmArgs([\"-javaagent:$${jar.absolutePath}\"])\n              logger.lifecycle(\"jangseung: added -javaagent:$${jar.name} to $${t.path} (JVM self-attach is blocked in the sandbox's shared-folder mount)\")\n            }\n          }\n        }\n      }\n\n  b_studio_test_memory_init:\n    content: |\n      // jangseung이 넣은 설정. 테스트 워커 JVM의 기본 힙·메타스페이스 크기는 JVM 에르고노믹스가\n      // \"보이는 메모리\"(이 컨테이너는 메모리 한도를 걸지 않아 colima VM 전체 메모리)를 기준으로 자동으로 잡는다.\n      // 같은 컨테이너에서 개발 서버(bootRun)가 이미 돌고 있으면 두 JVM의 메모리 합이 VM의 남은 메모리를 넘어\n      // 커널이 컨테이너를 통째로 종료시킨다. 사용자가 이미 정한 값은 덮어쓰지 않는다.\n      allprojects {\n        tasks.withType(Test).configureEach { t ->\n          if (!t.maxHeapSize) t.maxHeapSize = '512m'\n          if (!t.jvmArgs.any { it.startsWith('-XX:MaxMetaspaceSize') }) t.jvmArgs(['-XX:MaxMetaspaceSize=256m'])\n        }\n      }\n\n",
+            "path": "compose.b-studio.yaml"
+          },
+          {
+            "content": "# jangseung이 만든 개발용 이미지. 소스는 compose에서 마운트하고, 의존성은 첫 기동 때 받는다(프록시 설정은 샌드박스가 넣는다)\nFROM gradle:jdk17\n\nWORKDIR /workspace\nENV GRADLE_USER_HOME=/gradle-home\n\nEXPOSE 8080\nCMD [\"gradle\", \"bootRun\", \"--no-daemon\", \"--console=plain\"]\n",
+            "path": "commerce/Dockerfile.b-studio"
+          },
+          {
+            "content": "# jangseung이 만든 개발용 이미지. 소스는 compose에서 마운트하고 의존성은 컨테이너 안에서 설치한다\nFROM node:22-bookworm-slim\n\nRUN corepack enable\nWORKDIR /workspace\nENV NEXT_TELEMETRY_DISABLED=1 \\\n    COREPACK_ENABLE_DOWNLOAD_PROMPT=0 \\\n    npm_config_update_notifier=false \\\n    npm_config_store_dir=/cache/pnpm\n\nEXPOSE 3000\nCMD [\"sh\", \"-c\", \"npm ci && exec npx next dev --hostname 0.0.0.0 --port 3000\"]\n",
+            "path": "frontend/Dockerfile.b-studio"
+          },
+          {
+            "content": "# jangseung이 만든 개발용 이미지. 소스는 compose에서 마운트하고, 의존성은 첫 기동 때 받는다(프록시 설정은 샌드박스가 넣는다)\nFROM gradle:jdk17\n\nWORKDIR /workspace\nENV GRADLE_USER_HOME=/gradle-home\n\nEXPOSE 8080\nCMD [\"gradle\", \"bootRun\", \"--no-daemon\", \"--console=plain\"]\n",
+            "path": "payments/Dockerfile.b-studio"
+          }
+        ]
+      },
+      "contentType": "application/json",
+      "method": "POST",
+      "path": "/api/projects/open",
+      "sent": "{\"path\":\"<root>/detect/backend-ambiguous\"}",
+      "status": 200,
+      "step": "backend-ambiguous"
+    },
+    {
+      "body": {
+        "detection": {
+          "defaultInfra": [
+            "backend"
+          ],
+          "folder": "<root>/detect/frontend-url-readme",
+          "frontendBackendWiring": {
+            "backendProbePath": "/actuator/health",
+            "backendService": "backend",
+            "frontendService": "frontend"
+          },
+          "hasSpec": false,
+          "infra": [],
+          "name": "frontend-url-readme",
+          "services": [
+            {
+              "dependsOn": [],
+              "dockerfile": "# jangseung이 만든 개발용 이미지. 소스는 compose에서 마운트하고, 의존성은 첫 기동 때 받는다(프록시 설정은 샌드박스가 넣는다)\nFROM eclipse-temurin:17-jdk\n\nWORKDIR /workspace\nENV GRADLE_USER_HOME=/gradle-home\n\nEXPOSE 8080\nCMD [\"./gradlew\", \"bootRun\", \"--no-daemon\", \"--console=plain\"]\n",
+              "environment": {},
+              "mockitoAgentInit": true,
+              "name": "backend",
+              "notes": [
+                "게이트가 이 테스트를 test 단계에서 돌립니다. 너무 느리거나 외부 의존(Testcontainers 등)이 있으면 studio.yaml의 workflow.tests에서 좁히거나 지우세요",
+                "Mockito 같은 inline mock 라이브러리가 쓰는 JVM self-attach가 샌드박스의 공유 폴더 마운트에서는 항상 실패해(컨테이너 root가 만든 파일도 소유자가 호스트 uid로 보임), Gradle init 스크립트로 mockito-core를 -javaagent로 붙였습니다(GRADLE_USER_HOME/init.d). 사용자 프로젝트의 테스트 설정은 건드리지 않습니다",
+                "테스트 워커 JVM의 힙(512m)·메타스페이스(256m) 상한을 Gradle init 스크립트로 걸었습니다(GRADLE_USER_HOME/init.d). 기본값은 컨테이너 메모리 한도가 없을 때 VM 전체 메모리 기준으로 자동으로 잡혀, 개발 서버(bootRun)와 같은 컨테이너에서 돌면 메모리 한도를 넘어 컨테이너가 종료될 수 있었습니다. 이미 maxHeapSize를 정했으면 덮어쓰지 않고, 사용자 프로젝트의 테스트 설정은 건드리지 않습니다",
+                "첫 기동은 의존성을 받느라 몇 분 걸릴 수 있습니다"
+              ],
+              "path": "backend",
+              "port": 8080,
+              "preview": "browser",
+              "ready": {
+                "path": "/actuator/health"
+              },
+              "template": "spring-boot",
+              "testCommand": {
+                "command": [
+                  "./gradlew",
+                  "test",
+                  "--no-daemon",
+                  "--console=plain",
+                  "--project-cache-dir",
+                  "/tmp/gradle-test-cache"
+                ],
+                "maxAttempts": 2
+              },
+              "testMemoryInit": true,
+              "volumes": {
+                "build": "build",
+                "gradle-home": "/gradle-home",
+                "gradle-project": ".gradle"
+              }
+            },
+            {
+              "dependsOn": [
+                "backend"
+              ],
+              "dockerfile": "# jangseung이 만든 개발용 이미지. 소스는 compose에서 마운트하고 의존성은 컨테이너 안에서 설치한다\nFROM node:22-bookworm-slim\n\nRUN corepack enable\nWORKDIR /workspace\nENV NEXT_TELEMETRY_DISABLED=1 \\\n    COREPACK_ENABLE_DOWNLOAD_PROMPT=0 \\\n    npm_config_update_notifier=false \\\n    npm_config_store_dir=/cache/pnpm\n\nEXPOSE 3000\nCMD [\"sh\", \"-c\", \"npm ci && exec npx next dev --hostname 0.0.0.0 --port 3000\"]\n",
+              "environment": {
+                "SPRING_API": "http://backend:8080"
+              },
+              "name": "frontend",
+              "notes": [
+                "frontend가 backend 주소를 SPRING_API로 받습니다 — 컨테이너 사이 주소(http://backend:8080)로 바로 연결합니다 (원본 compose에 선언돼 있지 않아 코드에서 추정했습니다: README.md의 기본값. 다른 변수를 쓰면 SPRING_API 대신 studio.yaml의 값을 고치세요)"
+              ],
+              "path": "frontend",
+              "port": 3000,
+              "preview": "browser",
+              "ready": {
+                "path": "/"
+              },
+              "template": "nextjs",
+              "volumes": {
+                "next": ".next",
+                "node-modules": "node_modules"
+              }
+            }
+          ],
+          "warnings": []
+        },
+        "files": [
+          {
+            "content": "# jangseung이 폴더를 보고 만든 설정. 이 파일과 compose.b-studio.yaml·Dockerfile.b-studio는 git 추적에서 빼 두었습니다.\n# 틀린 추측이 있으면 고쳐도 됩니다. 팀과 나누려면 .git/info/exclude에서 빼고 커밋하세요\nversion: 1\nname: frontend-url-readme\ncompose: compose.b-studio.yaml\n\nservices:\n  backend:\n    source: managed\n    template: spring-boot\n    path: backend\n    port: 8080\n    preview: browser\n    ready: { path: /actuator/health, timeoutSeconds: 900 }\n    # 확인: 게이트가 이 테스트를 test 단계에서 돌립니다. 너무 느리거나 외부 의존(Testcontainers 등)이 있으면 studio.yaml의 workflow.tests에서 좁히거나 지우세요\n    # 확인: Mockito 같은 inline mock 라이브러리가 쓰는 JVM self-attach가 샌드박스의 공유 폴더 마운트에서는 항상 실패해(컨테이너 root가 만든 파일도 소유자가 호스트 uid로 보임), Gradle init 스크립트로 mockito-core를 -javaagent로 붙였습니다(GRADLE_USER_HOME/init.d). 사용자 프로젝트의 테스트 설정은 건드리지 않습니다\n    # 확인: 테스트 워커 JVM의 힙(512m)·메타스페이스(256m) 상한을 Gradle init 스크립트로 걸었습니다(GRADLE_USER_HOME/init.d). 기본값은 컨테이너 메모리 한도가 없을 때 VM 전체 메모리 기준으로 자동으로 잡혀, 개발 서버(bootRun)와 같은 컨테이너에서 돌면 메모리 한도를 넘어 컨테이너가 종료될 수 있었습니다. 이미 maxHeapSize를 정했으면 덮어쓰지 않고, 사용자 프로젝트의 테스트 설정은 건드리지 않습니다\n    # 확인: 첫 기동은 의존성을 받느라 몇 분 걸릴 수 있습니다\n  frontend:\n    source: managed\n    template: nextjs\n    path: frontend\n    port: 3000\n    preview: browser\n    ready: { path: /, timeoutSeconds: 300 }\n    # 확인: frontend가 backend 주소를 SPRING_API로 받습니다 — 컨테이너 사이 주소(http://backend:8080)로 바로 연결합니다 (원본 compose에 선언돼 있지 않아 코드에서 추정했습니다: README.md의 기본값. 다른 변수를 쓰면 SPRING_API 대신 studio.yaml의 값을 고치세요)\n\nworkflow:\n  # 서비스 폴더에서 찾은 테스트 명령입니다(위 서비스의 \"확인:\" 메모 참고). 게이트가 test 단계에서 돌립니다\n  tests:\n    - { name: backend-test, service: backend, command: [\"./gradlew\",\"test\",\"--no-daemon\",\"--console=plain\",\"--project-cache-dir\",\"/tmp/gradle-test-cache\"], maxAttempts: 2 }\n  # 프론트엔드가 백엔드 주소를 자동으로 연결해 받습니다(위 서비스의 \"확인:\" 메모 참고). 화면은 뜨는데 API 호출만 깨지는\n  # 경우를 검증 게이트가 잡도록 기본 화면 확인을 하나 만들었습니다\n  pageChecks:\n    - { service: frontend, path: /, mode: browser, fallbackProbe: { service: backend, path: /actuator/health } }\n",
+            "path": "studio.yaml"
+          },
+          {
+            "content": "# jangseung이 만든 개발용 compose. 샌드박스가 이 파일로 서비스를 띄운다\nservices:\n  backend:\n    build: { context: ./backend, dockerfile: Dockerfile.b-studio }\n    working_dir: /workspace/backend\n    configs:\n      - source: b_studio_mockito_agent_init\n        target: /gradle-home/init.d/b-studio-mockito-agent.gradle\n      - source: b_studio_test_memory_init\n        target: /gradle-home/init.d/b-studio-test-memory.gradle\n    volumes:\n      - .:/workspace\n      - backend-gradle-home:/gradle-home\n      - backend-gradle-project:/workspace/backend/.gradle\n      - backend-build:/workspace/backend/build\n  frontend:\n    build: { context: ./frontend, dockerfile: Dockerfile.b-studio }\n    working_dir: /workspace/frontend\n    environment:\n      SPRING_API: \"http://backend:8080\"\n    volumes:\n      - .:/workspace\n      - frontend-node-modules:/workspace/frontend/node_modules\n      - frontend-next:/workspace/frontend/.next\n    depends_on:\n      backend: { condition: service_started }\n\nvolumes:\n  backend-gradle-home:\n  backend-gradle-project:\n  backend-build:\n  frontend-node-modules:\n  frontend-next:\n\nconfigs:\n  b_studio_mockito_agent_init:\n    content: |\n      // jangseung이 넣은 설정. 샌드박스 컨테이너는 colima 공유 폴더(sshfs) 안에서 도는데,\n      // 공유 폴더 안 파일은 소유자가 호스트 uid로 보여 HotSpot의 Attach Listener가 cwd의 .attach_pid<pid> 트리거 파일을\n      // 무시하고(소유자가 안 맞음) /tmp로 넘어가지도 않는다 — Mockito inline mock maker가 쓰는 JVM self-attach가\n      // 항상 실패한다. Mockito 공식 권장대로 mockito-core를 -javaagent로 붙여 attach 자체를 건너뛴다.\n      // 사용자 프로젝트 파일은 건드리지 않는다 — Gradle이 GRADLE_USER_HOME/init.d에서 자동으로 읽는 스크립트다.\n      allprojects {\n        tasks.withType(Test).configureEach { t ->\n          t.doFirst {\n            if (t.allJvmArgs.any { it.startsWith('-javaagent:') && it.contains('mockito-core') }) return\n            def jar = t.classpath.files.find { it.name ==~ /mockito-core-.*\\.jar/ }\n            if (jar != null) {\n              t.jvmArgs([\"-javaagent:$${jar.absolutePath}\"])\n              logger.lifecycle(\"jangseung: added -javaagent:$${jar.name} to $${t.path} (JVM self-attach is blocked in the sandbox's shared-folder mount)\")\n            }\n          }\n        }\n      }\n\n  b_studio_test_memory_init:\n    content: |\n      // jangseung이 넣은 설정. 테스트 워커 JVM의 기본 힙·메타스페이스 크기는 JVM 에르고노믹스가\n      // \"보이는 메모리\"(이 컨테이너는 메모리 한도를 걸지 않아 colima VM 전체 메모리)를 기준으로 자동으로 잡는다.\n      // 같은 컨테이너에서 개발 서버(bootRun)가 이미 돌고 있으면 두 JVM의 메모리 합이 VM의 남은 메모리를 넘어\n      // 커널이 컨테이너를 통째로 종료시킨다. 사용자가 이미 정한 값은 덮어쓰지 않는다.\n      allprojects {\n        tasks.withType(Test).configureEach { t ->\n          if (!t.maxHeapSize) t.maxHeapSize = '512m'\n          if (!t.jvmArgs.any { it.startsWith('-XX:MaxMetaspaceSize') }) t.jvmArgs(['-XX:MaxMetaspaceSize=256m'])\n        }\n      }\n\n",
+            "path": "compose.b-studio.yaml"
+          },
+          {
+            "content": "# jangseung이 만든 개발용 이미지. 소스는 compose에서 마운트하고, 의존성은 첫 기동 때 받는다(프록시 설정은 샌드박스가 넣는다)\nFROM eclipse-temurin:17-jdk\n\nWORKDIR /workspace\nENV GRADLE_USER_HOME=/gradle-home\n\nEXPOSE 8080\nCMD [\"./gradlew\", \"bootRun\", \"--no-daemon\", \"--console=plain\"]\n",
+            "path": "backend/Dockerfile.b-studio"
+          },
+          {
+            "content": "# jangseung이 만든 개발용 이미지. 소스는 compose에서 마운트하고 의존성은 컨테이너 안에서 설치한다\nFROM node:22-bookworm-slim\n\nRUN corepack enable\nWORKDIR /workspace\nENV NEXT_TELEMETRY_DISABLED=1 \\\n    COREPACK_ENABLE_DOWNLOAD_PROMPT=0 \\\n    npm_config_update_notifier=false \\\n    npm_config_store_dir=/cache/pnpm\n\nEXPOSE 3000\nCMD [\"sh\", \"-c\", \"npm ci && exec npx next dev --hostname 0.0.0.0 --port 3000\"]\n",
+            "path": "frontend/Dockerfile.b-studio"
+          }
+        ]
+      },
+      "contentType": "application/json",
+      "method": "POST",
+      "path": "/api/projects/open",
+      "sent": "{\"path\":\"<root>/detect/frontend-url-readme\"}",
+      "status": 200,
+      "step": "frontend-url-readme"
+    },
+    {
+      "body": {
+        "detection": {
+          "defaultInfra": [],
+          "folder": "<root>/detect/wrapper-in-parent",
+          "hasSpec": false,
+          "infra": [],
+          "name": "wrapper-in-parent",
+          "services": [
+            {
+              "dependsOn": [],
+              "dockerfile": "# jangseung이 만든 개발용 이미지. 소스는 compose에서 마운트하고, 의존성은 첫 기동 때 받는다(프록시 설정은 샌드박스가 넣는다)\nFROM eclipse-temurin:17-jdk\n\nWORKDIR /workspace\nENV GRADLE_USER_HOME=/gradle-home\n\nEXPOSE 8080\nCMD [\"sh\", \"-c\", \"cd /workspace && exec ./gradlew -p commerce bootRun --no-daemon --console=plain\"]\n",
+              "environment": {},
+              "mockitoAgentInit": true,
+              "name": "commerce",
+              "notes": [
+                "게이트가 이 테스트를 test 단계에서 돌립니다. 너무 느리거나 외부 의존(Testcontainers 등)이 있으면 studio.yaml의 workflow.tests에서 좁히거나 지우세요",
+                "Mockito 같은 inline mock 라이브러리가 쓰는 JVM self-attach가 샌드박스의 공유 폴더 마운트에서는 항상 실패해(컨테이너 root가 만든 파일도 소유자가 호스트 uid로 보임), Gradle init 스크립트로 mockito-core를 -javaagent로 붙였습니다(GRADLE_USER_HOME/init.d). 사용자 프로젝트의 테스트 설정은 건드리지 않습니다",
+                "테스트 워커 JVM의 힙(512m)·메타스페이스(256m) 상한을 Gradle init 스크립트로 걸었습니다(GRADLE_USER_HOME/init.d). 기본값은 컨테이너 메모리 한도가 없을 때 VM 전체 메모리 기준으로 자동으로 잡혀, 개발 서버(bootRun)와 같은 컨테이너에서 돌면 메모리 한도를 넘어 컨테이너가 종료될 수 있었습니다. 이미 maxHeapSize를 정했으면 덮어쓰지 않고, 사용자 프로젝트의 테스트 설정은 건드리지 않습니다",
+                "Gradle 래퍼가 이 폴더에 없어 저장소 루트의 래퍼로 실행합니다: ./gradlew -p commerce bootRun",
+                "첫 기동은 의존성을 받느라 몇 분 걸릴 수 있습니다"
+              ],
+              "path": "commerce",
+              "port": 8080,
+              "preview": "browser",
+              "ready": {
+                "path": "/actuator/health"
+              },
+              "template": "spring-boot",
+              "testCommand": {
+                "command": [
+                  "sh",
+                  "-c",
+                  "cd /workspace && ./gradlew -p commerce test --no-daemon --console=plain --project-cache-dir /tmp/gradle-test-cache"
+                ],
+                "maxAttempts": 2
+              },
+              "testMemoryInit": true,
+              "volumes": {
+                "build": "build",
+                "gradle-home": "/gradle-home",
+                "gradle-project": ".gradle"
+              }
+            }
+          ],
+          "warnings": []
+        },
+        "files": [
+          {
+            "content": "# jangseung이 폴더를 보고 만든 설정. 이 파일과 compose.b-studio.yaml·Dockerfile.b-studio는 git 추적에서 빼 두었습니다.\n# 틀린 추측이 있으면 고쳐도 됩니다. 팀과 나누려면 .git/info/exclude에서 빼고 커밋하세요\nversion: 1\nname: wrapper-in-parent\ncompose: compose.b-studio.yaml\n\nservices:\n  commerce:\n    source: managed\n    template: spring-boot\n    path: commerce\n    port: 8080\n    preview: browser\n    ready: { path: /actuator/health, timeoutSeconds: 900 }\n    # 확인: 게이트가 이 테스트를 test 단계에서 돌립니다. 너무 느리거나 외부 의존(Testcontainers 등)이 있으면 studio.yaml의 workflow.tests에서 좁히거나 지우세요\n    # 확인: Mockito 같은 inline mock 라이브러리가 쓰는 JVM self-attach가 샌드박스의 공유 폴더 마운트에서는 항상 실패해(컨테이너 root가 만든 파일도 소유자가 호스트 uid로 보임), Gradle init 스크립트로 mockito-core를 -javaagent로 붙였습니다(GRADLE_USER_HOME/init.d). 사용자 프로젝트의 테스트 설정은 건드리지 않습니다\n    # 확인: 테스트 워커 JVM의 힙(512m)·메타스페이스(256m) 상한을 Gradle init 스크립트로 걸었습니다(GRADLE_USER_HOME/init.d). 기본값은 컨테이너 메모리 한도가 없을 때 VM 전체 메모리 기준으로 자동으로 잡혀, 개발 서버(bootRun)와 같은 컨테이너에서 돌면 메모리 한도를 넘어 컨테이너가 종료될 수 있었습니다. 이미 maxHeapSize를 정했으면 덮어쓰지 않고, 사용자 프로젝트의 테스트 설정은 건드리지 않습니다\n    # 확인: Gradle 래퍼가 이 폴더에 없어 저장소 루트의 래퍼로 실행합니다: ./gradlew -p commerce bootRun\n    # 확인: 첫 기동은 의존성을 받느라 몇 분 걸릴 수 있습니다\n\nworkflow:\n  # 서비스 폴더에서 찾은 테스트 명령입니다(위 서비스의 \"확인:\" 메모 참고). 게이트가 test 단계에서 돌립니다\n  tests:\n    - { name: commerce-test, service: commerce, command: [\"sh\",\"-c\",\"cd /workspace && ./gradlew -p commerce test --no-daemon --console=plain --project-cache-dir /tmp/gradle-test-cache\"], maxAttempts: 2 }\n",
+            "path": "studio.yaml"
+          },
+          {
+            "content": "# jangseung이 만든 개발용 compose. 샌드박스가 이 파일로 서비스를 띄운다\nservices:\n  commerce:\n    build: { context: ./commerce, dockerfile: Dockerfile.b-studio }\n    working_dir: /workspace/commerce\n    configs:\n      - source: b_studio_mockito_agent_init\n        target: /gradle-home/init.d/b-studio-mockito-agent.gradle\n      - source: b_studio_test_memory_init\n        target: /gradle-home/init.d/b-studio-test-memory.gradle\n    volumes:\n      - .:/workspace\n      - commerce-gradle-home:/gradle-home\n      - commerce-gradle-project:/workspace/commerce/.gradle\n      - commerce-build:/workspace/commerce/build\n\nvolumes:\n  commerce-gradle-home:\n  commerce-gradle-project:\n  commerce-build:\n\nconfigs:\n  b_studio_mockito_agent_init:\n    content: |\n      // jangseung이 넣은 설정. 샌드박스 컨테이너는 colima 공유 폴더(sshfs) 안에서 도는데,\n      // 공유 폴더 안 파일은 소유자가 호스트 uid로 보여 HotSpot의 Attach Listener가 cwd의 .attach_pid<pid> 트리거 파일을\n      // 무시하고(소유자가 안 맞음) /tmp로 넘어가지도 않는다 — Mockito inline mock maker가 쓰는 JVM self-attach가\n      // 항상 실패한다. Mockito 공식 권장대로 mockito-core를 -javaagent로 붙여 attach 자체를 건너뛴다.\n      // 사용자 프로젝트 파일은 건드리지 않는다 — Gradle이 GRADLE_USER_HOME/init.d에서 자동으로 읽는 스크립트다.\n      allprojects {\n        tasks.withType(Test).configureEach { t ->\n          t.doFirst {\n            if (t.allJvmArgs.any { it.startsWith('-javaagent:') && it.contains('mockito-core') }) return\n            def jar = t.classpath.files.find { it.name ==~ /mockito-core-.*\\.jar/ }\n            if (jar != null) {\n              t.jvmArgs([\"-javaagent:$${jar.absolutePath}\"])\n              logger.lifecycle(\"jangseung: added -javaagent:$${jar.name} to $${t.path} (JVM self-attach is blocked in the sandbox's shared-folder mount)\")\n            }\n          }\n        }\n      }\n\n  b_studio_test_memory_init:\n    content: |\n      // jangseung이 넣은 설정. 테스트 워커 JVM의 기본 힙·메타스페이스 크기는 JVM 에르고노믹스가\n      // \"보이는 메모리\"(이 컨테이너는 메모리 한도를 걸지 않아 colima VM 전체 메모리)를 기준으로 자동으로 잡는다.\n      // 같은 컨테이너에서 개발 서버(bootRun)가 이미 돌고 있으면 두 JVM의 메모리 합이 VM의 남은 메모리를 넘어\n      // 커널이 컨테이너를 통째로 종료시킨다. 사용자가 이미 정한 값은 덮어쓰지 않는다.\n      allprojects {\n        tasks.withType(Test).configureEach { t ->\n          if (!t.maxHeapSize) t.maxHeapSize = '512m'\n          if (!t.jvmArgs.any { it.startsWith('-XX:MaxMetaspaceSize') }) t.jvmArgs(['-XX:MaxMetaspaceSize=256m'])\n        }\n      }\n\n",
+            "path": "compose.b-studio.yaml"
+          },
+          {
+            "content": "# jangseung이 만든 개발용 이미지. 소스는 compose에서 마운트하고, 의존성은 첫 기동 때 받는다(프록시 설정은 샌드박스가 넣는다)\nFROM eclipse-temurin:17-jdk\n\nWORKDIR /workspace\nENV GRADLE_USER_HOME=/gradle-home\n\nEXPOSE 8080\nCMD [\"sh\", \"-c\", \"cd /workspace && exec ./gradlew -p commerce bootRun --no-daemon --console=plain\"]\n",
+            "path": "commerce/Dockerfile.b-studio"
+          }
+        ]
+      },
+      "contentType": "application/json",
+      "method": "POST",
+      "path": "/api/projects/open",
+      "sent": "{\"path\":\"<root>/detect/wrapper-in-parent\"}",
+      "status": 200,
+      "step": "wrapper-in-parent"
+    },
+    {
+      "body": {
+        "detection": {
+          "defaultInfra": [],
+          "folder": "<root>/detect/module-outside",
+          "hasSpec": false,
+          "infra": [],
+          "name": "module-outside",
+          "services": [
+            {
+              "dependsOn": [],
+              "dockerfile": "# jangseung이 만든 개발용 이미지. 소스는 compose에서 마운트하고, 의존성은 첫 기동 때 받는다(프록시 설정은 샌드박스가 넣는다)\nFROM gradle:jdk17\n\nWORKDIR /workspace\nENV GRADLE_USER_HOME=/gradle-home\n\nEXPOSE 8080\nCMD [\"gradle\", \"bootRun\", \"--no-daemon\", \"--console=plain\"]\n",
+              "environment": {},
+              "includes": [
+                "media"
+              ],
+              "mockitoAgentInit": true,
+              "name": "commerce",
+              "notes": [
+                "게이트가 이 테스트를 test 단계에서 돌립니다. 너무 느리거나 외부 의존(Testcontainers 등)이 있으면 studio.yaml의 workflow.tests에서 좁히거나 지우세요",
+                "Mockito 같은 inline mock 라이브러리가 쓰는 JVM self-attach가 샌드박스의 공유 폴더 마운트에서는 항상 실패해(컨테이너 root가 만든 파일도 소유자가 호스트 uid로 보임), Gradle init 스크립트로 mockito-core를 -javaagent로 붙였습니다(GRADLE_USER_HOME/init.d). 사용자 프로젝트의 테스트 설정은 건드리지 않습니다",
+                "테스트 워커 JVM의 힙(512m)·메타스페이스(256m) 상한을 Gradle init 스크립트로 걸었습니다(GRADLE_USER_HOME/init.d). 기본값은 컨테이너 메모리 한도가 없을 때 VM 전체 메모리 기준으로 자동으로 잡혀, 개발 서버(bootRun)와 같은 컨테이너에서 돌면 메모리 한도를 넘어 컨테이너가 종료될 수 있었습니다. 이미 maxHeapSize를 정했으면 덮어쓰지 않고, 사용자 프로젝트의 테스트 설정은 건드리지 않습니다",
+                "이 폴더와 상위 폴더 어디에도 Gradle 래퍼가 없어 gradle:jdk17 이미지의 도구로 실행합니다. 이미지의 버전이 실제 쓰는 버전과 다르면 빌드가 달라질 수 있습니다",
+                "settings.gradle(.kts)의 include가 이 서비스 폴더 밖 media을(를) 가리켜 includes에 더했습니다. 같은 빌드·테스트에 포함되는 경로입니다(재시작·게이트 재확인 대상도 이 서비스와 같아집니다). 틀렸으면 studio.yaml에서 고치세요",
+                "첫 기동은 의존성을 받느라 몇 분 걸릴 수 있습니다"
+              ],
+              "path": "commerce",
+              "port": 8080,
+              "preview": "browser",
+              "ready": {
+                "path": "/actuator/health"
+              },
+              "template": "spring-boot",
+              "testCommand": {
+                "command": [
+                  "gradle",
+                  "test",
+                  "--no-daemon",
+                  "--console=plain",
+                  "--project-cache-dir",
+                  "/tmp/gradle-test-cache"
+                ],
+                "maxAttempts": 2
+              },
+              "testMemoryInit": true,
+              "volumes": {
+                "build": "build",
+                "gradle-home": "/gradle-home",
+                "gradle-project": ".gradle"
+              }
+            }
+          ],
+          "warnings": []
+        },
+        "files": [
+          {
+            "content": "# jangseung이 폴더를 보고 만든 설정. 이 파일과 compose.b-studio.yaml·Dockerfile.b-studio는 git 추적에서 빼 두었습니다.\n# 틀린 추측이 있으면 고쳐도 됩니다. 팀과 나누려면 .git/info/exclude에서 빼고 커밋하세요\nversion: 1\nname: module-outside\ncompose: compose.b-studio.yaml\n\nservices:\n  commerce:\n    source: managed\n    template: spring-boot\n    path: commerce\n    port: 8080\n    preview: browser\n    ready: { path: /actuator/health, timeoutSeconds: 900 }\n    includes: [media]\n    # 확인: 게이트가 이 테스트를 test 단계에서 돌립니다. 너무 느리거나 외부 의존(Testcontainers 등)이 있으면 studio.yaml의 workflow.tests에서 좁히거나 지우세요\n    # 확인: Mockito 같은 inline mock 라이브러리가 쓰는 JVM self-attach가 샌드박스의 공유 폴더 마운트에서는 항상 실패해(컨테이너 root가 만든 파일도 소유자가 호스트 uid로 보임), Gradle init 스크립트로 mockito-core를 -javaagent로 붙였습니다(GRADLE_USER_HOME/init.d). 사용자 프로젝트의 테스트 설정은 건드리지 않습니다\n    # 확인: 테스트 워커 JVM의 힙(512m)·메타스페이스(256m) 상한을 Gradle init 스크립트로 걸었습니다(GRADLE_USER_HOME/init.d). 기본값은 컨테이너 메모리 한도가 없을 때 VM 전체 메모리 기준으로 자동으로 잡혀, 개발 서버(bootRun)와 같은 컨테이너에서 돌면 메모리 한도를 넘어 컨테이너가 종료될 수 있었습니다. 이미 maxHeapSize를 정했으면 덮어쓰지 않고, 사용자 프로젝트의 테스트 설정은 건드리지 않습니다\n    # 확인: 이 폴더와 상위 폴더 어디에도 Gradle 래퍼가 없어 gradle:jdk17 이미지의 도구로 실행합니다. 이미지의 버전이 실제 쓰는 버전과 다르면 빌드가 달라질 수 있습니다\n    # 확인: settings.gradle(.kts)의 include가 이 서비스 폴더 밖 media을(를) 가리켜 includes에 더했습니다. 같은 빌드·테스트에 포함되는 경로입니다(재시작·게이트 재확인 대상도 이 서비스와 같아집니다). 틀렸으면 studio.yaml에서 고치세요\n    # 확인: 첫 기동은 의존성을 받느라 몇 분 걸릴 수 있습니다\n\nworkflow:\n  # 서비스 폴더에서 찾은 테스트 명령입니다(위 서비스의 \"확인:\" 메모 참고). 게이트가 test 단계에서 돌립니다\n  tests:\n    - { name: commerce-test, service: commerce, command: [\"gradle\",\"test\",\"--no-daemon\",\"--console=plain\",\"--project-cache-dir\",\"/tmp/gradle-test-cache\"], maxAttempts: 2 }\n",
+            "path": "studio.yaml"
+          },
+          {
+            "content": "# jangseung이 만든 개발용 compose. 샌드박스가 이 파일로 서비스를 띄운다\nservices:\n  commerce:\n    build: { context: ./commerce, dockerfile: Dockerfile.b-studio }\n    working_dir: /workspace/commerce\n    configs:\n      - source: b_studio_mockito_agent_init\n        target: /gradle-home/init.d/b-studio-mockito-agent.gradle\n      - source: b_studio_test_memory_init\n        target: /gradle-home/init.d/b-studio-test-memory.gradle\n    volumes:\n      - .:/workspace\n      - commerce-gradle-home:/gradle-home\n      - commerce-gradle-project:/workspace/commerce/.gradle\n      - commerce-build:/workspace/commerce/build\n\nvolumes:\n  commerce-gradle-home:\n  commerce-gradle-project:\n  commerce-build:\n\nconfigs:\n  b_studio_mockito_agent_init:\n    content: |\n      // jangseung이 넣은 설정. 샌드박스 컨테이너는 colima 공유 폴더(sshfs) 안에서 도는데,\n      // 공유 폴더 안 파일은 소유자가 호스트 uid로 보여 HotSpot의 Attach Listener가 cwd의 .attach_pid<pid> 트리거 파일을\n      // 무시하고(소유자가 안 맞음) /tmp로 넘어가지도 않는다 — Mockito inline mock maker가 쓰는 JVM self-attach가\n      // 항상 실패한다. Mockito 공식 권장대로 mockito-core를 -javaagent로 붙여 attach 자체를 건너뛴다.\n      // 사용자 프로젝트 파일은 건드리지 않는다 — Gradle이 GRADLE_USER_HOME/init.d에서 자동으로 읽는 스크립트다.\n      allprojects {\n        tasks.withType(Test).configureEach { t ->\n          t.doFirst {\n            if (t.allJvmArgs.any { it.startsWith('-javaagent:') && it.contains('mockito-core') }) return\n            def jar = t.classpath.files.find { it.name ==~ /mockito-core-.*\\.jar/ }\n            if (jar != null) {\n              t.jvmArgs([\"-javaagent:$${jar.absolutePath}\"])\n              logger.lifecycle(\"jangseung: added -javaagent:$${jar.name} to $${t.path} (JVM self-attach is blocked in the sandbox's shared-folder mount)\")\n            }\n          }\n        }\n      }\n\n  b_studio_test_memory_init:\n    content: |\n      // jangseung이 넣은 설정. 테스트 워커 JVM의 기본 힙·메타스페이스 크기는 JVM 에르고노믹스가\n      // \"보이는 메모리\"(이 컨테이너는 메모리 한도를 걸지 않아 colima VM 전체 메모리)를 기준으로 자동으로 잡는다.\n      // 같은 컨테이너에서 개발 서버(bootRun)가 이미 돌고 있으면 두 JVM의 메모리 합이 VM의 남은 메모리를 넘어\n      // 커널이 컨테이너를 통째로 종료시킨다. 사용자가 이미 정한 값은 덮어쓰지 않는다.\n      allprojects {\n        tasks.withType(Test).configureEach { t ->\n          if (!t.maxHeapSize) t.maxHeapSize = '512m'\n          if (!t.jvmArgs.any { it.startsWith('-XX:MaxMetaspaceSize') }) t.jvmArgs(['-XX:MaxMetaspaceSize=256m'])\n        }\n      }\n\n",
+            "path": "compose.b-studio.yaml"
+          },
+          {
+            "content": "# jangseung이 만든 개발용 이미지. 소스는 compose에서 마운트하고, 의존성은 첫 기동 때 받는다(프록시 설정은 샌드박스가 넣는다)\nFROM gradle:jdk17\n\nWORKDIR /workspace\nENV GRADLE_USER_HOME=/gradle-home\n\nEXPOSE 8080\nCMD [\"gradle\", \"bootRun\", \"--no-daemon\", \"--console=plain\"]\n",
+            "path": "commerce/Dockerfile.b-studio"
+          }
+        ]
+      },
+      "contentType": "application/json",
+      "method": "POST",
+      "path": "/api/projects/open",
+      "sent": "{\"path\":\"<root>/detect/module-outside\"}",
+      "status": 200,
+      "step": "module-outside"
+    },
+    {
+      "body": {
+        "detection": {
+          "defaultInfra": [],
+          "folder": "<root>/detect/maven-modules",
+          "hasSpec": false,
+          "infra": [],
+          "name": "maven-modules",
+          "services": [
+            {
+              "dependsOn": [],
+              "dockerfile": "# jangseung이 만든 개발용 이미지. 소스는 compose에서 마운트하고, 의존성은 첫 기동 때 받는다(프록시 설정은 샌드박스가 넣는다)\nFROM maven:3-eclipse-temurin-21\n\nWORKDIR /workspace\nEXPOSE 8080\nCMD [\"mvn\", \"-q\", \"spring-boot:run\"]\n",
+              "environment": {},
+              "includes": [
+                "media"
+              ],
+              "name": "commerce",
+              "notes": [
+                "상태 확인 경로를 몰라 \"/\"가 404를 돌려주면 준비된 것으로 봅니다. actuator를 넣거나 studio.yaml의 ready를 고치세요",
+                "게이트가 이 테스트를 test 단계에서 돌립니다. 너무 느리거나 외부 의존(Testcontainers 등)이 있으면 studio.yaml의 workflow.tests에서 좁히거나 지우세요",
+                "이 폴더와 상위 폴더 어디에도 Maven 래퍼가 없어 maven:3-eclipse-temurin-21 이미지의 도구로 실행합니다. 이미지의 버전이 실제 쓰는 버전과 다르면 빌드가 달라질 수 있습니다",
+                "pom.xml의 <modules>가 이 서비스 폴더 밖 media을(를) 가리켜 includes에 더했습니다. 같은 빌드·테스트에 포함되는 경로입니다(재시작·게이트 재확인 대상도 이 서비스와 같아집니다). 틀렸으면 studio.yaml에서 고치세요",
+                "첫 기동은 의존성을 받느라 몇 분 걸릴 수 있습니다"
+              ],
+              "path": "commerce",
+              "port": 8080,
+              "preview": "browser",
+              "ready": {
+                "expectStatus": 404,
+                "path": "/"
+              },
+              "template": "spring-boot",
+              "testCommand": {
+                "command": [
+                  "mvn",
+                  "test"
+                ]
+              },
+              "volumes": {
+                "maven-home": "/root/.m2",
+                "target": "target"
+              }
+            }
+          ],
+          "warnings": []
+        },
+        "files": [
+          {
+            "content": "# jangseung이 폴더를 보고 만든 설정. 이 파일과 compose.b-studio.yaml·Dockerfile.b-studio는 git 추적에서 빼 두었습니다.\n# 틀린 추측이 있으면 고쳐도 됩니다. 팀과 나누려면 .git/info/exclude에서 빼고 커밋하세요\nversion: 1\nname: maven-modules\ncompose: compose.b-studio.yaml\n\nservices:\n  commerce:\n    source: managed\n    template: spring-boot\n    path: commerce\n    port: 8080\n    preview: browser\n    ready: { path: /, expectStatus: 404, timeoutSeconds: 900 }\n    includes: [media]\n    # 확인: 상태 확인 경로를 몰라 \"/\"가 404를 돌려주면 준비된 것으로 봅니다. actuator를 넣거나 studio.yaml의 ready를 고치세요\n    # 확인: 게이트가 이 테스트를 test 단계에서 돌립니다. 너무 느리거나 외부 의존(Testcontainers 등)이 있으면 studio.yaml의 workflow.tests에서 좁히거나 지우세요\n    # 확인: 이 폴더와 상위 폴더 어디에도 Maven 래퍼가 없어 maven:3-eclipse-temurin-21 이미지의 도구로 실행합니다. 이미지의 버전이 실제 쓰는 버전과 다르면 빌드가 달라질 수 있습니다\n    # 확인: pom.xml의 <modules>가 이 서비스 폴더 밖 media을(를) 가리켜 includes에 더했습니다. 같은 빌드·테스트에 포함되는 경로입니다(재시작·게이트 재확인 대상도 이 서비스와 같아집니다). 틀렸으면 studio.yaml에서 고치세요\n    # 확인: 첫 기동은 의존성을 받느라 몇 분 걸릴 수 있습니다\n\nworkflow:\n  # 서비스 폴더에서 찾은 테스트 명령입니다(위 서비스의 \"확인:\" 메모 참고). 게이트가 test 단계에서 돌립니다\n  tests:\n    - { name: commerce-test, service: commerce, command: [\"mvn\",\"test\"] }\n",
+            "path": "studio.yaml"
+          },
+          {
+            "content": "# jangseung이 만든 개발용 compose. 샌드박스가 이 파일로 서비스를 띄운다\nservices:\n  commerce:\n    build: { context: ./commerce, dockerfile: Dockerfile.b-studio }\n    working_dir: /workspace/commerce\n    volumes:\n      - .:/workspace\n      - commerce-maven-home:/root/.m2\n      - commerce-target:/workspace/commerce/target\n\nvolumes:\n  commerce-maven-home:\n  commerce-target:\n",
+            "path": "compose.b-studio.yaml"
+          },
+          {
+            "content": "# jangseung이 만든 개발용 이미지. 소스는 compose에서 마운트하고, 의존성은 첫 기동 때 받는다(프록시 설정은 샌드박스가 넣는다)\nFROM maven:3-eclipse-temurin-21\n\nWORKDIR /workspace\nEXPOSE 8080\nCMD [\"mvn\", \"-q\", \"spring-boot:run\"]\n",
+            "path": "commerce/Dockerfile.b-studio"
+          }
+        ]
+      },
+      "contentType": "application/json",
+      "method": "POST",
+      "path": "/api/projects/open",
+      "sent": "{\"path\":\"<root>/detect/maven-modules\"}",
+      "status": 200,
+      "step": "maven-modules"
+    },
+    {
+      "body": {
+        "detection": {
+          "defaultInfra": [],
+          "folder": "<root>/detect/fastapi-testcontainers",
+          "hasSpec": false,
+          "infra": [],
+          "name": "fastapi-testcontainers",
+          "services": [
+            {
+              "contract": "/openapi.json",
+              "dependsOn": [],
+              "dockerfile": "# jangseung이 만든 개발용 이미지. 소스는 compose에서 마운트하고 의존성은 컨테이너 안에서 설치한다\nFROM python:3.12-slim\n\nWORKDIR /workspace\nENV PYTHONDONTWRITEBYTECODE=1 PIP_DISABLE_PIP_VERSION_CHECK=1\n\nEXPOSE 8000\nCMD [\"sh\", \"-c\", \"pip install --no-cache-dir uv && uv pip install --system -r pyproject.toml && exec uvicorn main:app --reload --host 0.0.0.0 --port 8000\"]\n",
+              "environment": {},
+              "name": "api",
+              "notes": [
+                "게이트가 이 테스트를 test 단계에서 돌립니다. 너무 느리거나 외부 의존(Testcontainers 등)이 있으면 studio.yaml의 workflow.tests에서 좁히거나 지우세요",
+                "Testcontainers 의존성을 찾았습니다. 테스트가 도커를 더 띄우려 하면(도커-인-도커) 샌드박스 안에서는 도커 소켓이 없어 실패할 수 있습니다 — 그러면 workflow.tests에서 이 테스트를 빼세요"
+              ],
+              "path": ".",
+              "port": 8000,
+              "preview": "openapi",
+              "ready": {
+                "path": "/openapi.json"
+              },
+              "template": "fastapi",
+              "testCommand": {
+                "command": [
+                  "pytest"
+                ]
+              },
+              "volumes": {}
+            }
+          ],
+          "warnings": []
+        },
+        "files": [
+          {
+            "content": "# jangseung이 폴더를 보고 만든 설정. 이 파일과 compose.b-studio.yaml·Dockerfile.b-studio는 git 추적에서 빼 두었습니다.\n# 틀린 추측이 있으면 고쳐도 됩니다. 팀과 나누려면 .git/info/exclude에서 빼고 커밋하세요\nversion: 1\nname: fastapi-testcontainers\ncompose: compose.b-studio.yaml\n\nservices:\n  api:\n    source: managed\n    template: fastapi\n    path: .\n    port: 8000\n    preview: openapi\n    ready: { path: /openapi.json, timeoutSeconds: 300 }\n    contract: { extract: /openapi.json }\n    # 확인: 게이트가 이 테스트를 test 단계에서 돌립니다. 너무 느리거나 외부 의존(Testcontainers 등)이 있으면 studio.yaml의 workflow.tests에서 좁히거나 지우세요\n    # 확인: Testcontainers 의존성을 찾았습니다. 테스트가 도커를 더 띄우려 하면(도커-인-도커) 샌드박스 안에서는 도커 소켓이 없어 실패할 수 있습니다 — 그러면 workflow.tests에서 이 테스트를 빼세요\n\nworkflow:\n  # 서비스 폴더에서 찾은 테스트 명령입니다(위 서비스의 \"확인:\" 메모 참고). 게이트가 test 단계에서 돌립니다\n  tests:\n    - { name: api-test, service: api, command: [\"pytest\"] }\n",
+            "path": "studio.yaml"
+          },
+          {
+            "content": "# jangseung이 만든 개발용 compose. 샌드박스가 이 파일로 서비스를 띄운다\nservices:\n  api:\n    build: { context: ., dockerfile: Dockerfile.b-studio }\n    working_dir: /workspace\n    volumes:\n      - .:/workspace\n",
+            "path": "compose.b-studio.yaml"
+          },
+          {
+            "content": "# jangseung이 만든 개발용 이미지. 소스는 compose에서 마운트하고 의존성은 컨테이너 안에서 설치한다\nFROM python:3.12-slim\n\nWORKDIR /workspace\nENV PYTHONDONTWRITEBYTECODE=1 PIP_DISABLE_PIP_VERSION_CHECK=1\n\nEXPOSE 8000\nCMD [\"sh\", \"-c\", \"pip install --no-cache-dir uv && uv pip install --system -r pyproject.toml && exec uvicorn main:app --reload --host 0.0.0.0 --port 8000\"]\n",
+            "path": "Dockerfile.b-studio"
+          }
+        ]
+      },
+      "contentType": "application/json",
+      "method": "POST",
+      "path": "/api/projects/open",
+      "sent": "{\"path\":\"<root>/detect/fastapi-testcontainers\"}",
+      "status": 200,
+      "step": "fastapi-testcontainers"
+    },
+    {
+      "body": {
+        "detection": {
+          "defaultInfra": [],
+          "folder": "<root>/detect/nested-apps",
+          "hasSpec": false,
+          "infra": [],
+          "name": "nested-apps",
+          "services": [
+            {
+              "dependsOn": [],
+              "dockerfile": "# jangseung이 만든 개발용 이미지. 소스는 compose에서 마운트하고, 의존성은 첫 기동 때 받는다(프록시 설정은 샌드박스가 넣는다)\nFROM eclipse-temurin:17-jdk\n\nWORKDIR /workspace\nENV GRADLE_USER_HOME=/gradle-home\n\nEXPOSE 8080\nCMD [\"sh\", \"-c\", \"cd /workspace && exec ./gradlew -p commerce bootRun --no-daemon --console=plain\"]\n",
+              "environment": {},
+              "mockitoAgentInit": true,
+              "name": "commerce",
+              "notes": [
+                "게이트가 이 테스트를 test 단계에서 돌립니다. 너무 느리거나 외부 의존(Testcontainers 등)이 있으면 studio.yaml의 workflow.tests에서 좁히거나 지우세요",
+                "Mockito 같은 inline mock 라이브러리가 쓰는 JVM self-attach가 샌드박스의 공유 폴더 마운트에서는 항상 실패해(컨테이너 root가 만든 파일도 소유자가 호스트 uid로 보임), Gradle init 스크립트로 mockito-core를 -javaagent로 붙였습니다(GRADLE_USER_HOME/init.d). 사용자 프로젝트의 테스트 설정은 건드리지 않습니다",
+                "테스트 워커 JVM의 힙(512m)·메타스페이스(256m) 상한을 Gradle init 스크립트로 걸었습니다(GRADLE_USER_HOME/init.d). 기본값은 컨테이너 메모리 한도가 없을 때 VM 전체 메모리 기준으로 자동으로 잡혀, 개발 서버(bootRun)와 같은 컨테이너에서 돌면 메모리 한도를 넘어 컨테이너가 종료될 수 있었습니다. 이미 maxHeapSize를 정했으면 덮어쓰지 않고, 사용자 프로젝트의 테스트 설정은 건드리지 않습니다",
+                "Gradle 래퍼가 이 폴더에 없어 저장소 루트의 래퍼로 실행합니다: ./gradlew -p commerce bootRun",
+                "첫 기동은 의존성을 받느라 몇 분 걸릴 수 있습니다"
+              ],
+              "path": "commerce",
+              "port": 8080,
+              "preview": "browser",
+              "ready": {
+                "path": "/actuator/health"
+              },
+              "template": "spring-boot",
+              "testCommand": {
+                "command": [
+                  "sh",
+                  "-c",
+                  "cd /workspace && ./gradlew -p commerce test --no-daemon --console=plain --project-cache-dir /tmp/gradle-test-cache"
+                ],
+                "maxAttempts": 2
+              },
+              "testMemoryInit": true,
+              "volumes": {
+                "build": "build",
+                "gradle-home": "/gradle-home",
+                "gradle-project": ".gradle"
+              }
+            },
+            {
+              "dependsOn": [],
+              "dockerfile": "# jangseung이 만든 개발용 이미지. 소스는 compose에서 마운트하고 의존성은 컨테이너 안에서 설치한다\nFROM node:22-bookworm-slim\n\nRUN corepack enable\nWORKDIR /workspace\nENV NEXT_TELEMETRY_DISABLED=1 \\\n    COREPACK_ENABLE_DOWNLOAD_PROMPT=0 \\\n    npm_config_update_notifier=false \\\n    npm_config_store_dir=/cache/pnpm\n\nEXPOSE 3000\nCMD [\"sh\", \"-c\", \"npm ci && exec npx next dev --hostname 0.0.0.0 --port 3000\"]\n",
+              "environment": {},
+              "name": "web",
+              "notes": [
+                "apps/ 폴더 아래에서 찾았습니다"
+              ],
+              "path": "apps/web",
+              "port": 3000,
+              "preview": "browser",
+              "ready": {
+                "path": "/"
+              },
+              "template": "nextjs",
+              "volumes": {
+                "next": ".next",
+                "node-modules": "node_modules"
+              }
+            },
+            {
+              "defaultSelected": false,
+              "dependsOn": [],
+              "dockerfile": "# jangseung이 만든 개발용 이미지. 소스는 compose에서 마운트하고, 의존성은 첫 기동 때 받는다(프록시 설정은 샌드박스가 넣는다)\nFROM eclipse-temurin:17-jdk\n\nWORKDIR /workspace\nENV GRADLE_USER_HOME=/gradle-home\n\nEXPOSE 8080\nCMD [\"sh\", \"-c\", \"cd /workspace && exec ./gradlew -p commerce/consumer-app bootRun --no-daemon --console=plain\"]\n",
+              "environment": {},
+              "mockitoAgentInit": true,
+              "name": "consumer-app",
+              "notes": [
+                "commerce 서비스 하위의 별도 빌드로 보여 기본으로는 띄우지 않습니다. 필요하면 서비스 선택에서 켜세요",
+                "테스트 명령도 찾았지만, 기본으로 띄우지 않는 서비스라 workflow.tests에는 넣지 않았습니다. 서비스 선택에서 켠 뒤 studio.yaml에 직접 추가하세요",
+                "게이트가 이 테스트를 test 단계에서 돌립니다. 너무 느리거나 외부 의존(Testcontainers 등)이 있으면 studio.yaml의 workflow.tests에서 좁히거나 지우세요",
+                "Mockito 같은 inline mock 라이브러리가 쓰는 JVM self-attach가 샌드박스의 공유 폴더 마운트에서는 항상 실패해(컨테이너 root가 만든 파일도 소유자가 호스트 uid로 보임), Gradle init 스크립트로 mockito-core를 -javaagent로 붙였습니다(GRADLE_USER_HOME/init.d). 사용자 프로젝트의 테스트 설정은 건드리지 않습니다",
+                "테스트 워커 JVM의 힙(512m)·메타스페이스(256m) 상한을 Gradle init 스크립트로 걸었습니다(GRADLE_USER_HOME/init.d). 기본값은 컨테이너 메모리 한도가 없을 때 VM 전체 메모리 기준으로 자동으로 잡혀, 개발 서버(bootRun)와 같은 컨테이너에서 돌면 메모리 한도를 넘어 컨테이너가 종료될 수 있었습니다. 이미 maxHeapSize를 정했으면 덮어쓰지 않고, 사용자 프로젝트의 테스트 설정은 건드리지 않습니다",
+                "Gradle 래퍼가 이 폴더에 없어 저장소 루트의 래퍼로 실행합니다: ./gradlew -p commerce/consumer-app bootRun",
+                "첫 기동은 의존성을 받느라 몇 분 걸릴 수 있습니다"
+              ],
+              "path": "commerce/consumer-app",
+              "port": 8080,
+              "preview": "browser",
+              "ready": {
+                "path": "/actuator/health"
+              },
+              "template": "spring-boot",
+              "testCommand": {
+                "command": [
+                  "sh",
+                  "-c",
+                  "cd /workspace && ./gradlew -p commerce/consumer-app test --no-daemon --console=plain --project-cache-dir /tmp/gradle-test-cache"
+                ],
+                "maxAttempts": 2
+              },
+              "testMemoryInit": true,
+              "volumes": {
+                "build": "build",
+                "gradle-home": "/gradle-home",
+                "gradle-project": ".gradle"
+              }
+            }
+          ],
+          "warnings": []
+        },
+        "files": [
+          {
+            "content": "# jangseung이 폴더를 보고 만든 설정. 이 파일과 compose.b-studio.yaml·Dockerfile.b-studio는 git 추적에서 빼 두었습니다.\n# 틀린 추측이 있으면 고쳐도 됩니다. 팀과 나누려면 .git/info/exclude에서 빼고 커밋하세요\nversion: 1\nname: nested-apps\ncompose: compose.b-studio.yaml\n\nservices:\n  commerce:\n    source: managed\n    template: spring-boot\n    path: commerce\n    port: 8080\n    preview: browser\n    ready: { path: /actuator/health, timeoutSeconds: 900 }\n    # 확인: 게이트가 이 테스트를 test 단계에서 돌립니다. 너무 느리거나 외부 의존(Testcontainers 등)이 있으면 studio.yaml의 workflow.tests에서 좁히거나 지우세요\n    # 확인: Mockito 같은 inline mock 라이브러리가 쓰는 JVM self-attach가 샌드박스의 공유 폴더 마운트에서는 항상 실패해(컨테이너 root가 만든 파일도 소유자가 호스트 uid로 보임), Gradle init 스크립트로 mockito-core를 -javaagent로 붙였습니다(GRADLE_USER_HOME/init.d). 사용자 프로젝트의 테스트 설정은 건드리지 않습니다\n    # 확인: 테스트 워커 JVM의 힙(512m)·메타스페이스(256m) 상한을 Gradle init 스크립트로 걸었습니다(GRADLE_USER_HOME/init.d). 기본값은 컨테이너 메모리 한도가 없을 때 VM 전체 메모리 기준으로 자동으로 잡혀, 개발 서버(bootRun)와 같은 컨테이너에서 돌면 메모리 한도를 넘어 컨테이너가 종료될 수 있었습니다. 이미 maxHeapSize를 정했으면 덮어쓰지 않고, 사용자 프로젝트의 테스트 설정은 건드리지 않습니다\n    # 확인: Gradle 래퍼가 이 폴더에 없어 저장소 루트의 래퍼로 실행합니다: ./gradlew -p commerce bootRun\n    # 확인: 첫 기동은 의존성을 받느라 몇 분 걸릴 수 있습니다\n  web:\n    source: managed\n    template: nextjs\n    path: apps/web\n    port: 3000\n    preview: browser\n    ready: { path: /, timeoutSeconds: 300 }\n    # 확인: apps/ 폴더 아래에서 찾았습니다\n  consumer-app:\n    source: managed\n    template: spring-boot\n    path: commerce/consumer-app\n    port: 8080\n    preview: browser\n    ready: { path: /actuator/health, timeoutSeconds: 900 }\n    # 확인: commerce 서비스 하위의 별도 빌드로 보여 기본으로는 띄우지 않습니다. 필요하면 서비스 선택에서 켜세요\n    # 확인: 테스트 명령도 찾았지만, 기본으로 띄우지 않는 서비스라 workflow.tests에는 넣지 않았습니다. 서비스 선택에서 켠 뒤 studio.yaml에 직접 추가하세요\n    # 확인: 게이트가 이 테스트를 test 단계에서 돌립니다. 너무 느리거나 외부 의존(Testcontainers 등)이 있으면 studio.yaml의 workflow.tests에서 좁히거나 지우세요\n    # 확인: Mockito 같은 inline mock 라이브러리가 쓰는 JVM self-attach가 샌드박스의 공유 폴더 마운트에서는 항상 실패해(컨테이너 root가 만든 파일도 소유자가 호스트 uid로 보임), Gradle init 스크립트로 mockito-core를 -javaagent로 붙였습니다(GRADLE_USER_HOME/init.d). 사용자 프로젝트의 테스트 설정은 건드리지 않습니다\n    # 확인: 테스트 워커 JVM의 힙(512m)·메타스페이스(256m) 상한을 Gradle init 스크립트로 걸었습니다(GRADLE_USER_HOME/init.d). 기본값은 컨테이너 메모리 한도가 없을 때 VM 전체 메모리 기준으로 자동으로 잡혀, 개발 서버(bootRun)와 같은 컨테이너에서 돌면 메모리 한도를 넘어 컨테이너가 종료될 수 있었습니다. 이미 maxHeapSize를 정했으면 덮어쓰지 않고, 사용자 프로젝트의 테스트 설정은 건드리지 않습니다\n    # 확인: Gradle 래퍼가 이 폴더에 없어 저장소 루트의 래퍼로 실행합니다: ./gradlew -p commerce/consumer-app bootRun\n    # 확인: 첫 기동은 의존성을 받느라 몇 분 걸릴 수 있습니다\n\nworkflow:\n  # 서비스 폴더에서 찾은 테스트 명령입니다(위 서비스의 \"확인:\" 메모 참고). 게이트가 test 단계에서 돌립니다\n  tests:\n    - { name: commerce-test, service: commerce, command: [\"sh\",\"-c\",\"cd /workspace && ./gradlew -p commerce test --no-daemon --console=plain --project-cache-dir /tmp/gradle-test-cache\"], maxAttempts: 2 }\n",
+            "path": "studio.yaml"
+          },
+          {
+            "content": "# jangseung이 만든 개발용 compose. 샌드박스가 이 파일로 서비스를 띄운다\nservices:\n  commerce:\n    build: { context: ./commerce, dockerfile: Dockerfile.b-studio }\n    working_dir: /workspace/commerce\n    configs:\n      - source: b_studio_mockito_agent_init\n        target: /gradle-home/init.d/b-studio-mockito-agent.gradle\n      - source: b_studio_test_memory_init\n        target: /gradle-home/init.d/b-studio-test-memory.gradle\n    volumes:\n      - .:/workspace\n      - commerce-gradle-home:/gradle-home\n      - commerce-gradle-project:/workspace/commerce/.gradle\n      - commerce-build:/workspace/commerce/build\n  web:\n    build: { context: ./apps/web, dockerfile: Dockerfile.b-studio }\n    working_dir: /workspace/apps/web\n    volumes:\n      - .:/workspace\n      - web-node-modules:/workspace/apps/web/node_modules\n      - web-next:/workspace/apps/web/.next\n  consumer-app:\n    build: { context: ./commerce/consumer-app, dockerfile: Dockerfile.b-studio }\n    working_dir: /workspace/commerce/consumer-app\n    configs:\n      - source: b_studio_mockito_agent_init\n        target: /gradle-home/init.d/b-studio-mockito-agent.gradle\n      - source: b_studio_test_memory_init\n        target: /gradle-home/init.d/b-studio-test-memory.gradle\n    volumes:\n      - .:/workspace\n      - consumer-app-gradle-home:/gradle-home\n      - consumer-app-gradle-project:/workspace/commerce/consumer-app/.gradle\n      - consumer-app-build:/workspace/commerce/consumer-app/build\n\nvolumes:\n  commerce-gradle-home:\n  commerce-gradle-project:\n  commerce-build:\n  web-node-modules:\n  web-next:\n  consumer-app-gradle-home:\n  consumer-app-gradle-project:\n  consumer-app-build:\n\nconfigs:\n  b_studio_mockito_agent_init:\n    content: |\n      // jangseung이 넣은 설정. 샌드박스 컨테이너는 colima 공유 폴더(sshfs) 안에서 도는데,\n      // 공유 폴더 안 파일은 소유자가 호스트 uid로 보여 HotSpot의 Attach Listener가 cwd의 .attach_pid<pid> 트리거 파일을\n      // 무시하고(소유자가 안 맞음) /tmp로 넘어가지도 않는다 — Mockito inline mock maker가 쓰는 JVM self-attach가\n      // 항상 실패한다. Mockito 공식 권장대로 mockito-core를 -javaagent로 붙여 attach 자체를 건너뛴다.\n      // 사용자 프로젝트 파일은 건드리지 않는다 — Gradle이 GRADLE_USER_HOME/init.d에서 자동으로 읽는 스크립트다.\n      allprojects {\n        tasks.withType(Test).configureEach { t ->\n          t.doFirst {\n            if (t.allJvmArgs.any { it.startsWith('-javaagent:') && it.contains('mockito-core') }) return\n            def jar = t.classpath.files.find { it.name ==~ /mockito-core-.*\\.jar/ }\n            if (jar != null) {\n              t.jvmArgs([\"-javaagent:$${jar.absolutePath}\"])\n              logger.lifecycle(\"jangseung: added -javaagent:$${jar.name} to $${t.path} (JVM self-attach is blocked in the sandbox's shared-folder mount)\")\n            }\n          }\n        }\n      }\n\n  b_studio_test_memory_init:\n    content: |\n      // jangseung이 넣은 설정. 테스트 워커 JVM의 기본 힙·메타스페이스 크기는 JVM 에르고노믹스가\n      // \"보이는 메모리\"(이 컨테이너는 메모리 한도를 걸지 않아 colima VM 전체 메모리)를 기준으로 자동으로 잡는다.\n      // 같은 컨테이너에서 개발 서버(bootRun)가 이미 돌고 있으면 두 JVM의 메모리 합이 VM의 남은 메모리를 넘어\n      // 커널이 컨테이너를 통째로 종료시킨다. 사용자가 이미 정한 값은 덮어쓰지 않는다.\n      allprojects {\n        tasks.withType(Test).configureEach { t ->\n          if (!t.maxHeapSize) t.maxHeapSize = '512m'\n          if (!t.jvmArgs.any { it.startsWith('-XX:MaxMetaspaceSize') }) t.jvmArgs(['-XX:MaxMetaspaceSize=256m'])\n        }\n      }\n\n",
+            "path": "compose.b-studio.yaml"
+          },
+          {
+            "content": "# jangseung이 만든 개발용 이미지. 소스는 compose에서 마운트하고, 의존성은 첫 기동 때 받는다(프록시 설정은 샌드박스가 넣는다)\nFROM eclipse-temurin:17-jdk\n\nWORKDIR /workspace\nENV GRADLE_USER_HOME=/gradle-home\n\nEXPOSE 8080\nCMD [\"sh\", \"-c\", \"cd /workspace && exec ./gradlew -p commerce bootRun --no-daemon --console=plain\"]\n",
+            "path": "commerce/Dockerfile.b-studio"
+          },
+          {
+            "content": "# jangseung이 만든 개발용 이미지. 소스는 compose에서 마운트하고 의존성은 컨테이너 안에서 설치한다\nFROM node:22-bookworm-slim\n\nRUN corepack enable\nWORKDIR /workspace\nENV NEXT_TELEMETRY_DISABLED=1 \\\n    COREPACK_ENABLE_DOWNLOAD_PROMPT=0 \\\n    npm_config_update_notifier=false \\\n    npm_config_store_dir=/cache/pnpm\n\nEXPOSE 3000\nCMD [\"sh\", \"-c\", \"npm ci && exec npx next dev --hostname 0.0.0.0 --port 3000\"]\n",
+            "path": "apps/web/Dockerfile.b-studio"
+          },
+          {
+            "content": "# jangseung이 만든 개발용 이미지. 소스는 compose에서 마운트하고, 의존성은 첫 기동 때 받는다(프록시 설정은 샌드박스가 넣는다)\nFROM eclipse-temurin:17-jdk\n\nWORKDIR /workspace\nENV GRADLE_USER_HOME=/gradle-home\n\nEXPOSE 8080\nCMD [\"sh\", \"-c\", \"cd /workspace && exec ./gradlew -p commerce/consumer-app bootRun --no-daemon --console=plain\"]\n",
+            "path": "commerce/consumer-app/Dockerfile.b-studio"
+          }
+        ]
+      },
+      "contentType": "application/json",
+      "method": "POST",
+      "path": "/api/projects/open",
+      "sent": "{\"path\":\"<root>/detect/nested-apps\"}",
+      "status": 200,
+      "step": "nested-apps"
+    },
+    {
+      "body": {
+        "detection": {
+          "defaultInfra": [],
+          "folder": "<root>/detect/too-many",
+          "hasSpec": false,
+          "infra": [],
+          "name": "too-many",
+          "services": [
+            {
+              "dependsOn": [],
+              "dockerfile": "# jangseung이 만든 개발용 이미지. 소스는 compose에서 마운트하고, 의존성은 첫 기동 때 받는다(프록시 설정은 샌드박스가 넣는다)\nFROM eclipse-temurin:17-jdk\n\nWORKDIR /workspace\nENV GRADLE_USER_HOME=/gradle-home\n\nEXPOSE 8080\nCMD [\"./gradlew\", \"bootRun\", \"--no-daemon\", \"--console=plain\"]\n",
+              "environment": {},
+              "mockitoAgentInit": true,
+              "name": "commerce",
+              "notes": [
+                "게이트가 이 테스트를 test 단계에서 돌립니다. 너무 느리거나 외부 의존(Testcontainers 등)이 있으면 studio.yaml의 workflow.tests에서 좁히거나 지우세요",
+                "Mockito 같은 inline mock 라이브러리가 쓰는 JVM self-attach가 샌드박스의 공유 폴더 마운트에서는 항상 실패해(컨테이너 root가 만든 파일도 소유자가 호스트 uid로 보임), Gradle init 스크립트로 mockito-core를 -javaagent로 붙였습니다(GRADLE_USER_HOME/init.d). 사용자 프로젝트의 테스트 설정은 건드리지 않습니다",
+                "테스트 워커 JVM의 힙(512m)·메타스페이스(256m) 상한을 Gradle init 스크립트로 걸었습니다(GRADLE_USER_HOME/init.d). 기본값은 컨테이너 메모리 한도가 없을 때 VM 전체 메모리 기준으로 자동으로 잡혀, 개발 서버(bootRun)와 같은 컨테이너에서 돌면 메모리 한도를 넘어 컨테이너가 종료될 수 있었습니다. 이미 maxHeapSize를 정했으면 덮어쓰지 않고, 사용자 프로젝트의 테스트 설정은 건드리지 않습니다",
+                "첫 기동은 의존성을 받느라 몇 분 걸릴 수 있습니다"
+              ],
+              "path": "commerce",
+              "port": 8080,
+              "preview": "browser",
+              "ready": {
+                "path": "/actuator/health"
+              },
+              "template": "spring-boot",
+              "testCommand": {
+                "command": [
+                  "./gradlew",
+                  "test",
+                  "--no-daemon",
+                  "--console=plain",
+                  "--project-cache-dir",
+                  "/tmp/gradle-test-cache"
+                ],
+                "maxAttempts": 2
+              },
+              "testMemoryInit": true,
+              "volumes": {
+                "build": "build",
+                "gradle-home": "/gradle-home",
+                "gradle-project": ".gradle"
+              }
+            },
+            {
+              "dependsOn": [],
+              "dockerfile": "# jangseung이 만든 개발용 이미지. 소스는 compose에서 마운트하고 의존성은 컨테이너 안에서 설치한다\nFROM node:22-bookworm-slim\n\nRUN corepack enable\nWORKDIR /workspace\nENV NEXT_TELEMETRY_DISABLED=1 \\\n    COREPACK_ENABLE_DOWNLOAD_PROMPT=0 \\\n    npm_config_update_notifier=false \\\n    npm_config_store_dir=/cache/pnpm\n\nEXPOSE 3000\nCMD [\"sh\", \"-c\", \"npm ci && exec npx next dev --hostname 0.0.0.0 --port 3000\"]\n",
+              "environment": {},
+              "name": "svc1",
+              "notes": [
+                "apps/ 폴더 아래에서 찾았습니다"
+              ],
+              "path": "apps/svc1",
+              "port": 3000,
+              "preview": "browser",
+              "ready": {
+                "path": "/"
+              },
+              "template": "nextjs",
+              "volumes": {
+                "next": ".next",
+                "node-modules": "node_modules"
+              }
+            },
+            {
+              "dependsOn": [],
+              "dockerfile": "# jangseung이 만든 개발용 이미지. 소스는 compose에서 마운트하고 의존성은 컨테이너 안에서 설치한다\nFROM node:22-bookworm-slim\n\nRUN corepack enable\nWORKDIR /workspace\nENV NEXT_TELEMETRY_DISABLED=1 \\\n    COREPACK_ENABLE_DOWNLOAD_PROMPT=0 \\\n    npm_config_update_notifier=false \\\n    npm_config_store_dir=/cache/pnpm\n\nEXPOSE 3000\nCMD [\"sh\", \"-c\", \"npm ci && exec npx next dev --hostname 0.0.0.0 --port 3000\"]\n",
+              "environment": {},
+              "name": "svc2",
+              "notes": [
+                "apps/ 폴더 아래에서 찾았습니다"
+              ],
+              "path": "apps/svc2",
+              "port": 3000,
+              "preview": "browser",
+              "ready": {
+                "path": "/"
+              },
+              "template": "nextjs",
+              "volumes": {
+                "next": ".next",
+                "node-modules": "node_modules"
+              }
+            },
+            {
+              "dependsOn": [],
+              "dockerfile": "# jangseung이 만든 개발용 이미지. 소스는 compose에서 마운트하고 의존성은 컨테이너 안에서 설치한다\nFROM node:22-bookworm-slim\n\nRUN corepack enable\nWORKDIR /workspace\nENV NEXT_TELEMETRY_DISABLED=1 \\\n    COREPACK_ENABLE_DOWNLOAD_PROMPT=0 \\\n    npm_config_update_notifier=false \\\n    npm_config_store_dir=/cache/pnpm\n\nEXPOSE 3000\nCMD [\"sh\", \"-c\", \"npm ci && exec npx next dev --hostname 0.0.0.0 --port 3000\"]\n",
+              "environment": {},
+              "name": "svc3",
+              "notes": [
+                "apps/ 폴더 아래에서 찾았습니다"
+              ],
+              "path": "apps/svc3",
+              "port": 3000,
+              "preview": "browser",
+              "ready": {
+                "path": "/"
+              },
+              "template": "nextjs",
+              "volumes": {
+                "next": ".next",
+                "node-modules": "node_modules"
+              }
+            },
+            {
+              "dependsOn": [],
+              "dockerfile": "# jangseung이 만든 개발용 이미지. 소스는 compose에서 마운트하고 의존성은 컨테이너 안에서 설치한다\nFROM node:22-bookworm-slim\n\nRUN corepack enable\nWORKDIR /workspace\nENV NEXT_TELEMETRY_DISABLED=1 \\\n    COREPACK_ENABLE_DOWNLOAD_PROMPT=0 \\\n    npm_config_update_notifier=false \\\n    npm_config_store_dir=/cache/pnpm\n\nEXPOSE 3000\nCMD [\"sh\", \"-c\", \"npm ci && exec npx next dev --hostname 0.0.0.0 --port 3000\"]\n",
+              "environment": {},
+              "name": "svc4",
+              "notes": [
+                "apps/ 폴더 아래에서 찾았습니다"
+              ],
+              "path": "apps/svc4",
+              "port": 3000,
+              "preview": "browser",
+              "ready": {
+                "path": "/"
+              },
+              "template": "nextjs",
+              "volumes": {
+                "next": ".next",
+                "node-modules": "node_modules"
+              }
+            },
+            {
+              "dependsOn": [],
+              "dockerfile": "# jangseung이 만든 개발용 이미지. 소스는 compose에서 마운트하고 의존성은 컨테이너 안에서 설치한다\nFROM node:22-bookworm-slim\n\nRUN corepack enable\nWORKDIR /workspace\nENV NEXT_TELEMETRY_DISABLED=1 \\\n    COREPACK_ENABLE_DOWNLOAD_PROMPT=0 \\\n    npm_config_update_notifier=false \\\n    npm_config_store_dir=/cache/pnpm\n\nEXPOSE 3000\nCMD [\"sh\", \"-c\", \"npm ci && exec npx next dev --hostname 0.0.0.0 --port 3000\"]\n",
+              "environment": {},
+              "name": "svc5",
+              "notes": [
+                "apps/ 폴더 아래에서 찾았습니다"
+              ],
+              "path": "apps/svc5",
+              "port": 3000,
+              "preview": "browser",
+              "ready": {
+                "path": "/"
+              },
+              "template": "nextjs",
+              "volumes": {
+                "next": ".next",
+                "node-modules": "node_modules"
+              }
+            }
+          ],
+          "warnings": []
+        },
+        "files": [
+          {
+            "content": "# jangseung이 폴더를 보고 만든 설정. 이 파일과 compose.b-studio.yaml·Dockerfile.b-studio는 git 추적에서 빼 두었습니다.\n# 틀린 추측이 있으면 고쳐도 됩니다. 팀과 나누려면 .git/info/exclude에서 빼고 커밋하세요\nversion: 1\nname: too-many\ncompose: compose.b-studio.yaml\n\nservices:\n  commerce:\n    source: managed\n    template: spring-boot\n    path: commerce\n    port: 8080\n    preview: browser\n    ready: { path: /actuator/health, timeoutSeconds: 900 }\n    # 확인: 게이트가 이 테스트를 test 단계에서 돌립니다. 너무 느리거나 외부 의존(Testcontainers 등)이 있으면 studio.yaml의 workflow.tests에서 좁히거나 지우세요\n    # 확인: Mockito 같은 inline mock 라이브러리가 쓰는 JVM self-attach가 샌드박스의 공유 폴더 마운트에서는 항상 실패해(컨테이너 root가 만든 파일도 소유자가 호스트 uid로 보임), Gradle init 스크립트로 mockito-core를 -javaagent로 붙였습니다(GRADLE_USER_HOME/init.d). 사용자 프로젝트의 테스트 설정은 건드리지 않습니다\n    # 확인: 테스트 워커 JVM의 힙(512m)·메타스페이스(256m) 상한을 Gradle init 스크립트로 걸었습니다(GRADLE_USER_HOME/init.d). 기본값은 컨테이너 메모리 한도가 없을 때 VM 전체 메모리 기준으로 자동으로 잡혀, 개발 서버(bootRun)와 같은 컨테이너에서 돌면 메모리 한도를 넘어 컨테이너가 종료될 수 있었습니다. 이미 maxHeapSize를 정했으면 덮어쓰지 않고, 사용자 프로젝트의 테스트 설정은 건드리지 않습니다\n    # 확인: 첫 기동은 의존성을 받느라 몇 분 걸릴 수 있습니다\n  svc1:\n    source: managed\n    template: nextjs\n    path: apps/svc1\n    port: 3000\n    preview: browser\n    ready: { path: /, timeoutSeconds: 300 }\n    # 확인: apps/ 폴더 아래에서 찾았습니다\n  svc2:\n    source: managed\n    template: nextjs\n    path: apps/svc2\n    port: 3000\n    preview: browser\n    ready: { path: /, timeoutSeconds: 300 }\n    # 확인: apps/ 폴더 아래에서 찾았습니다\n  svc3:\n    source: managed\n    template: nextjs\n    path: apps/svc3\n    port: 3000\n    preview: browser\n    ready: { path: /, timeoutSeconds: 300 }\n    # 확인: apps/ 폴더 아래에서 찾았습니다\n  svc4:\n    source: managed\n    template: nextjs\n    path: apps/svc4\n    port: 3000\n    preview: browser\n    ready: { path: /, timeoutSeconds: 300 }\n    # 확인: apps/ 폴더 아래에서 찾았습니다\n  svc5:\n    source: managed\n    template: nextjs\n    path: apps/svc5\n    port: 3000\n    preview: browser\n    ready: { path: /, timeoutSeconds: 300 }\n    # 확인: apps/ 폴더 아래에서 찾았습니다\n\nworkflow:\n  # 서비스 폴더에서 찾은 테스트 명령입니다(위 서비스의 \"확인:\" 메모 참고). 게이트가 test 단계에서 돌립니다\n  tests:\n    - { name: commerce-test, service: commerce, command: [\"./gradlew\",\"test\",\"--no-daemon\",\"--console=plain\",\"--project-cache-dir\",\"/tmp/gradle-test-cache\"], maxAttempts: 2 }\n",
+            "path": "studio.yaml"
+          },
+          {
+            "content": "# jangseung이 만든 개발용 compose. 샌드박스가 이 파일로 서비스를 띄운다\nservices:\n  commerce:\n    build: { context: ./commerce, dockerfile: Dockerfile.b-studio }\n    working_dir: /workspace/commerce\n    configs:\n      - source: b_studio_mockito_agent_init\n        target: /gradle-home/init.d/b-studio-mockito-agent.gradle\n      - source: b_studio_test_memory_init\n        target: /gradle-home/init.d/b-studio-test-memory.gradle\n    volumes:\n      - .:/workspace\n      - commerce-gradle-home:/gradle-home\n      - commerce-gradle-project:/workspace/commerce/.gradle\n      - commerce-build:/workspace/commerce/build\n  svc1:\n    build: { context: ./apps/svc1, dockerfile: Dockerfile.b-studio }\n    working_dir: /workspace/apps/svc1\n    volumes:\n      - .:/workspace\n      - svc1-node-modules:/workspace/apps/svc1/node_modules\n      - svc1-next:/workspace/apps/svc1/.next\n  svc2:\n    build: { context: ./apps/svc2, dockerfile: Dockerfile.b-studio }\n    working_dir: /workspace/apps/svc2\n    volumes:\n      - .:/workspace\n      - svc2-node-modules:/workspace/apps/svc2/node_modules\n      - svc2-next:/workspace/apps/svc2/.next\n  svc3:\n    build: { context: ./apps/svc3, dockerfile: Dockerfile.b-studio }\n    working_dir: /workspace/apps/svc3\n    volumes:\n      - .:/workspace\n      - svc3-node-modules:/workspace/apps/svc3/node_modules\n      - svc3-next:/workspace/apps/svc3/.next\n  svc4:\n    build: { context: ./apps/svc4, dockerfile: Dockerfile.b-studio }\n    working_dir: /workspace/apps/svc4\n    volumes:\n      - .:/workspace\n      - svc4-node-modules:/workspace/apps/svc4/node_modules\n      - svc4-next:/workspace/apps/svc4/.next\n  svc5:\n    build: { context: ./apps/svc5, dockerfile: Dockerfile.b-studio }\n    working_dir: /workspace/apps/svc5\n    volumes:\n      - .:/workspace\n      - svc5-node-modules:/workspace/apps/svc5/node_modules\n      - svc5-next:/workspace/apps/svc5/.next\n\nvolumes:\n  commerce-gradle-home:\n  commerce-gradle-project:\n  commerce-build:\n  svc1-node-modules:\n  svc1-next:\n  svc2-node-modules:\n  svc2-next:\n  svc3-node-modules:\n  svc3-next:\n  svc4-node-modules:\n  svc4-next:\n  svc5-node-modules:\n  svc5-next:\n\nconfigs:\n  b_studio_mockito_agent_init:\n    content: |\n      // jangseung이 넣은 설정. 샌드박스 컨테이너는 colima 공유 폴더(sshfs) 안에서 도는데,\n      // 공유 폴더 안 파일은 소유자가 호스트 uid로 보여 HotSpot의 Attach Listener가 cwd의 .attach_pid<pid> 트리거 파일을\n      // 무시하고(소유자가 안 맞음) /tmp로 넘어가지도 않는다 — Mockito inline mock maker가 쓰는 JVM self-attach가\n      // 항상 실패한다. Mockito 공식 권장대로 mockito-core를 -javaagent로 붙여 attach 자체를 건너뛴다.\n      // 사용자 프로젝트 파일은 건드리지 않는다 — Gradle이 GRADLE_USER_HOME/init.d에서 자동으로 읽는 스크립트다.\n      allprojects {\n        tasks.withType(Test).configureEach { t ->\n          t.doFirst {\n            if (t.allJvmArgs.any { it.startsWith('-javaagent:') && it.contains('mockito-core') }) return\n            def jar = t.classpath.files.find { it.name ==~ /mockito-core-.*\\.jar/ }\n            if (jar != null) {\n              t.jvmArgs([\"-javaagent:$${jar.absolutePath}\"])\n              logger.lifecycle(\"jangseung: added -javaagent:$${jar.name} to $${t.path} (JVM self-attach is blocked in the sandbox's shared-folder mount)\")\n            }\n          }\n        }\n      }\n\n  b_studio_test_memory_init:\n    content: |\n      // jangseung이 넣은 설정. 테스트 워커 JVM의 기본 힙·메타스페이스 크기는 JVM 에르고노믹스가\n      // \"보이는 메모리\"(이 컨테이너는 메모리 한도를 걸지 않아 colima VM 전체 메모리)를 기준으로 자동으로 잡는다.\n      // 같은 컨테이너에서 개발 서버(bootRun)가 이미 돌고 있으면 두 JVM의 메모리 합이 VM의 남은 메모리를 넘어\n      // 커널이 컨테이너를 통째로 종료시킨다. 사용자가 이미 정한 값은 덮어쓰지 않는다.\n      allprojects {\n        tasks.withType(Test).configureEach { t ->\n          if (!t.maxHeapSize) t.maxHeapSize = '512m'\n          if (!t.jvmArgs.any { it.startsWith('-XX:MaxMetaspaceSize') }) t.jvmArgs(['-XX:MaxMetaspaceSize=256m'])\n        }\n      }\n\n",
+            "path": "compose.b-studio.yaml"
+          },
+          {
+            "content": "# jangseung이 만든 개발용 이미지. 소스는 compose에서 마운트하고, 의존성은 첫 기동 때 받는다(프록시 설정은 샌드박스가 넣는다)\nFROM eclipse-temurin:17-jdk\n\nWORKDIR /workspace\nENV GRADLE_USER_HOME=/gradle-home\n\nEXPOSE 8080\nCMD [\"./gradlew\", \"bootRun\", \"--no-daemon\", \"--console=plain\"]\n",
+            "path": "commerce/Dockerfile.b-studio"
+          },
+          {
+            "content": "# jangseung이 만든 개발용 이미지. 소스는 compose에서 마운트하고 의존성은 컨테이너 안에서 설치한다\nFROM node:22-bookworm-slim\n\nRUN corepack enable\nWORKDIR /workspace\nENV NEXT_TELEMETRY_DISABLED=1 \\\n    COREPACK_ENABLE_DOWNLOAD_PROMPT=0 \\\n    npm_config_update_notifier=false \\\n    npm_config_store_dir=/cache/pnpm\n\nEXPOSE 3000\nCMD [\"sh\", \"-c\", \"npm ci && exec npx next dev --hostname 0.0.0.0 --port 3000\"]\n",
+            "path": "apps/svc1/Dockerfile.b-studio"
+          },
+          {
+            "content": "# jangseung이 만든 개발용 이미지. 소스는 compose에서 마운트하고 의존성은 컨테이너 안에서 설치한다\nFROM node:22-bookworm-slim\n\nRUN corepack enable\nWORKDIR /workspace\nENV NEXT_TELEMETRY_DISABLED=1 \\\n    COREPACK_ENABLE_DOWNLOAD_PROMPT=0 \\\n    npm_config_update_notifier=false \\\n    npm_config_store_dir=/cache/pnpm\n\nEXPOSE 3000\nCMD [\"sh\", \"-c\", \"npm ci && exec npx next dev --hostname 0.0.0.0 --port 3000\"]\n",
+            "path": "apps/svc2/Dockerfile.b-studio"
+          },
+          {
+            "content": "# jangseung이 만든 개발용 이미지. 소스는 compose에서 마운트하고 의존성은 컨테이너 안에서 설치한다\nFROM node:22-bookworm-slim\n\nRUN corepack enable\nWORKDIR /workspace\nENV NEXT_TELEMETRY_DISABLED=1 \\\n    COREPACK_ENABLE_DOWNLOAD_PROMPT=0 \\\n    npm_config_update_notifier=false \\\n    npm_config_store_dir=/cache/pnpm\n\nEXPOSE 3000\nCMD [\"sh\", \"-c\", \"npm ci && exec npx next dev --hostname 0.0.0.0 --port 3000\"]\n",
+            "path": "apps/svc3/Dockerfile.b-studio"
+          },
+          {
+            "content": "# jangseung이 만든 개발용 이미지. 소스는 compose에서 마운트하고 의존성은 컨테이너 안에서 설치한다\nFROM node:22-bookworm-slim\n\nRUN corepack enable\nWORKDIR /workspace\nENV NEXT_TELEMETRY_DISABLED=1 \\\n    COREPACK_ENABLE_DOWNLOAD_PROMPT=0 \\\n    npm_config_update_notifier=false \\\n    npm_config_store_dir=/cache/pnpm\n\nEXPOSE 3000\nCMD [\"sh\", \"-c\", \"npm ci && exec npx next dev --hostname 0.0.0.0 --port 3000\"]\n",
+            "path": "apps/svc4/Dockerfile.b-studio"
+          },
+          {
+            "content": "# jangseung이 만든 개발용 이미지. 소스는 compose에서 마운트하고 의존성은 컨테이너 안에서 설치한다\nFROM node:22-bookworm-slim\n\nRUN corepack enable\nWORKDIR /workspace\nENV NEXT_TELEMETRY_DISABLED=1 \\\n    COREPACK_ENABLE_DOWNLOAD_PROMPT=0 \\\n    npm_config_update_notifier=false \\\n    npm_config_store_dir=/cache/pnpm\n\nEXPOSE 3000\nCMD [\"sh\", \"-c\", \"npm ci && exec npx next dev --hostname 0.0.0.0 --port 3000\"]\n",
+            "path": "apps/svc5/Dockerfile.b-studio"
+          }
+        ]
+      },
+      "contentType": "application/json",
+      "method": "POST",
+      "path": "/api/projects/open",
+      "sent": "{\"path\":\"<root>/detect/too-many\"}",
+      "status": 200,
+      "step": "too-many"
+    },
+    {
+      "body": {
+        "detection": {
+          "defaultInfra": [],
+          "folder": "<root>/detect/c-makefile",
+          "hasSpec": false,
+          "infra": [],
+          "name": "c-makefile",
+          "services": [],
+          "warnings": [
+            "Next.js·Vite·Spring Boot·FastAPI 앱을 찾지 못했습니다. 테스트 명령을 하나 골라 코드·테스트만으로 등록하거나 studio.yaml을 직접 쓰세요"
+          ],
+          "workspace": {
+            "candidates": [
+              {
+                "command": [
+                  "make",
+                  "test"
+                ],
+                "label": "make test",
+                "source": "Makefile"
+              }
+            ],
+            "dockerfile": "# jangseung이 만든 개발용 이미지. 지원 스택이 아니어서 코드·테스트만 다룬다: 소스는 compose에서 마운트하고, 컨테이너는 아무것도 띄우지 않고 기다린다\nFROM buildpack-deps:bookworm\n\nWORKDIR /workspace\n\nCMD [\"sleep\", \"infinity\"]\n",
+            "environment": {},
+            "image": "buildpack-deps:bookworm",
+            "language": "C/C++",
+            "notes": [],
+            "volumes": {}
+          }
+        },
+        "files": []
+      },
+      "contentType": "application/json",
+      "method": "POST",
+      "path": "/api/projects/open",
+      "sent": "{\"path\":\"<root>/detect/c-makefile\"}",
+      "status": 200,
+      "step": "c-makefile"
+    },
+    {
+      "body": {
+        "detection": {
+          "defaultInfra": [],
+          "folder": "<root>/detect/cmake",
+          "hasSpec": false,
+          "infra": [],
+          "name": "cmake",
+          "services": [],
+          "warnings": [
+            "Next.js·Vite·Spring Boot·FastAPI 앱을 찾지 못했습니다. 테스트 명령을 하나 골라 코드·테스트만으로 등록하거나 studio.yaml을 직접 쓰세요"
+          ],
+          "workspace": {
+            "candidates": [
+              {
+                "command": [
+                  "sh",
+                  "-c",
+                  "cmake -S . -B /cache/build && cmake --build /cache/build && ctest --test-dir /cache/build --output-on-failure"
+                ],
+                "label": "ctest",
+                "source": "CMakeLists.txt"
+              }
+            ],
+            "dockerfile": "# jangseung이 만든 개발용 이미지. 지원 스택이 아니어서 코드·테스트만 다룬다: 소스는 compose에서 마운트하고, 컨테이너는 아무것도 띄우지 않고 기다린다\nFROM buildpack-deps:bookworm\n\nWORKDIR /workspace\nRUN apt-get update && apt-get install -y --no-install-recommends cmake && rm -rf /var/lib/apt/lists/*\n\nCMD [\"sleep\", \"infinity\"]\n",
+            "environment": {},
+            "image": "buildpack-deps:bookworm",
+            "language": "C/C++(CMake)",
+            "notes": [],
+            "volumes": {
+              "cmake-build": "/cache/build"
+            }
+          }
+        },
+        "files": []
+      },
+      "contentType": "application/json",
+      "method": "POST",
+      "path": "/api/projects/open",
+      "sent": "{\"path\":\"<root>/detect/cmake\"}",
+      "status": 200,
+      "step": "cmake"
+    },
+    {
+      "body": {
+        "detection": {
+          "defaultInfra": [],
+          "folder": "<root>/detect/python",
+          "hasSpec": false,
+          "infra": [],
+          "name": "python",
+          "services": [],
+          "warnings": [
+            "Next.js·Vite·Spring Boot·FastAPI 앱을 찾지 못했습니다. 테스트 명령을 하나 골라 코드·테스트만으로 등록하거나 studio.yaml을 직접 쓰세요"
+          ],
+          "workspace": {
+            "candidates": [
+              {
+                "command": [
+                  "sh",
+                  "-c",
+                  "pip install --no-cache-dir '.[test]' && python -m pytest"
+                ],
+                "label": "python -m pytest",
+                "source": "pytest 의존성"
+              },
+              {
+                "command": [
+                  "sh",
+                  "-c",
+                  "pip install --no-cache-dir '.[test]' && python -m unittest discover"
+                ],
+                "label": "python -m unittest",
+                "source": "표준 라이브러리"
+              }
+            ],
+            "dockerfile": "# jangseung이 만든 개발용 이미지. 지원 스택이 아니어서 코드·테스트만 다룬다: 소스는 compose에서 마운트하고, 컨테이너는 아무것도 띄우지 않고 기다린다\nFROM python:3.12-slim\n\nWORKDIR /workspace\nENV PYTHONDONTWRITEBYTECODE=1 PIP_DISABLE_PIP_VERSION_CHECK=1\n\nCMD [\"sleep\", \"infinity\"]\n",
+            "environment": {},
+            "image": "python:3.12-slim",
+            "language": "Python",
+            "notes": [],
+            "volumes": {}
+          }
+        },
+        "files": []
+      },
+      "contentType": "application/json",
+      "method": "POST",
+      "path": "/api/projects/open",
+      "sent": "{\"path\":\"<root>/detect/python\"}",
+      "status": 200,
+      "step": "python"
+    },
+    {
+      "body": {
+        "detection": {
+          "defaultInfra": [],
+          "folder": "<root>/detect/cargo",
+          "hasSpec": false,
+          "infra": [],
+          "name": "cargo",
+          "services": [],
+          "warnings": [
+            "Next.js·Vite·Spring Boot·FastAPI 앱을 찾지 못했습니다. 테스트 명령을 하나 골라 코드·테스트만으로 등록하거나 studio.yaml을 직접 쓰세요"
+          ],
+          "workspace": {
+            "candidates": [
+              {
+                "command": [
+                  "cargo",
+                  "test"
+                ],
+                "label": "cargo test",
+                "source": "Cargo.toml"
+              }
+            ],
+            "dockerfile": "# jangseung이 만든 개발용 이미지. 지원 스택이 아니어서 코드·테스트만 다룬다: 소스는 compose에서 마운트하고, 컨테이너는 아무것도 띄우지 않고 기다린다\nFROM rust:1-bookworm\n\nWORKDIR /workspace\n\nCMD [\"sleep\", \"infinity\"]\n",
+            "environment": {
+              "CARGO_TARGET_DIR": "/cache/target"
+            },
+            "image": "rust:1-bookworm",
+            "language": "Rust",
+            "notes": [],
+            "volumes": {
+              "cargo-registry": "/usr/local/cargo/registry",
+              "cargo-target": "/cache/target"
+            }
+          }
+        },
+        "files": []
+      },
+      "contentType": "application/json",
+      "method": "POST",
+      "path": "/api/projects/open",
+      "sent": "{\"path\":\"<root>/detect/cargo\"}",
+      "status": 200,
+      "step": "cargo"
+    },
+    {
+      "body": {
+        "detection": {
+          "defaultInfra": [],
+          "folder": "<root>/detect/vite-npm",
+          "hasSpec": false,
+          "infra": [],
+          "name": "vite-npm",
+          "services": [
+            {
+              "dependsOn": [],
+              "dockerfile": "# jangseung이 만든 개발용 이미지. 소스는 compose에서 마운트하고 의존성은 컨테이너 안에서 설치한다\nFROM node:22-bookworm-slim\n\nRUN corepack enable\nWORKDIR /workspace\nENV NEXT_TELEMETRY_DISABLED=1 \\\n    COREPACK_ENABLE_DOWNLOAD_PROMPT=0 \\\n    npm_config_update_notifier=false \\\n    npm_config_store_dir=/cache/pnpm\n\nEXPOSE 5173\nCMD [\"sh\", \"-c\", \"npm install && exec npm run dev -- --host 0.0.0.0 --port 5173 --strictPort\"]\n",
+              "environment": {
+                "PORT": "5173"
+              },
+              "name": "web",
+              "notes": [
+                "잠금 파일이 없어 npm install로 설치합니다(버전이 달라질 수 있습니다)",
+                "package.json의 dev 스크립트를 그대로 씁니다. 포트는 PORT 환경 변수로 맞춥니다(스크립트가 다른 방식으로 포트를 읽으면 studio.yaml의 port에 맞추세요)"
+              ],
+              "path": ".",
+              "port": 5173,
+              "preview": "browser",
+              "ready": {
+                "path": "/"
+              },
+              "template": "vite",
+              "volumes": {
+                "node-modules": "node_modules"
+              }
+            }
+          ],
+          "warnings": []
+        },
+        "files": [
+          {
+            "content": "# jangseung이 폴더를 보고 만든 설정. 이 파일과 compose.b-studio.yaml·Dockerfile.b-studio는 git 추적에서 빼 두었습니다.\n# 틀린 추측이 있으면 고쳐도 됩니다. 팀과 나누려면 .git/info/exclude에서 빼고 커밋하세요\nversion: 1\nname: vite-npm\ncompose: compose.b-studio.yaml\n\nservices:\n  web:\n    source: managed\n    template: vite\n    path: .\n    port: 5173\n    preview: browser\n    ready: { path: /, timeoutSeconds: 300 }\n    # 확인: 잠금 파일이 없어 npm install로 설치합니다(버전이 달라질 수 있습니다)\n    # 확인: package.json의 dev 스크립트를 그대로 씁니다. 포트는 PORT 환경 변수로 맞춥니다(스크립트가 다른 방식으로 포트를 읽으면 studio.yaml의 port에 맞추세요)\n",
+            "path": "studio.yaml"
+          },
+          {
+            "content": "# jangseung이 만든 개발용 compose. 샌드박스가 이 파일로 서비스를 띄운다\nservices:\n  web:\n    build: { context: ., dockerfile: Dockerfile.b-studio }\n    working_dir: /workspace\n    environment:\n      PORT: 5173\n    volumes:\n      - .:/workspace\n      - web-node-modules:/workspace/node_modules\n\nvolumes:\n  web-node-modules:\n",
+            "path": "compose.b-studio.yaml"
+          },
+          {
+            "content": "# jangseung이 만든 개발용 이미지. 소스는 compose에서 마운트하고 의존성은 컨테이너 안에서 설치한다\nFROM node:22-bookworm-slim\n\nRUN corepack enable\nWORKDIR /workspace\nENV NEXT_TELEMETRY_DISABLED=1 \\\n    COREPACK_ENABLE_DOWNLOAD_PROMPT=0 \\\n    npm_config_update_notifier=false \\\n    npm_config_store_dir=/cache/pnpm\n\nEXPOSE 5173\nCMD [\"sh\", \"-c\", \"npm install && exec npm run dev -- --host 0.0.0.0 --port 5173 --strictPort\"]\n",
+            "path": "Dockerfile.b-studio"
+          }
+        ]
+      },
+      "contentType": "application/json",
+      "method": "POST",
+      "path": "/api/projects/open",
+      "sent": "{\"path\":\"<root>/detect/vite-npm\"}",
+      "status": 200,
+      "step": "vite-npm"
+    },
+    {
+      "body": {
+        "detection": {
+          "defaultInfra": [],
+          "folder": "<root>/detect/node-library",
+          "hasSpec": false,
+          "infra": [],
+          "name": "node-library",
+          "services": [],
+          "warnings": [
+            "Next.js·Vite·Spring Boot·FastAPI 앱을 찾지 못했습니다. 테스트 명령을 하나 골라 코드·테스트만으로 등록하거나 studio.yaml을 직접 쓰세요"
+          ],
+          "workspace": {
+            "candidates": [
+              {
+                "command": [
+                  "sh",
+                  "-c",
+                  "pnpm install --frozen-lockfile && pnpm run test"
+                ],
+                "label": "pnpm run test",
+                "source": "package.json scripts.test"
+              },
+              {
+                "command": [
+                  "sh",
+                  "-c",
+                  "pnpm install --frozen-lockfile && pnpm run check"
+                ],
+                "label": "pnpm run check",
+                "source": "package.json scripts.check"
+              },
+              {
+                "command": [
+                  "make",
+                  "test"
+                ],
+                "label": "make test",
+                "source": "Makefile"
+              }
+            ],
+            "dockerfile": "# jangseung이 만든 개발용 이미지. 지원 스택이 아니어서 코드·테스트만 다룬다: 소스는 compose에서 마운트하고, 컨테이너는 아무것도 띄우지 않고 기다린다\nFROM node:22-bookworm-slim\n\nWORKDIR /workspace\nRUN corepack enable\nENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0 npm_config_update_notifier=false npm_config_store_dir=/cache/pnpm\n\nCMD [\"sleep\", \"infinity\"]\n",
+            "environment": {},
+            "image": "node:22-bookworm-slim",
+            "language": "Node.js",
+            "notes": [],
+            "volumes": {
+              "node-modules": "node_modules",
+              "pnpm-store": "/cache/pnpm"
+            }
+          }
+        },
+        "files": []
+      },
+      "contentType": "application/json",
+      "method": "POST",
+      "path": "/api/projects/open",
+      "sent": "{\"path\":\"<root>/detect/node-library\"}",
+      "status": 200,
+      "step": "node-library"
+    },
+    {
+      "body": {
+        "detection": {
+          "defaultInfra": [],
+          "folder": "<root>/detect/ruby",
+          "hasSpec": false,
+          "infra": [],
+          "name": "ruby",
+          "services": [],
+          "warnings": [
+            "Next.js·Vite·Spring Boot·FastAPI 앱을 찾지 못했습니다. 테스트 명령을 하나 골라 코드·테스트만으로 등록하거나 studio.yaml을 직접 쓰세요"
+          ],
+          "workspace": {
+            "candidates": [
+              {
+                "command": [
+                  "sh",
+                  "-c",
+                  "bundle install && bundle exec rspec"
+                ],
+                "label": "bundle exec rspec",
+                "source": "Gemfile"
+              },
+              {
+                "command": [
+                  "sh",
+                  "-c",
+                  "bundle install && bundle exec rake test"
+                ],
+                "label": "bundle exec rake test",
+                "source": "Gemfile"
+              }
+            ],
+            "dockerfile": "# jangseung이 만든 개발용 이미지. 지원 스택이 아니어서 코드·테스트만 다룬다: 소스는 compose에서 마운트하고, 컨테이너는 아무것도 띄우지 않고 기다린다\nFROM ruby:3-bookworm\n\nWORKDIR /workspace\n\nCMD [\"sleep\", \"infinity\"]\n",
+            "environment": {},
+            "image": "ruby:3-bookworm",
+            "language": "Ruby",
+            "notes": [],
+            "volumes": {
+              "bundle": "/usr/local/bundle"
+            }
+          }
+        },
+        "files": []
+      },
+      "contentType": "application/json",
+      "method": "POST",
+      "path": "/api/projects/open",
+      "sent": "{\"path\":\"<root>/detect/ruby\"}",
+      "status": 200,
+      "step": "ruby"
+    },
+    {
+      "body": {
+        "detection": {
+          "defaultInfra": [],
+          "folder": "<root>/detect/gradle-plain",
+          "hasSpec": false,
+          "infra": [],
+          "name": "gradle-plain",
+          "services": [],
+          "warnings": [
+            "Next.js·Vite·Spring Boot·FastAPI 앱을 찾지 못했습니다. 테스트 명령을 하나 골라 코드·테스트만으로 등록하거나 studio.yaml을 직접 쓰세요"
+          ],
+          "workspace": {
+            "candidates": [
+              {
+                "command": [
+                  "./gradlew",
+                  "test",
+                  "--no-daemon",
+                  "--console=plain"
+                ],
+                "label": "./gradlew test",
+                "source": "gradlew"
+              }
+            ],
+            "dockerfile": "# jangseung이 만든 개발용 이미지. 지원 스택이 아니어서 코드·테스트만 다룬다: 소스는 compose에서 마운트하고, 컨테이너는 아무것도 띄우지 않고 기다린다\nFROM eclipse-temurin:21-jdk\n\nWORKDIR /workspace\nENV GRADLE_USER_HOME=/gradle-home\n\nCMD [\"sleep\", \"infinity\"]\n",
+            "environment": {},
+            "image": "eclipse-temurin:21-jdk",
+            "language": "Java/Kotlin(Gradle)",
+            "notes": [],
+            "volumes": {
+              "gradle-home": "/gradle-home"
+            }
+          }
+        },
+        "files": []
+      },
+      "contentType": "application/json",
+      "method": "POST",
+      "path": "/api/projects/open",
+      "sent": "{\"path\":\"<root>/detect/gradle-plain\"}",
+      "status": 200,
+      "step": "gradle-plain"
+    },
+    {
+      "body": {
+        "detection": {
+          "defaultInfra": [],
+          "folder": "<root>/detect/unknown",
+          "hasSpec": false,
+          "infra": [],
+          "name": "unknown",
+          "services": [],
+          "warnings": [
+            "Next.js·Vite·Spring Boot·FastAPI 앱을 찾지 못했습니다. 테스트 명령을 하나 골라 코드·테스트만으로 등록하거나 studio.yaml을 직접 쓰세요"
+          ],
+          "workspace": {
+            "candidates": [],
+            "dockerfile": "# jangseung이 만든 개발용 이미지. 지원 스택이 아니어서 코드·테스트만 다룬다: 소스는 compose에서 마운트하고, 컨테이너는 아무것도 띄우지 않고 기다린다\nFROM buildpack-deps:bookworm\n\nWORKDIR /workspace\n\nCMD [\"sleep\", \"infinity\"]\n",
+            "environment": {},
+            "image": "buildpack-deps:bookworm",
+            "language": "알 수 없음",
+            "notes": [
+              "테스트 명령을 찾지 못했습니다. 이 폴더에서 테스트를 돌리는 명령을 직접 쓰세요"
+            ],
+            "volumes": {}
+          }
+        },
+        "files": []
+      },
+      "contentType": "application/json",
+      "method": "POST",
+      "path": "/api/projects/open",
+      "sent": "{\"path\":\"<root>/detect/unknown\"}",
+      "status": 200,
+      "step": "unknown"
+    },
+    {
+      "body": {
+        "detection": {
+          "defaultInfra": [],
+          "folder": "<root>/detect/next-postgres",
+          "hasSpec": false,
+          "infra": [
+            {
+              "dependsOn": [],
+              "engine": "postgres",
+              "envFiles": [],
+              "environment": {
+                "POSTGRES_DB": "api",
+                "POSTGRES_PASSWORD": "api",
+                "POSTGRES_USER": "api"
+              },
+              "healthcheck": {
+                "interval": "2s",
+                "retries": 30,
+                "test": [
+                  "CMD-SHELL",
+                  "pg_isready -U api -d api"
+                ],
+                "timeout": "3s"
+              },
+              "image": "postgres:17-alpine",
+              "name": "db",
+              "notes": [],
+              "proposed": true,
+              "reason": "api에서 postgres 관련 의존성(JPA + postgresql 드라이버)을 찾았는데, 폴더에 부가 서비스를 선언한 compose 파일이 없어 새로 제안합니다",
+              "volumes": {
+                "db-data": "/var/lib/postgresql/data"
+              }
+            }
+          ],
+          "name": "next-postgres",
+          "services": [
+            {
+              "dependsOn": [],
+              "dockerfile": "# jangseung이 만든 개발용 이미지. 소스는 compose에서 마운트하고, 의존성은 첫 기동 때 받는다(프록시 설정은 샌드박스가 넣는다)\nFROM gradle:jdk21\n\nWORKDIR /workspace\nENV GRADLE_USER_HOME=/gradle-home\n\nEXPOSE 8080\nCMD [\"gradle\", \"bootRun\", \"--no-daemon\", \"--console=plain\"]\n",
+              "environment": {},
+              "mockitoAgentInit": true,
+              "name": "api",
+              "notes": [
+                "상태 확인 경로를 몰라 \"/\"가 404를 돌려주면 준비된 것으로 봅니다. actuator를 넣거나 studio.yaml의 ready를 고치세요",
+                "게이트가 이 테스트를 test 단계에서 돌립니다. 너무 느리거나 외부 의존(Testcontainers 등)이 있으면 studio.yaml의 workflow.tests에서 좁히거나 지우세요",
+                "Mockito 같은 inline mock 라이브러리가 쓰는 JVM self-attach가 샌드박스의 공유 폴더 마운트에서는 항상 실패해(컨테이너 root가 만든 파일도 소유자가 호스트 uid로 보임), Gradle init 스크립트로 mockito-core를 -javaagent로 붙였습니다(GRADLE_USER_HOME/init.d). 사용자 프로젝트의 테스트 설정은 건드리지 않습니다",
+                "테스트 워커 JVM의 힙(512m)·메타스페이스(256m) 상한을 Gradle init 스크립트로 걸었습니다(GRADLE_USER_HOME/init.d). 기본값은 컨테이너 메모리 한도가 없을 때 VM 전체 메모리 기준으로 자동으로 잡혀, 개발 서버(bootRun)와 같은 컨테이너에서 돌면 메모리 한도를 넘어 컨테이너가 종료될 수 있었습니다. 이미 maxHeapSize를 정했으면 덮어쓰지 않고, 사용자 프로젝트의 테스트 설정은 건드리지 않습니다",
+                "이 폴더와 상위 폴더 어디에도 Gradle 래퍼가 없어 gradle:jdk21 이미지의 도구로 실행합니다. 이미지의 버전이 실제 쓰는 버전과 다르면 빌드가 달라질 수 있습니다",
+                "첫 기동은 의존성을 받느라 몇 분 걸릴 수 있습니다"
+              ],
+              "path": "api",
+              "port": 8080,
+              "preview": "browser",
+              "ready": {
+                "expectStatus": 404,
+                "path": "/"
+              },
+              "template": "spring-boot",
+              "testCommand": {
+                "command": [
+                  "gradle",
+                  "test",
+                  "--no-daemon",
+                  "--console=plain",
+                  "--project-cache-dir",
+                  "/tmp/gradle-test-cache"
+                ],
+                "maxAttempts": 2
+              },
+              "testMemoryInit": true,
+              "volumes": {
+                "build": "build",
+                "gradle-home": "/gradle-home",
+                "gradle-project": ".gradle"
+              }
+            },
+            {
+              "dependsOn": [],
+              "dockerfile": "# jangseung이 만든 개발용 이미지. 소스는 compose에서 마운트하고 의존성은 컨테이너 안에서 설치한다\nFROM node:22-bookworm-slim\n\nRUN corepack enable\nWORKDIR /workspace\nENV NEXT_TELEMETRY_DISABLED=1 \\\n    COREPACK_ENABLE_DOWNLOAD_PROMPT=0 \\\n    npm_config_update_notifier=false \\\n    npm_config_store_dir=/cache/pnpm\n\nEXPOSE 3000\nCMD [\"sh\", \"-c\", \"npm install && exec npx next dev --hostname 0.0.0.0 --port 3000\"]\n",
+              "environment": {},
+              "name": "web",
+              "notes": [
+                "잠금 파일이 없어 npm install로 설치합니다(버전이 달라질 수 있습니다)"
+              ],
+              "path": "web",
+              "port": 3000,
+              "preview": "browser",
+              "ready": {
+                "path": "/"
+              },
+              "template": "nextjs",
+              "volumes": {
+                "next": ".next",
+                "node-modules": "node_modules"
+              }
+            }
+          ],
+          "warnings": []
+        },
+        "files": [
+          {
+            "content": "# jangseung이 폴더를 보고 만든 설정. 이 파일과 compose.b-studio.yaml·Dockerfile.b-studio는 git 추적에서 빼 두었습니다.\n# 틀린 추측이 있으면 고쳐도 됩니다. 팀과 나누려면 .git/info/exclude에서 빼고 커밋하세요\nversion: 1\nname: next-postgres\ncompose: compose.b-studio.yaml\n\nservices:\n  api:\n    source: managed\n    template: spring-boot\n    path: api\n    port: 8080\n    preview: browser\n    ready: { path: /, expectStatus: 404, timeoutSeconds: 900 }\n    # 확인: 상태 확인 경로를 몰라 \"/\"가 404를 돌려주면 준비된 것으로 봅니다. actuator를 넣거나 studio.yaml의 ready를 고치세요\n    # 확인: 게이트가 이 테스트를 test 단계에서 돌립니다. 너무 느리거나 외부 의존(Testcontainers 등)이 있으면 studio.yaml의 workflow.tests에서 좁히거나 지우세요\n    # 확인: Mockito 같은 inline mock 라이브러리가 쓰는 JVM self-attach가 샌드박스의 공유 폴더 마운트에서는 항상 실패해(컨테이너 root가 만든 파일도 소유자가 호스트 uid로 보임), Gradle init 스크립트로 mockito-core를 -javaagent로 붙였습니다(GRADLE_USER_HOME/init.d). 사용자 프로젝트의 테스트 설정은 건드리지 않습니다\n    # 확인: 테스트 워커 JVM의 힙(512m)·메타스페이스(256m) 상한을 Gradle init 스크립트로 걸었습니다(GRADLE_USER_HOME/init.d). 기본값은 컨테이너 메모리 한도가 없을 때 VM 전체 메모리 기준으로 자동으로 잡혀, 개발 서버(bootRun)와 같은 컨테이너에서 돌면 메모리 한도를 넘어 컨테이너가 종료될 수 있었습니다. 이미 maxHeapSize를 정했으면 덮어쓰지 않고, 사용자 프로젝트의 테스트 설정은 건드리지 않습니다\n    # 확인: 이 폴더와 상위 폴더 어디에도 Gradle 래퍼가 없어 gradle:jdk21 이미지의 도구로 실행합니다. 이미지의 버전이 실제 쓰는 버전과 다르면 빌드가 달라질 수 있습니다\n    # 확인: 첫 기동은 의존성을 받느라 몇 분 걸릴 수 있습니다\n  web:\n    source: managed\n    template: nextjs\n    path: web\n    port: 3000\n    preview: browser\n    ready: { path: /, timeoutSeconds: 300 }\n    # 확인: 잠금 파일이 없어 npm install로 설치합니다(버전이 달라질 수 있습니다)\n\n# 체크포인트마다 상태를 저장해, 파일을 되돌릴 때 스키마와 데이터도 같은 시점으로 되돌린다\ndatabases:\n  db: { engine: postgres, database: api, user: api }\n\nworkflow:\n  # 서비스 폴더에서 찾은 테스트 명령입니다(위 서비스의 \"확인:\" 메모 참고). 게이트가 test 단계에서 돌립니다\n  tests:\n    - { name: api-test, service: api, command: [\"gradle\",\"test\",\"--no-daemon\",\"--console=plain\",\"--project-cache-dir\",\"/tmp/gradle-test-cache\"], maxAttempts: 2 }\n",
+            "path": "studio.yaml"
+          },
+          {
+            "content": "# jangseung이 만든 개발용 compose. 샌드박스가 이 파일로 서비스를 띄운다\nservices:\n  api:\n    build: { context: ./api, dockerfile: Dockerfile.b-studio }\n    working_dir: /workspace/api\n    configs:\n      - source: b_studio_mockito_agent_init\n        target: /gradle-home/init.d/b-studio-mockito-agent.gradle\n      - source: b_studio_test_memory_init\n        target: /gradle-home/init.d/b-studio-test-memory.gradle\n    volumes:\n      - .:/workspace\n      - api-gradle-home:/gradle-home\n      - api-gradle-project:/workspace/api/.gradle\n      - api-build:/workspace/api/build\n  web:\n    build: { context: ./web, dockerfile: Dockerfile.b-studio }\n    working_dir: /workspace/web\n    volumes:\n      - .:/workspace\n      - web-node-modules:/workspace/web/node_modules\n      - web-next:/workspace/web/.next\n\n  # studio.yaml에 없는 부가 서비스: 샌드박스와 함께 뜨고 함께 사라진다 (기존 compose에서 가져오거나 새로 제안했습니다)\n  db:\n    # 확인: api에서 postgres 관련 의존성(JPA + postgresql 드라이버)을 찾았는데, 폴더에 부가 서비스를 선언한 compose 파일이 없어 새로 제안합니다\n    image: postgres:17-alpine\n    environment:\n      POSTGRES_DB: api\n      POSTGRES_USER: api\n      POSTGRES_PASSWORD: api\n    healthcheck:\n      test: [\"CMD-SHELL\",\"pg_isready -U api -d api\"]\n      interval: 2s\n      timeout: 3s\n      retries: 30\n    volumes:\n      - db-data:/var/lib/postgresql/data\n\nvolumes:\n  api-gradle-home:\n  api-gradle-project:\n  api-build:\n  web-node-modules:\n  web-next:\n  db-data:\n\nconfigs:\n  b_studio_mockito_agent_init:\n    content: |\n      // jangseung이 넣은 설정. 샌드박스 컨테이너는 colima 공유 폴더(sshfs) 안에서 도는데,\n      // 공유 폴더 안 파일은 소유자가 호스트 uid로 보여 HotSpot의 Attach Listener가 cwd의 .attach_pid<pid> 트리거 파일을\n      // 무시하고(소유자가 안 맞음) /tmp로 넘어가지도 않는다 — Mockito inline mock maker가 쓰는 JVM self-attach가\n      // 항상 실패한다. Mockito 공식 권장대로 mockito-core를 -javaagent로 붙여 attach 자체를 건너뛴다.\n      // 사용자 프로젝트 파일은 건드리지 않는다 — Gradle이 GRADLE_USER_HOME/init.d에서 자동으로 읽는 스크립트다.\n      allprojects {\n        tasks.withType(Test).configureEach { t ->\n          t.doFirst {\n            if (t.allJvmArgs.any { it.startsWith('-javaagent:') && it.contains('mockito-core') }) return\n            def jar = t.classpath.files.find { it.name ==~ /mockito-core-.*\\.jar/ }\n            if (jar != null) {\n              t.jvmArgs([\"-javaagent:$${jar.absolutePath}\"])\n              logger.lifecycle(\"jangseung: added -javaagent:$${jar.name} to $${t.path} (JVM self-attach is blocked in the sandbox's shared-folder mount)\")\n            }\n          }\n        }\n      }\n\n  b_studio_test_memory_init:\n    content: |\n      // jangseung이 넣은 설정. 테스트 워커 JVM의 기본 힙·메타스페이스 크기는 JVM 에르고노믹스가\n      // \"보이는 메모리\"(이 컨테이너는 메모리 한도를 걸지 않아 colima VM 전체 메모리)를 기준으로 자동으로 잡는다.\n      // 같은 컨테이너에서 개발 서버(bootRun)가 이미 돌고 있으면 두 JVM의 메모리 합이 VM의 남은 메모리를 넘어\n      // 커널이 컨테이너를 통째로 종료시킨다. 사용자가 이미 정한 값은 덮어쓰지 않는다.\n      allprojects {\n        tasks.withType(Test).configureEach { t ->\n          if (!t.maxHeapSize) t.maxHeapSize = '512m'\n          if (!t.jvmArgs.any { it.startsWith('-XX:MaxMetaspaceSize') }) t.jvmArgs(['-XX:MaxMetaspaceSize=256m'])\n        }\n      }\n\n",
+            "path": "compose.b-studio.yaml"
+          },
+          {
+            "content": "# jangseung이 만든 개발용 이미지. 소스는 compose에서 마운트하고, 의존성은 첫 기동 때 받는다(프록시 설정은 샌드박스가 넣는다)\nFROM gradle:jdk21\n\nWORKDIR /workspace\nENV GRADLE_USER_HOME=/gradle-home\n\nEXPOSE 8080\nCMD [\"gradle\", \"bootRun\", \"--no-daemon\", \"--console=plain\"]\n",
+            "path": "api/Dockerfile.b-studio"
+          },
+          {
+            "content": "# jangseung이 만든 개발용 이미지. 소스는 compose에서 마운트하고 의존성은 컨테이너 안에서 설치한다\nFROM node:22-bookworm-slim\n\nRUN corepack enable\nWORKDIR /workspace\nENV NEXT_TELEMETRY_DISABLED=1 \\\n    COREPACK_ENABLE_DOWNLOAD_PROMPT=0 \\\n    npm_config_update_notifier=false \\\n    npm_config_store_dir=/cache/pnpm\n\nEXPOSE 3000\nCMD [\"sh\", \"-c\", \"npm install && exec npx next dev --hostname 0.0.0.0 --port 3000\"]\n",
+            "path": "web/Dockerfile.b-studio"
+          }
+        ]
+      },
+      "contentType": "application/json",
+      "method": "POST",
+      "path": "/api/projects/open",
+      "sent": "{\"path\":\"<root>/detect/next-postgres\"}",
+      "status": 200,
+      "step": "next-postgres"
+    }
+  ],
+  "events": {
+    "streams": []
+  },
+  "disk": {
+    "temporary": []
+  },
+  "docker": {
+    "mutating": [],
+    "atShutdown": [],
+    "readKinds": [],
+    "unknown": []
+  }
+}

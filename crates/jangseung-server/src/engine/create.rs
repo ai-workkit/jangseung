@@ -115,7 +115,7 @@ async fn check(app: &EngineApp, headers: &HeaderMap, raw: Bytes) -> Check<Plan> 
 /// 본문을 읽는다. `request.json()`은 UTF-8 BOM을 떼고 잘못된 UTF-8은 U+FFFD로 읽는다. 읽지 못하면(빈 본문 포함) `{}`다.
 /// JSON `null`은 Node가 `body.terminal`에서 TypeError를 던져 500으로 답한다(글이 V8의 오류 글이다): 옮기지 않고 모른다(501).
 /// 파싱은 `spawn_blocking`에서 한다(큰 본문이 실행 스레드를 막지 않게)
-async fn parse_body(raw: Bytes) -> Check<JsValue> {
+pub(super) async fn parse_body(raw: Bytes) -> Check<JsValue> {
     if raw.len() > MAX_CREATE_BODY_BYTES {
         return Err(unknown("요청 본문이 커서 읽지 않았습니다"));
     }

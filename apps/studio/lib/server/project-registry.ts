@@ -4,11 +4,13 @@
  * (저장소의 기록·상태는 바뀌지 않는다). 개인 PC 전용이다 — 서버가 아무 경로나 읽고 쓰게 되므로 로컬 폴더를 허용한 모드에서만 쓴다.
  */
 import { createHash, randomUUID } from 'node:crypto';
-import { appendFile, copyFile, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { appendFile, copyFile, lstat, mkdir, open, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { pickDataPath } from '@jangseung/spec/data-dirs';
 import { loadProject } from '@jangseung/spec';
+import { StudioError } from './errors';
 import { detectProject, GENERATED_COMPOSE, GENERATED_DOCKERFILE, generateFiles, SPEC_FILE, withWorkspace, type GeneratedFile, type ProjectDetection } from './project-detect';
 import { writeServiceSelection } from './service-selection';
 import { readEnv } from '@jangseung/spec/env';
@@ -203,20 +205,48 @@ async function prepareFolder(proposal: FolderProposal): Promise<{ written: strin
     throw new Error(proposal.detection.warnings[0] ?? '이 폴더에서 돌릴 서비스를 찾지 못했습니다');
   }
 
-  const written: string[] = [];
-  for (const generated of proposal.files) {
-    const target = path.join(root, generated.path);
-    // 사용자가 만든 studio.yaml은 덮어쓰지 않는다(여기 오기 전에 hasSpec으로 걸러지지만 경쟁을 막는다). 우리 이름의 파일만 다시 쓴다
-    if (generated.path === SPEC_FILE && (await exists(target))) throw new Error(`${SPEC_FILE}이 이미 있습니다. 새로 고침한 뒤 다시 여세요`);
-    await mkdir(path.dirname(target), { recursive: true });
-    await writeFile(target, generated.content);
-    written.push(generated.path);
-  }
+  await assertPlacesWritable(root, proposal.files);
+  for (const generated of proposal.files) await writeGeneratedFile(root, generated);
+  const written = proposal.files.map((generated) => generated.path);
   const excluded = written.length > 0 ? await excludeFromGit(root, written) : false;
 
   // b-studio가 실제로 읽을 수 있어야 등록한다(틀린 추측이면 여기서 이유와 함께 멈춘다)
   await loadProject(root);
   return { written, excluded };
+}
+
+const placeRefusal = (file: string) => new StudioError(400, `${file}이(가) 링크이거나 일반 파일이 아니라 쓰지 않았습니다. 지운 뒤 다시 여세요`);
+const specExists = () => new Error(`${SPEC_FILE}이 이미 있습니다. 새로 고침한 뒤 다시 여세요`);
+
+/** 만들 파일의 자리를 모두 먼저 본다. 하나라도 쓸 수 없으면 던져, 하나도 쓰지 않게 한다 */
+async function assertPlacesWritable(root: string, files: readonly GeneratedFile[]): Promise<void> {
+  for (const { path: file } of files) {
+    const target = path.join(root, file);
+    const info = await lstat(target).catch(() => undefined);
+    if (!info) continue;
+    if (!info.isFile() && !info.isDirectory()) throw placeRefusal(file);
+    // 사용자가 만든 studio.yaml은 덮어쓰지 않는다(여기 오기 전에 hasSpec으로 걸러지지만 경쟁을 막는다). 우리 이름의 파일만 다시 쓴다
+    if (file === SPEC_FILE) throw specExists();
+    if (info.isDirectory()) throw new Error(`EISDIR: illegal operation on a directory, open '${target}'`);
+  }
+}
+
+/**
+ * 만들 파일 하나를 쓴다. 자리를 본 뒤에 바뀌었을 수 있으므로 여는 순간에도 링크를 따라가지 않고, studio.yaml은 없을 때만 만든다.
+ * Rust 엔진의 `project_registry.rs`와 같은 규칙이다
+ */
+export async function writeGeneratedFile(root: string, generated: GeneratedFile): Promise<void> {
+  const { O_WRONLY, O_CREAT, O_EXCL, O_TRUNC, O_NOFOLLOW, O_NONBLOCK } = constants;
+  const mode = generated.path === SPEC_FILE ? O_EXCL : O_TRUNC;
+  const handle = await open(path.join(root, generated.path), O_WRONLY | O_CREAT | O_NOFOLLOW | O_NONBLOCK | mode).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === 'ELOOP' || error.code === 'ENXIO') throw placeRefusal(generated.path);
+    throw error.code === 'EEXIST' ? specExists() : error;
+  });
+  try {
+    await handle.writeFile(generated.content);
+  } finally {
+    await handle.close();
+  }
 }
 
 /**

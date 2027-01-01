@@ -1,0 +1,1861 @@
+{
+  "http": [
+    {
+      "body": {
+        "breadcrumbs": [
+          {
+            "name": "/",
+            "path": "/"
+          },
+          {
+            "name": "<world>",
+            "path": "<root>"
+          },
+          {
+            "name": "home",
+            "path": "<root>/home"
+          }
+        ],
+        "children": [
+          {
+            "hasChildren": true,
+            "hints": [
+              "git"
+            ],
+            "name": "browse",
+            "path": "<root>/home/browse"
+          },
+          {
+            "hasChildren": false,
+            "hints": [],
+            "name": "Desktop",
+            "path": "<root>/home/Desktop"
+          },
+          {
+            "hasChildren": false,
+            "hints": [],
+            "name": "Projects",
+            "path": "<root>/home/Projects"
+          }
+        ],
+        "parent": "<root>",
+        "path": "<root>/home",
+        "shortcuts": [
+          {
+            "label": "홈",
+            "path": "<root>/home"
+          },
+          {
+            "label": "바탕화면",
+            "path": "<root>/home/Desktop"
+          },
+          {
+            "label": "Projects",
+            "path": "<root>/home/Projects"
+          },
+          {
+            "label": "c",
+            "path": "<root>/recent/c",
+            "recent": true
+          },
+          {
+            "label": "e",
+            "path": "<root>/recent/e",
+            "recent": true
+          },
+          {
+            "label": "g",
+            "path": "<root>/recent/g",
+            "recent": true
+          },
+          {
+            "label": "i",
+            "path": "<root>/recent/i",
+            "recent": true
+          },
+          {
+            "label": "b",
+            "path": "<root>/recent/b",
+            "recent": true
+          },
+          {
+            "label": "d",
+            "path": "<root>/recent/d",
+            "recent": true
+          },
+          {
+            "label": "f",
+            "path": "<root>/recent/f",
+            "recent": true
+          },
+          {
+            "label": "h",
+            "path": "<root>/recent/h",
+            "recent": true
+          }
+        ],
+        "totalCount": 3,
+        "truncated": false
+      },
+      "contentType": "application/json",
+      "method": "GET",
+      "path": "/api/folders",
+      "status": 200,
+      "step": "경로가 없으면 홈"
+    },
+    {
+      "body": {
+        "breadcrumbs": [
+          {
+            "name": "/",
+            "path": "/"
+          },
+          {
+            "name": "<world>",
+            "path": "<root>"
+          },
+          {
+            "name": "home",
+            "path": "<root>/home"
+          }
+        ],
+        "children": [
+          {
+            "hasChildren": true,
+            "hints": [
+              "git"
+            ],
+            "name": "browse",
+            "path": "<root>/home/browse"
+          },
+          {
+            "hasChildren": false,
+            "hints": [],
+            "name": "Desktop",
+            "path": "<root>/home/Desktop"
+          },
+          {
+            "hasChildren": false,
+            "hints": [],
+            "name": "Projects",
+            "path": "<root>/home/Projects"
+          }
+        ],
+        "parent": "<root>",
+        "path": "<root>/home",
+        "shortcuts": [
+          {
+            "label": "홈",
+            "path": "<root>/home"
+          },
+          {
+            "label": "바탕화면",
+            "path": "<root>/home/Desktop"
+          },
+          {
+            "label": "Projects",
+            "path": "<root>/home/Projects"
+          },
+          {
+            "label": "c",
+            "path": "<root>/recent/c",
+            "recent": true
+          },
+          {
+            "label": "e",
+            "path": "<root>/recent/e",
+            "recent": true
+          },
+          {
+            "label": "g",
+            "path": "<root>/recent/g",
+            "recent": true
+          },
+          {
+            "label": "i",
+            "path": "<root>/recent/i",
+            "recent": true
+          },
+          {
+            "label": "b",
+            "path": "<root>/recent/b",
+            "recent": true
+          },
+          {
+            "label": "d",
+            "path": "<root>/recent/d",
+            "recent": true
+          },
+          {
+            "label": "f",
+            "path": "<root>/recent/f",
+            "recent": true
+          },
+          {
+            "label": "h",
+            "path": "<root>/recent/h",
+            "recent": true
+          }
+        ],
+        "totalCount": 3,
+        "truncated": false
+      },
+      "contentType": "application/json",
+      "method": "GET",
+      "path": "/api/folders?path=++",
+      "status": 200,
+      "step": "빈 경로도 홈"
+    },
+    {
+      "body": {
+        "breadcrumbs": [
+          {
+            "name": "/",
+            "path": "/"
+          },
+          {
+            "name": "<world>",
+            "path": "<root>"
+          },
+          {
+            "name": "home",
+            "path": "<root>/home"
+          },
+          {
+            "name": "browse",
+            "path": "<root>/home/browse"
+          }
+        ],
+        "children": [
+          {
+            "hasChildren": false,
+            "hints": [],
+            "name": "_under",
+            "path": "<root>/home/browse/_under"
+          },
+          {
+            "hasChildren": false,
+            "hints": [],
+            "name": "10",
+            "path": "<root>/home/browse/10"
+          },
+          {
+            "hasChildren": false,
+            "hints": [],
+            "name": "9",
+            "path": "<root>/home/browse/9"
+          },
+          {
+            "hasChildren": false,
+            "hints": [],
+            "name": "가게",
+            "path": "<root>/home/browse/가게"
+          },
+          {
+            "hasChildren": false,
+            "hints": [],
+            "name": "나무",
+            "path": "<root>/home/browse/나무"
+          },
+          {
+            "hasChildren": false,
+            "hints": [],
+            "name": "쇼핑 몰",
+            "path": "<root>/home/browse/쇼핑 몰"
+          },
+          {
+            "hasChildren": false,
+            "hints": [],
+            "name": "漢字",
+            "path": "<root>/home/browse/漢字"
+          },
+          {
+            "hasChildren": false,
+            "hints": [],
+            "name": "a-b",
+            "path": "<root>/home/browse/a-b"
+          },
+          {
+            "hasChildren": false,
+            "hints": [],
+            "name": "ab",
+            "path": "<root>/home/browse/ab"
+          },
+          {
+            "hasChildren": false,
+            "hints": [],
+            "name": "apple",
+            "path": "<root>/home/browse/apple"
+          },
+          {
+            "hasChildren": false,
+            "hints": [],
+            "name": "apple10",
+            "path": "<root>/home/browse/apple10"
+          },
+          {
+            "hasChildren": false,
+            "hints": [],
+            "name": "apple2",
+            "path": "<root>/home/browse/apple2"
+          },
+          {
+            "hasChildren": false,
+            "hints": [],
+            "name": "bad-json",
+            "path": "<root>/home/browse/bad-json"
+          },
+          {
+            "hasChildren": false,
+            "hints": [],
+            "name": "Banana",
+            "path": "<root>/home/browse/Banana"
+          },
+          {
+            "hasChildren": false,
+            "hints": [],
+            "name": "dep-removed",
+            "path": "<root>/home/browse/dep-removed"
+          },
+          {
+            "hasChildren": false,
+            "hints": [],
+            "name": "Étude",
+            "path": "<root>/home/browse/Étude"
+          },
+          {
+            "hasChildren": false,
+            "hints": [],
+            "name": "fast-no",
+            "path": "<root>/home/browse/fast-no"
+          },
+          {
+            "hasChildren": false,
+            "hints": [
+              "fastapi"
+            ],
+            "name": "fast-req",
+            "path": "<root>/home/browse/fast-req"
+          },
+          {
+            "hasChildren": false,
+            "hints": [
+              "fastapi"
+            ],
+            "name": "fast-toml",
+            "path": "<root>/home/browse/fast-toml"
+          },
+          {
+            "hasChildren": true,
+            "hints": [],
+            "name": "link-dir",
+            "path": "<root>/home/browse/link-dir"
+          },
+          {
+            "hasChildren": false,
+            "hints": [
+              "nextjs",
+              "compose",
+              "git",
+              "studio-yaml",
+              "registered"
+            ],
+            "name": "next-app",
+            "path": "<root>/home/browse/next-app"
+          },
+          {
+            "hasChildren": false,
+            "hints": [],
+            "name": "only-hidden-child",
+            "path": "<root>/home/browse/only-hidden-child"
+          },
+          {
+            "hasChildren": false,
+            "hints": [],
+            "name": "only-modules",
+            "path": "<root>/home/browse/only-modules"
+          },
+          {
+            "hasChildren": false,
+            "hints": [
+              "spring-boot"
+            ],
+            "name": "spring-gradle",
+            "path": "<root>/home/browse/spring-gradle"
+          },
+          {
+            "hasChildren": false,
+            "hints": [
+              "spring-boot"
+            ],
+            "name": "spring-maven",
+            "path": "<root>/home/browse/spring-maven"
+          },
+          {
+            "hasChildren": false,
+            "hints": [
+              "vite"
+            ],
+            "name": "vite-app",
+            "path": "<root>/home/browse/vite-app"
+          },
+          {
+            "hasChildren": true,
+            "hints": [],
+            "name": "with-child",
+            "path": "<root>/home/browse/with-child"
+          },
+          {
+            "hasChildren": false,
+            "hints": [],
+            "name": "with-file",
+            "path": "<root>/home/browse/with-file"
+          },
+          {
+            "hasChildren": false,
+            "hints": [],
+            "name": "zeta",
+            "path": "<root>/home/browse/zeta"
+          },
+          {
+            "hasChildren": false,
+            "hints": [],
+            "name": "ZZZ",
+            "path": "<root>/home/browse/ZZZ"
+          }
+        ],
+        "parent": "<root>/home",
+        "path": "<root>/home/browse",
+        "shortcuts": [
+          {
+            "label": "홈",
+            "path": "<root>/home"
+          },
+          {
+            "label": "바탕화면",
+            "path": "<root>/home/Desktop"
+          },
+          {
+            "label": "Projects",
+            "path": "<root>/home/Projects"
+          },
+          {
+            "label": "c",
+            "path": "<root>/recent/c",
+            "recent": true
+          },
+          {
+            "label": "e",
+            "path": "<root>/recent/e",
+            "recent": true
+          },
+          {
+            "label": "g",
+            "path": "<root>/recent/g",
+            "recent": true
+          },
+          {
+            "label": "i",
+            "path": "<root>/recent/i",
+            "recent": true
+          },
+          {
+            "label": "b",
+            "path": "<root>/recent/b",
+            "recent": true
+          },
+          {
+            "label": "d",
+            "path": "<root>/recent/d",
+            "recent": true
+          },
+          {
+            "label": "f",
+            "path": "<root>/recent/f",
+            "recent": true
+          },
+          {
+            "label": "h",
+            "path": "<root>/recent/h",
+            "recent": true
+          }
+        ],
+        "totalCount": 30,
+        "truncated": false
+      },
+      "contentType": "application/json",
+      "method": "GET",
+      "path": "/api/folders?path=%7E%2Fbrowse",
+      "status": 200,
+      "step": "하위 폴더"
+    },
+    {
+      "body": {
+        "breadcrumbs": [
+          {
+            "name": "/",
+            "path": "/"
+          },
+          {
+            "name": "<world>",
+            "path": "<root>"
+          },
+          {
+            "name": "home",
+            "path": "<root>/home"
+          },
+          {
+            "name": "browse",
+            "path": "<root>/home/browse"
+          }
+        ],
+        "children": [
+          {
+            "hasChildren": false,
+            "hints": [],
+            "name": "_under",
+            "path": "<root>/home/browse/_under"
+          },
+          {
+            "hasChildren": false,
+            "hints": [],
+            "name": ".hidden",
+            "path": "<root>/home/browse/.hidden"
+          },
+          {
+            "hasChildren": false,
+            "hints": [],
+            "name": "10",
+            "path": "<root>/home/browse/10"
+          },
+          {
+            "hasChildren": false,
+            "hints": [],
+            "name": "9",
+            "path": "<root>/home/browse/9"
+          },
+          {
+            "hasChildren": false,
+            "hints": [],
+            "name": "가게",
+            "path": "<root>/home/browse/가게"
+          },
+          {
+            "hasChildren": false,
+            "hints": [],
+            "name": "나무",
+            "path": "<root>/home/browse/나무"
+          },
+          {
+            "hasChildren": false,
+            "hints": [],
+            "name": "쇼핑 몰",
+            "path": "<root>/home/browse/쇼핑 몰"
+          },
+          {
+            "hasChildren": false,
+            "hints": [],
+            "name": "漢字",
+            "path": "<root>/home/browse/漢字"
+          },
+          {
+            "hasChildren": false,
+            "hints": [],
+            "name": "a-b",
+            "path": "<root>/home/browse/a-b"
+          },
+          {
+            "hasChildren": false,
+            "hints": [],
+            "name": "ab",
+            "path": "<root>/home/browse/ab"
+          },
+          {
+            "hasChildren": false,
+            "hints": [],
+            "name": "apple",
+            "path": "<root>/home/browse/apple"
+          },
+          {
+            "hasChildren": false,
+            "hints": [],
+            "name": "apple10",
+            "path": "<root>/home/browse/apple10"
+          },
+          {
+            "hasChildren": false,
+            "hints": [],
+            "name": "apple2",
+            "path": "<root>/home/browse/apple2"
+          },
+          {
+            "hasChildren": false,
+            "hints": [],
+            "name": "bad-json",
+            "path": "<root>/home/browse/bad-json"
+          },
+          {
+            "hasChildren": false,
+            "hints": [],
+            "name": "Banana",
+            "path": "<root>/home/browse/Banana"
+          },
+          {
+            "hasChildren": false,
+            "hints": [],
+            "name": "dep-removed",
+            "path": "<root>/home/browse/dep-removed"
+          },
+          {
+            "hasChildren": false,
+            "hints": [],
+            "name": "Étude",
+            "path": "<root>/home/browse/Étude"
+          },
+          {
+            "hasChildren": false,
+            "hints": [],
+            "name": "fast-no",
+            "path": "<root>/home/browse/fast-no"
+          },
+          {
+            "hasChildren": false,
+            "hints": [
+              "fastapi"
+            ],
+            "name": "fast-req",
+            "path": "<root>/home/browse/fast-req"
+          },
+          {
+            "hasChildren": false,
+            "hints": [
+              "fastapi"
+            ],
+            "name": "fast-toml",
+            "path": "<root>/home/browse/fast-toml"
+          },
+          {
+            "hasChildren": true,
+            "hints": [],
+            "name": "link-dir",
+            "path": "<root>/home/browse/link-dir"
+          },
+          {
+            "hasChildren": false,
+            "hints": [
+              "nextjs",
+              "compose",
+              "git",
+              "studio-yaml",
+              "registered"
+            ],
+            "name": "next-app",
+            "path": "<root>/home/browse/next-app"
+          },
+          {
+            "hasChildren": false,
+            "hints": [],
+            "name": "only-hidden-child",
+            "path": "<root>/home/browse/only-hidden-child"
+          },
+          {
+            "hasChildren": false,
+            "hints": [],
+            "name": "only-modules",
+            "path": "<root>/home/browse/only-modules"
+          },
+          {
+            "hasChildren": false,
+            "hints": [
+              "spring-boot"
+            ],
+            "name": "spring-gradle",
+            "path": "<root>/home/browse/spring-gradle"
+          },
+          {
+            "hasChildren": false,
+            "hints": [
+              "spring-boot"
+            ],
+            "name": "spring-maven",
+            "path": "<root>/home/browse/spring-maven"
+          },
+          {
+            "hasChildren": false,
+            "hints": [
+              "vite"
+            ],
+            "name": "vite-app",
+            "path": "<root>/home/browse/vite-app"
+          },
+          {
+            "hasChildren": true,
+            "hints": [],
+            "name": "with-child",
+            "path": "<root>/home/browse/with-child"
+          },
+          {
+            "hasChildren": false,
+            "hints": [],
+            "name": "with-file",
+            "path": "<root>/home/browse/with-file"
+          },
+          {
+            "hasChildren": false,
+            "hints": [],
+            "name": "zeta",
+            "path": "<root>/home/browse/zeta"
+          },
+          {
+            "hasChildren": false,
+            "hints": [],
+            "name": "ZZZ",
+            "path": "<root>/home/browse/ZZZ"
+          }
+        ],
+        "parent": "<root>/home",
+        "path": "<root>/home/browse",
+        "shortcuts": [
+          {
+            "label": "홈",
+            "path": "<root>/home"
+          },
+          {
+            "label": "바탕화면",
+            "path": "<root>/home/Desktop"
+          },
+          {
+            "label": "Projects",
+            "path": "<root>/home/Projects"
+          },
+          {
+            "label": "c",
+            "path": "<root>/recent/c",
+            "recent": true
+          },
+          {
+            "label": "e",
+            "path": "<root>/recent/e",
+            "recent": true
+          },
+          {
+            "label": "g",
+            "path": "<root>/recent/g",
+            "recent": true
+          },
+          {
+            "label": "i",
+            "path": "<root>/recent/i",
+            "recent": true
+          },
+          {
+            "label": "b",
+            "path": "<root>/recent/b",
+            "recent": true
+          },
+          {
+            "label": "d",
+            "path": "<root>/recent/d",
+            "recent": true
+          },
+          {
+            "label": "f",
+            "path": "<root>/recent/f",
+            "recent": true
+          },
+          {
+            "label": "h",
+            "path": "<root>/recent/h",
+            "recent": true
+          }
+        ],
+        "totalCount": 31,
+        "truncated": false
+      },
+      "contentType": "application/json",
+      "method": "GET",
+      "path": "/api/folders?path=%7E%2Fbrowse&showHidden=1",
+      "status": 200,
+      "step": "숨은 폴더도"
+    },
+    {
+      "body": {
+        "breadcrumbs": [
+          {
+            "name": "/",
+            "path": "/"
+          },
+          {
+            "name": "<world>",
+            "path": "<root>"
+          },
+          {
+            "name": "home",
+            "path": "<root>/home"
+          },
+          {
+            "name": "browse",
+            "path": "<root>/home/browse"
+          },
+          {
+            "name": "with-child",
+            "path": "<root>/home/browse/with-child"
+          }
+        ],
+        "children": [
+          {
+            "hasChildren": false,
+            "hints": [],
+            "name": "sub",
+            "path": "<root>/home/browse/with-child/sub"
+          }
+        ],
+        "parent": "<root>/home/browse",
+        "path": "<root>/home/browse/with-child",
+        "shortcuts": [
+          {
+            "label": "홈",
+            "path": "<root>/home"
+          },
+          {
+            "label": "바탕화면",
+            "path": "<root>/home/Desktop"
+          },
+          {
+            "label": "Projects",
+            "path": "<root>/home/Projects"
+          },
+          {
+            "label": "c",
+            "path": "<root>/recent/c",
+            "recent": true
+          },
+          {
+            "label": "e",
+            "path": "<root>/recent/e",
+            "recent": true
+          },
+          {
+            "label": "g",
+            "path": "<root>/recent/g",
+            "recent": true
+          },
+          {
+            "label": "i",
+            "path": "<root>/recent/i",
+            "recent": true
+          },
+          {
+            "label": "b",
+            "path": "<root>/recent/b",
+            "recent": true
+          },
+          {
+            "label": "d",
+            "path": "<root>/recent/d",
+            "recent": true
+          },
+          {
+            "label": "f",
+            "path": "<root>/recent/f",
+            "recent": true
+          },
+          {
+            "label": "h",
+            "path": "<root>/recent/h",
+            "recent": true
+          }
+        ],
+        "totalCount": 1,
+        "truncated": false
+      },
+      "contentType": "application/json",
+      "method": "GET",
+      "path": "/api/folders?path=%7E%2Fbrowse%2Fwith-child&showHidden=true",
+      "status": 200,
+      "step": "showHidden은 1만"
+    },
+    {
+      "body": {
+        "breadcrumbs": [
+          {
+            "name": "/",
+            "path": "/"
+          },
+          {
+            "name": "<world>",
+            "path": "<root>"
+          },
+          {
+            "name": "home",
+            "path": "<root>/home"
+          },
+          {
+            "name": "browse",
+            "path": "<root>/home/browse"
+          },
+          {
+            "name": "with-child",
+            "path": "<root>/home/browse/with-child"
+          }
+        ],
+        "children": [
+          {
+            "hasChildren": false,
+            "hints": [],
+            "name": "sub",
+            "path": "<root>/home/browse/with-child/sub"
+          }
+        ],
+        "parent": "<root>/home/browse",
+        "path": "<root>/home/browse/with-child",
+        "shortcuts": [
+          {
+            "label": "홈",
+            "path": "<root>/home"
+          },
+          {
+            "label": "바탕화면",
+            "path": "<root>/home/Desktop"
+          },
+          {
+            "label": "Projects",
+            "path": "<root>/home/Projects"
+          },
+          {
+            "label": "c",
+            "path": "<root>/recent/c",
+            "recent": true
+          },
+          {
+            "label": "e",
+            "path": "<root>/recent/e",
+            "recent": true
+          },
+          {
+            "label": "g",
+            "path": "<root>/recent/g",
+            "recent": true
+          },
+          {
+            "label": "i",
+            "path": "<root>/recent/i",
+            "recent": true
+          },
+          {
+            "label": "b",
+            "path": "<root>/recent/b",
+            "recent": true
+          },
+          {
+            "label": "d",
+            "path": "<root>/recent/d",
+            "recent": true
+          },
+          {
+            "label": "f",
+            "path": "<root>/recent/f",
+            "recent": true
+          },
+          {
+            "label": "h",
+            "path": "<root>/recent/h",
+            "recent": true
+          }
+        ],
+        "totalCount": 1,
+        "truncated": false
+      },
+      "contentType": "application/json",
+      "method": "GET",
+      "path": "/api/folders?path=<root>%2Fhome%2Fbrowse%2Fwith-child%2F",
+      "status": 200,
+      "step": "절대 경로와 끝 빗금"
+    },
+    {
+      "body": {
+        "breadcrumbs": [
+          {
+            "name": "/",
+            "path": "/"
+          },
+          {
+            "name": "<world>",
+            "path": "<root>"
+          },
+          {
+            "name": "home",
+            "path": "<root>/home"
+          },
+          {
+            "name": "browse",
+            "path": "<root>/home/browse"
+          },
+          {
+            "name": "with-file",
+            "path": "<root>/home/browse/with-file"
+          }
+        ],
+        "children": [],
+        "parent": "<root>/home/browse",
+        "path": "<root>/home/browse/with-file",
+        "shortcuts": [
+          {
+            "label": "홈",
+            "path": "<root>/home"
+          },
+          {
+            "label": "바탕화면",
+            "path": "<root>/home/Desktop"
+          },
+          {
+            "label": "Projects",
+            "path": "<root>/home/Projects"
+          },
+          {
+            "label": "c",
+            "path": "<root>/recent/c",
+            "recent": true
+          },
+          {
+            "label": "e",
+            "path": "<root>/recent/e",
+            "recent": true
+          },
+          {
+            "label": "g",
+            "path": "<root>/recent/g",
+            "recent": true
+          },
+          {
+            "label": "i",
+            "path": "<root>/recent/i",
+            "recent": true
+          },
+          {
+            "label": "b",
+            "path": "<root>/recent/b",
+            "recent": true
+          },
+          {
+            "label": "d",
+            "path": "<root>/recent/d",
+            "recent": true
+          },
+          {
+            "label": "f",
+            "path": "<root>/recent/f",
+            "recent": true
+          },
+          {
+            "label": "h",
+            "path": "<root>/recent/h",
+            "recent": true
+          }
+        ],
+        "totalCount": 0,
+        "truncated": false
+      },
+      "contentType": "application/json",
+      "method": "GET",
+      "path": "/api/folders?path=%7E%2Fbrowse%2Fwith-child%2F..%2Fwith-file",
+      "status": 200,
+      "step": "위로 가기"
+    },
+    {
+      "body": {
+        "breadcrumbs": [
+          {
+            "name": "/",
+            "path": "/"
+          },
+          {
+            "name": "<world>",
+            "path": "<root>"
+          },
+          {
+            "name": "home",
+            "path": "<root>/home"
+          },
+          {
+            "name": "browse",
+            "path": "<root>/home/browse"
+          },
+          {
+            "name": "with-child",
+            "path": "<root>/home/browse/with-child"
+          }
+        ],
+        "children": [
+          {
+            "hasChildren": false,
+            "hints": [],
+            "name": "sub",
+            "path": "<root>/home/browse/with-child/sub"
+          }
+        ],
+        "parent": "<root>/home/browse",
+        "path": "<root>/home/browse/with-child",
+        "shortcuts": [
+          {
+            "label": "홈",
+            "path": "<root>/home"
+          },
+          {
+            "label": "바탕화면",
+            "path": "<root>/home/Desktop"
+          },
+          {
+            "label": "Projects",
+            "path": "<root>/home/Projects"
+          },
+          {
+            "label": "c",
+            "path": "<root>/recent/c",
+            "recent": true
+          },
+          {
+            "label": "e",
+            "path": "<root>/recent/e",
+            "recent": true
+          },
+          {
+            "label": "g",
+            "path": "<root>/recent/g",
+            "recent": true
+          },
+          {
+            "label": "i",
+            "path": "<root>/recent/i",
+            "recent": true
+          },
+          {
+            "label": "b",
+            "path": "<root>/recent/b",
+            "recent": true
+          },
+          {
+            "label": "d",
+            "path": "<root>/recent/d",
+            "recent": true
+          },
+          {
+            "label": "f",
+            "path": "<root>/recent/f",
+            "recent": true
+          },
+          {
+            "label": "h",
+            "path": "<root>/recent/h",
+            "recent": true
+          }
+        ],
+        "totalCount": 1,
+        "truncated": false
+      },
+      "contentType": "application/json",
+      "method": "GET",
+      "path": "/api/folders?path=%7E%2Fbrowse%2Flink-dir",
+      "status": 200,
+      "step": "링크는 실제 경로로 푼다"
+    },
+    {
+      "body": {
+        "breadcrumbs": [
+          {
+            "name": "/",
+            "path": "/"
+          },
+          {
+            "name": "<world>",
+            "path": "<root>"
+          },
+          {
+            "name": "home",
+            "path": "<root>/home"
+          },
+          {
+            "name": "browse",
+            "path": "<root>/home/browse"
+          }
+        ],
+        "children": [
+          {
+            "hasChildren": false,
+            "hints": [],
+            "name": "_under",
+            "path": "<root>/home/browse/_under"
+          },
+          {
+            "hasChildren": false,
+            "hints": [],
+            "name": "10",
+            "path": "<root>/home/browse/10"
+          },
+          {
+            "hasChildren": false,
+            "hints": [],
+            "name": "9",
+            "path": "<root>/home/browse/9"
+          },
+          {
+            "hasChildren": false,
+            "hints": [],
+            "name": "가게",
+            "path": "<root>/home/browse/가게"
+          },
+          {
+            "hasChildren": false,
+            "hints": [],
+            "name": "나무",
+            "path": "<root>/home/browse/나무"
+          },
+          {
+            "hasChildren": false,
+            "hints": [],
+            "name": "쇼핑 몰",
+            "path": "<root>/home/browse/쇼핑 몰"
+          },
+          {
+            "hasChildren": false,
+            "hints": [],
+            "name": "漢字",
+            "path": "<root>/home/browse/漢字"
+          },
+          {
+            "hasChildren": false,
+            "hints": [],
+            "name": "a-b",
+            "path": "<root>/home/browse/a-b"
+          },
+          {
+            "hasChildren": false,
+            "hints": [],
+            "name": "ab",
+            "path": "<root>/home/browse/ab"
+          },
+          {
+            "hasChildren": false,
+            "hints": [],
+            "name": "apple",
+            "path": "<root>/home/browse/apple"
+          },
+          {
+            "hasChildren": false,
+            "hints": [],
+            "name": "apple10",
+            "path": "<root>/home/browse/apple10"
+          },
+          {
+            "hasChildren": false,
+            "hints": [],
+            "name": "apple2",
+            "path": "<root>/home/browse/apple2"
+          },
+          {
+            "hasChildren": false,
+            "hints": [],
+            "name": "bad-json",
+            "path": "<root>/home/browse/bad-json"
+          },
+          {
+            "hasChildren": false,
+            "hints": [],
+            "name": "Banana",
+            "path": "<root>/home/browse/Banana"
+          },
+          {
+            "hasChildren": false,
+            "hints": [],
+            "name": "dep-removed",
+            "path": "<root>/home/browse/dep-removed"
+          },
+          {
+            "hasChildren": false,
+            "hints": [],
+            "name": "Étude",
+            "path": "<root>/home/browse/Étude"
+          },
+          {
+            "hasChildren": false,
+            "hints": [],
+            "name": "fast-no",
+            "path": "<root>/home/browse/fast-no"
+          },
+          {
+            "hasChildren": false,
+            "hints": [
+              "fastapi"
+            ],
+            "name": "fast-req",
+            "path": "<root>/home/browse/fast-req"
+          },
+          {
+            "hasChildren": false,
+            "hints": [
+              "fastapi"
+            ],
+            "name": "fast-toml",
+            "path": "<root>/home/browse/fast-toml"
+          },
+          {
+            "hasChildren": true,
+            "hints": [],
+            "name": "link-dir",
+            "path": "<root>/home/browse/link-dir"
+          },
+          {
+            "hasChildren": false,
+            "hints": [
+              "nextjs",
+              "compose",
+              "git",
+              "studio-yaml",
+              "registered"
+            ],
+            "name": "next-app",
+            "path": "<root>/home/browse/next-app"
+          },
+          {
+            "hasChildren": false,
+            "hints": [],
+            "name": "only-hidden-child",
+            "path": "<root>/home/browse/only-hidden-child"
+          },
+          {
+            "hasChildren": false,
+            "hints": [],
+            "name": "only-modules",
+            "path": "<root>/home/browse/only-modules"
+          },
+          {
+            "hasChildren": false,
+            "hints": [
+              "spring-boot"
+            ],
+            "name": "spring-gradle",
+            "path": "<root>/home/browse/spring-gradle"
+          },
+          {
+            "hasChildren": false,
+            "hints": [
+              "spring-boot"
+            ],
+            "name": "spring-maven",
+            "path": "<root>/home/browse/spring-maven"
+          },
+          {
+            "hasChildren": false,
+            "hints": [
+              "vite"
+            ],
+            "name": "vite-app",
+            "path": "<root>/home/browse/vite-app"
+          },
+          {
+            "hasChildren": true,
+            "hints": [],
+            "name": "with-child",
+            "path": "<root>/home/browse/with-child"
+          },
+          {
+            "hasChildren": false,
+            "hints": [],
+            "name": "with-file",
+            "path": "<root>/home/browse/with-file"
+          },
+          {
+            "hasChildren": false,
+            "hints": [],
+            "name": "zeta",
+            "path": "<root>/home/browse/zeta"
+          },
+          {
+            "hasChildren": false,
+            "hints": [],
+            "name": "ZZZ",
+            "path": "<root>/home/browse/ZZZ"
+          }
+        ],
+        "parent": "<root>/home",
+        "path": "<root>/home/browse",
+        "shortcuts": [
+          {
+            "label": "홈",
+            "path": "<root>/home"
+          },
+          {
+            "label": "바탕화면",
+            "path": "<root>/home/Desktop"
+          },
+          {
+            "label": "Projects",
+            "path": "<root>/home/Projects"
+          },
+          {
+            "label": "c",
+            "path": "<root>/recent/c",
+            "recent": true
+          },
+          {
+            "label": "e",
+            "path": "<root>/recent/e",
+            "recent": true
+          },
+          {
+            "label": "g",
+            "path": "<root>/recent/g",
+            "recent": true
+          },
+          {
+            "label": "i",
+            "path": "<root>/recent/i",
+            "recent": true
+          },
+          {
+            "label": "b",
+            "path": "<root>/recent/b",
+            "recent": true
+          },
+          {
+            "label": "d",
+            "path": "<root>/recent/d",
+            "recent": true
+          },
+          {
+            "label": "f",
+            "path": "<root>/recent/f",
+            "recent": true
+          },
+          {
+            "label": "h",
+            "path": "<root>/recent/h",
+            "recent": true
+          }
+        ],
+        "totalCount": 30,
+        "truncated": false
+      },
+      "contentType": "application/json",
+      "method": "GET",
+      "path": "/api/folders?path=%7Ebrowse",
+      "status": 200,
+      "step": "빗금 없는 ~는 홈 아래다"
+    },
+    {
+      "body": {
+        "breadcrumbs": [
+          {
+            "name": "/",
+            "path": "/"
+          },
+          {
+            "name": "<world>",
+            "path": "<root>"
+          },
+          {
+            "name": "home",
+            "path": "<root>/home"
+          },
+          {
+            "name": "browse",
+            "path": "<root>/home/browse"
+          },
+          {
+            "name": "with-file",
+            "path": "<root>/home/browse/with-file"
+          }
+        ],
+        "children": [],
+        "parent": "<root>/home/browse",
+        "path": "<root>/home/browse/with-file",
+        "shortcuts": [
+          {
+            "label": "홈",
+            "path": "<root>/home"
+          },
+          {
+            "label": "바탕화면",
+            "path": "<root>/home/Desktop"
+          },
+          {
+            "label": "Projects",
+            "path": "<root>/home/Projects"
+          },
+          {
+            "label": "c",
+            "path": "<root>/recent/c",
+            "recent": true
+          },
+          {
+            "label": "e",
+            "path": "<root>/recent/e",
+            "recent": true
+          },
+          {
+            "label": "g",
+            "path": "<root>/recent/g",
+            "recent": true
+          },
+          {
+            "label": "i",
+            "path": "<root>/recent/i",
+            "recent": true
+          },
+          {
+            "label": "b",
+            "path": "<root>/recent/b",
+            "recent": true
+          },
+          {
+            "label": "d",
+            "path": "<root>/recent/d",
+            "recent": true
+          },
+          {
+            "label": "f",
+            "path": "<root>/recent/f",
+            "recent": true
+          },
+          {
+            "label": "h",
+            "path": "<root>/recent/h",
+            "recent": true
+          }
+        ],
+        "totalCount": 0,
+        "truncated": false
+      },
+      "contentType": "application/json",
+      "method": "GET",
+      "path": "/api/folders?path=%7E%2Fbrowse%2Fwith-file",
+      "status": 200,
+      "step": "같은 이름이 둘이면 처음 것"
+    },
+    {
+      "body": {
+        "breadcrumbs": [
+          {
+            "name": "/",
+            "path": "/"
+          },
+          {
+            "name": "<world>",
+            "path": "<root>"
+          },
+          {
+            "name": "home",
+            "path": "<root>/home"
+          },
+          {
+            "name": "browse",
+            "path": "<root>/home/browse"
+          },
+          {
+            "name": "쇼핑 몰",
+            "path": "<root>/home/browse/쇼핑 몰"
+          }
+        ],
+        "children": [],
+        "parent": "<root>/home/browse",
+        "path": "<root>/home/browse/쇼핑 몰",
+        "shortcuts": [
+          {
+            "label": "홈",
+            "path": "<root>/home"
+          },
+          {
+            "label": "바탕화면",
+            "path": "<root>/home/Desktop"
+          },
+          {
+            "label": "Projects",
+            "path": "<root>/home/Projects"
+          },
+          {
+            "label": "c",
+            "path": "<root>/recent/c",
+            "recent": true
+          },
+          {
+            "label": "e",
+            "path": "<root>/recent/e",
+            "recent": true
+          },
+          {
+            "label": "g",
+            "path": "<root>/recent/g",
+            "recent": true
+          },
+          {
+            "label": "i",
+            "path": "<root>/recent/i",
+            "recent": true
+          },
+          {
+            "label": "b",
+            "path": "<root>/recent/b",
+            "recent": true
+          },
+          {
+            "label": "d",
+            "path": "<root>/recent/d",
+            "recent": true
+          },
+          {
+            "label": "f",
+            "path": "<root>/recent/f",
+            "recent": true
+          },
+          {
+            "label": "h",
+            "path": "<root>/recent/h",
+            "recent": true
+          }
+        ],
+        "totalCount": 0,
+        "truncated": false
+      },
+      "contentType": "application/json",
+      "method": "GET",
+      "path": "/api/folders?path=~/browse/%EC%87%BC%ED%95%91+%EB%AA%B0&path=/",
+      "status": 200,
+      "step": "쿼리의 + 는 공백이다"
+    },
+    {
+      "body": {
+        "breadcrumbs": [
+          {
+            "name": "/",
+            "path": "/"
+          },
+          {
+            "name": "<world>",
+            "path": "<root>"
+          },
+          {
+            "name": "many",
+            "path": "<root>/many"
+          }
+        ],
+        "children": [
+          {
+            "name": "500개: d0 d1 d10 d100 d101 d102 d103 d104 d105 d106 d107 d108 d109 d11 d110 d111 d112 d113 d114 d115 d116 d117 d118 d119 d12 d120 d121 d122 d123 d124 d125 d126 d127 d128 d129 d13 d130 d131 d132 d133 d134 d135 d136 d137 d138 d139 d14 d140 d141 d142 d143 d144 d145 d146 d147 d148 d149 d15 d150 d151 d152 d153 d154 d155 d156 d157 d158 d159 d16 d160 d161 d162 d163 d164 d165 d166 d167 d168 d169 d17 d170 d171 d172 d173 d174 d175 d176 d177 d178 d179 d18 d180 d181 d182 d183 d184 d185 d186 d187 d188 d189 d19 d190 d191 d192 d193 d194 d195 d196 d197 d198 d199 d2 d20 d200 d201 d202 d203 d204 d205 d206 d207 d208 d209 d21 d210 d211 d212 d213 d214 d215 d216 d217 d218 d219 d22 d220 d221 d222 d223 d224 d225 d226 d227 d228 d229 d23 d230 d231 d232 d233 d234 d235 d236 d237 d238 d239 d24 d240 d241 d242 d243 d244 d245 d246 d247 d248 d249 d25 d250 d251 d252 d253 d254 d255 d256 d257 d258 d259 d26 d260 d261 d262 d263 d264 d265 d266 d267 d268 d269 d27 d270 d271 d272 d273 d274 d275 d276 d277 d278 d279 d28 d280 d281 d282 d283 d284 d285 d286 d287 d288 d289 d29 d290 d291 d292 d293 d294 d295 d296 d297 d298 d299 d3 d30 d300 d301 d302 d303 d304 d305 d306 d307 d308 d309 d31 d310 d311 d312 d313 d314 d315 d316 d317 d318 d319 d32 d320 d321 d322 d323 d324 d325 d326 d327 d328 d329 d33 d330 d331 d332 d333 d334 d335 d336 d337 d338 d339 d34 d340 d341 d342 d343 d344 d345 d346 d347 d348 d349 d35 d350 d351 d352 d353 d354 d355 d356 d357 d358 d359 d36 d360 d361 d362 d363 d364 d365 d366 d367 d368 d369 d37 d370 d371 d372 d373 d374 d375 d376 d377 d378 d379 d38 d380 d381 d382 d383 d384 d385 d386 d387 d388 d389 d39 d390 d391 d392 d393 d394 d395 d396 d397 d398 d399 d4 d40 d400 d401 d402 d403 d404 d405 d406 d407 d408 d409 d41 d410 d411 d412 d413 d414 d415 d416 d417 d418 d419 d42 d420 d421 d422 d423 d424 d425 d426 d427 d428 d429 d43 d430 d431 d432 d433 d434 d435 d436 d437 d438 d439 d44 d440 d441 d442 d443 d444 d445 d446 d447 d448 d449 d45 d450 d451 d452 d453 d454 d455 d456 d457 d458 d459 d46 d460 d461 d462 d463 d464 d465 d466 d467 d468 d469 d47 d470 d471 d472 d473 d474 d475 d476 d477 d478 d479 d48 d480 d481 d482 d483 d484 d485 d486 d487 d488 d489 d49 d490 d491 d492 d493 d494 d495 d496 d497 d498 d499 d5 d50 d500 d501 d502 d51 d52 d53 d54 d55 d56 d57 d58 d59 d6 d60 d61 d62 d63 d64 d65 d66 d67 d68 d69 d7 d70 d71 d72 d73 d74 d75 d76 d77 d78 d79 d8 d80 d81 d82 d83 d84 d85 d86 d87 d88 d89 d9 d90 d91 d92 d93 d94 d95 d96"
+          }
+        ],
+        "parent": "<root>",
+        "path": "<root>/many",
+        "shortcuts": [
+          {
+            "label": "홈",
+            "path": "<root>/home"
+          },
+          {
+            "label": "바탕화면",
+            "path": "<root>/home/Desktop"
+          },
+          {
+            "label": "Projects",
+            "path": "<root>/home/Projects"
+          },
+          {
+            "label": "c",
+            "path": "<root>/recent/c",
+            "recent": true
+          },
+          {
+            "label": "e",
+            "path": "<root>/recent/e",
+            "recent": true
+          },
+          {
+            "label": "g",
+            "path": "<root>/recent/g",
+            "recent": true
+          },
+          {
+            "label": "i",
+            "path": "<root>/recent/i",
+            "recent": true
+          },
+          {
+            "label": "b",
+            "path": "<root>/recent/b",
+            "recent": true
+          },
+          {
+            "label": "d",
+            "path": "<root>/recent/d",
+            "recent": true
+          },
+          {
+            "label": "f",
+            "path": "<root>/recent/f",
+            "recent": true
+          },
+          {
+            "label": "h",
+            "path": "<root>/recent/h",
+            "recent": true
+          }
+        ],
+        "totalCount": 503,
+        "truncated": true
+      },
+      "contentType": "application/json",
+      "method": "GET",
+      "path": "/api/folders?path=<root>%2Fmany",
+      "status": 200,
+      "step": "500개까지만"
+    },
+    {
+      "body": {
+        "error": "절대 경로(/로 시작)나 ~로 시작하는 경로를 적어 주세요"
+      },
+      "contentType": "application/json",
+      "method": "GET",
+      "path": "/api/folders?path=browse",
+      "status": 400,
+      "step": "상대 경로"
+    },
+    {
+      "body": {
+        "error": "절대 경로(/로 시작)나 ~로 시작하는 경로를 적어 주세요"
+      },
+      "contentType": "application/json",
+      "method": "GET",
+      "path": "/api/folders?path=..%2Fbrowse",
+      "status": 400,
+      "step": "점으로 시작하는 상대 경로"
+    },
+    {
+      "body": {
+        "error": "폴더를 찾을 수 없습니다: <root>/home/browse/nope"
+      },
+      "contentType": "application/json",
+      "method": "GET",
+      "path": "/api/folders?path=%7E%2Fbrowse%2Fnope",
+      "status": 400,
+      "step": "없는 폴더"
+    },
+    {
+      "body": {
+        "error": "폴더가 아닙니다: <root>/home/browse/a-file.txt"
+      },
+      "contentType": "application/json",
+      "method": "GET",
+      "path": "/api/folders?path=%7E%2Fbrowse%2Fa-file.txt",
+      "status": 400,
+      "step": "파일"
+    },
+    {
+      "body": {
+        "error": "폴더를 찾을 수 없습니다: <root>/home/browse/a-file.txt/x"
+      },
+      "contentType": "application/json",
+      "method": "GET",
+      "path": "/api/folders?path=%7E%2Fbrowse%2Fa-file.txt%2Fx",
+      "status": 400,
+      "step": "파일 아래"
+    },
+    {
+      "body": {
+        "error": "폴더를 찾을 수 없습니다: <root>/home/browse/link-broken"
+      },
+      "contentType": "application/json",
+      "method": "GET",
+      "path": "/api/folders?path=%7E%2Fbrowse%2Flink-broken",
+      "status": 400,
+      "step": "끊긴 링크"
+    },
+    {
+      "body": {
+        "error": "폴더를 찾을 수 없습니다: /tmp\u0000/x"
+      },
+      "contentType": "application/json",
+      "method": "GET",
+      "path": "/api/folders?path=%2Ftmp%00%2Fx",
+      "status": 400,
+      "step": "NUL이 든 경로"
+    },
+    {
+      "body": {
+        "error": "이 폴더를 읽을 수 없습니다: EACCES: permission denied, scandir '<root>/locked'"
+      },
+      "contentType": "application/json",
+      "method": "GET",
+      "path": "/api/folders?path=<root>%2Flocked",
+      "status": 400,
+      "step": "읽을 수 없는 폴더"
+    },
+    {
+      "body": {
+        "breadcrumbs": [
+          {
+            "name": "/",
+            "path": "/"
+          },
+          {
+            "name": "<world>",
+            "path": "<root>"
+          },
+          {
+            "name": "home",
+            "path": "<root>/home"
+          },
+          {
+            "name": "browse",
+            "path": "<root>/home/browse"
+          },
+          {
+            "name": "with-child",
+            "path": "<root>/home/browse/with-child"
+          }
+        ],
+        "children": [
+          {
+            "hasChildren": false,
+            "hints": [],
+            "name": "sub",
+            "path": "<root>/home/browse/with-child/sub"
+          }
+        ],
+        "parent": "<root>/home/browse",
+        "path": "<root>/home/browse/with-child",
+        "shortcuts": [
+          {
+            "label": "홈",
+            "path": "<root>/home"
+          },
+          {
+            "label": "바탕화면",
+            "path": "<root>/home/Desktop"
+          },
+          {
+            "label": "Projects",
+            "path": "<root>/home/Projects"
+          }
+        ],
+        "totalCount": 1,
+        "truncated": false
+      },
+      "contentType": "application/json",
+      "method": "GET",
+      "path": "/api/folders?path=%7E%2Fbrowse%2Fwith-child",
+      "status": 200,
+      "step": "등록 파일이 깨져도 보여 준다"
+    }
+  ],
+  "events": {
+    "streams": []
+  },
+  "disk": {
+    "temporary": []
+  },
+  "docker": {
+    "mutating": [],
+    "atShutdown": [],
+    "readKinds": [],
+    "unknown": []
+  }
+}
