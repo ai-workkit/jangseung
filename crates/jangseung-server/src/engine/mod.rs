@@ -104,6 +104,8 @@ pub mod shutdown;
 pub mod snapshot;
 pub mod stop_run;
 pub mod table;
+mod session_status;
+mod start_screen;
 pub mod terminal_core;
 pub mod terminal_draft;
 pub mod gate_repeat_note;

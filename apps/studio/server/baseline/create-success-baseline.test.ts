@@ -37,6 +37,43 @@ describe('세션 만들기의 성공 시나리오', () => {
   });
 });
 
+describe('요구사항 문서가 있는 세션의 현황(Rust 엔진만)', () => {
+  it(
+    '요구사항 상태를 매기지 못하므로 "없음"이라고 답하지 않고 501이다. 문서를 지우면 다시 답한다',
+    async () => {
+      const world = await createWorld({});
+      let target: Target | undefined;
+      try {
+        assertWorldIsolated(world);
+        target = await startRustTarget(world);
+        const driver = new SuccessDriver(target.origin, world);
+        const id = await driver.create('만들기', 's', {});
+        const file = path.join(world.sessionsDir, `${world.projectId}-${id}`, 'docs', 'requirements.md');
+        const status = async () => {
+          await driver.get('현황', `/api/sessions/${id}/status`);
+          return driver.exchanges.at(-1)!;
+        };
+        expect((await status()).status).toBe(200);
+        const { mkdir, rm, symlink, writeFile } = await import('node:fs/promises');
+        await mkdir(path.dirname(file), { recursive: true });
+        await writeFile(file, '# 요구사항\n');
+        const refused = await status();
+        expect(refused.status).toBe(501);
+        expect(JSON.stringify(refused.body)).not.toContain(world.root);
+        await rm(file);
+        await symlink('nowhere', file);
+        expect((await status()).status).toBe(501);
+        await rm(file);
+        expect((await status()).status).toBe(200);
+      } finally {
+        await target?.stop();
+        await world.cleanup();
+      }
+    },
+    120_000,
+  );
+});
+
 describe('좁은 대상이 아닌 만들기(Rust 엔진만)', () => {
   it(
     '다른 AI·계정 지정은 아무것도 만들기 전에 501이고 세션 폴더·임시 폴더·설정 파일·docker 호출이 하나도 늘지 않는다',

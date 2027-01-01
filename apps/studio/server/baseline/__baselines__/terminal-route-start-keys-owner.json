@@ -1,0 +1,82 @@
+{
+  "http": [
+    {
+      "body": {
+        "error": "이 세션은 dev님이 만들었습니다. 만든 사람이나 관리자만 바꿀 수 있습니다"
+      },
+      "contentType": "application/json",
+      "method": "POST",
+      "path": "/api/sessions/<s>/terminal/start-keys",
+      "sent": "{",
+      "status": 403,
+      "step": "eve: 깨진 본문"
+    },
+    {
+      "body": {
+        "error": "이 세션은 dev님이 만들었습니다. 만든 사람이나 관리자만 바꿀 수 있습니다"
+      },
+      "contentType": "application/json",
+      "method": "POST",
+      "path": "/api/sessions/<s>/terminal/start-keys",
+      "sent": "{\"keys\":[\"\\r\"]}",
+      "status": 403,
+      "step": "eve: 답하는 키"
+    },
+    {
+      "body": {
+        "error": "시작 창 키 요청이 올바르지 않습니다: Invalid input: expected object, received undefined"
+      },
+      "contentType": "application/json",
+      "method": "POST",
+      "path": "/api/sessions/<s>/terminal/start-keys",
+      "sent": "{",
+      "status": 400,
+      "step": "root: 깨진 본문"
+    },
+    {
+      "body": {
+        "error": "이 세션의 터미널은 dev님만 움직일 수 있습니다. 관리자는 보고 닫을 수만 있습니다"
+      },
+      "contentType": "application/json",
+      "method": "POST",
+      "path": "/api/sessions/<s>/terminal/start-keys",
+      "sent": "{\"keys\":[\"\\r\"]}",
+      "status": 403,
+      "step": "root: 답하는 키"
+    },
+    {
+      "body": {
+        "error": "시작 창 키 요청이 올바르지 않습니다: Invalid input: expected object, received undefined"
+      },
+      "contentType": "application/json",
+      "method": "POST",
+      "path": "/api/sessions/<s>/terminal/start-keys",
+      "sent": "{",
+      "status": 400,
+      "step": "dev: 깨진 본문"
+    },
+    {
+      "body": {
+        "error": "터미널이 열려 있지 않습니다"
+      },
+      "contentType": "application/json",
+      "method": "POST",
+      "path": "/api/sessions/<s>/terminal/start-keys",
+      "sent": "{\"keys\":[\"\\r\"]}",
+      "status": 409,
+      "step": "dev: 답하는 키"
+    }
+  ],
+  "events": {
+    "streams": []
+  },
+  "disk": {
+    "changed": []
+  },
+  "docker": {
+    "mutating": [],
+    "atShutdown": [],
+    "readKinds": [],
+    "unknown": []
+  }
+}

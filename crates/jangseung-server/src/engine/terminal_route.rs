@@ -21,6 +21,7 @@ use std::convert::Infallible;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::task::{Context, Poll, Waker};
+use std::time::Duration;
 
 use axum::body::Body;
 use axum::http::header::HeaderMap;
@@ -32,6 +33,7 @@ use tokio::time::{interval_at, Instant, Interval, MissedTickBehavior};
 
 use super::create::{self, TerminalMode};
 use super::mutate::{manage_refusal, Refusal, STOPPED};
+use super::start_screen::MAX_START_KEYS;
 use super::serve::{error_json, json_body, locked, not_implemented, plain_id, sse_response, EngineApp, Shared, State, NOT_FOUND};
 use super::table::Engine;
 use super::terminal_core::{SizeRequest, StatusState, Subscription, TerminalMessage, MAX_TERMINAL_INPUT};
@@ -51,6 +53,10 @@ pub const MAX_BODY_BYTES: usize = 4 * 1024 * 1024;
 /// zod의 입력 길이 상한. **글자(코드 포인트) 수**다: 이 zod(4.6.7)의 `string().max()`는 서로게이트 쌍을 한 글자로 센다(이모지 131073개는 지나고 262145개는 거절, 기준 사진 `terminal-route-body`).
 /// UTF-8 바이트 상한(413)은 `TerminalCore::write`가 따로 본다
 const MAX_INPUT_CHARS: usize = MAX_TERMINAL_INPUT;
+/// 시작 창 키 하나의 글자 수 상한(zod)
+const MAX_KEY_CHARS: usize = 8;
+/// 시작 창 키 사이의 간격(Node `START_KEY_GAP_MS`)
+const START_KEY_GAP: Duration = Duration::from_millis(80);
 
 /// 로컬 토큰이 없을 때(`assertLocalToken`)
 const NO_TOKEN: &str = "터미널은 `pnpm studio launch`가 연 창에서 씁니다. 다른 창이면 launch가 찍은 주소로 여세요";
@@ -344,8 +350,8 @@ enum Request {
 }
 
 #[derive(Debug, PartialEq)]
-enum Parsed {
-    Ok(Request),
+enum Parsed<T> {
+    Ok(T),
     /// zod가 거절했다: 첫 문제의 글(`error.issues[0].message`)
     Invalid(String),
     /// Node와 같게 읽는다고 확신할 수 없다
@@ -427,7 +433,7 @@ fn validate(value: Option<&JsValue>) -> Result<Request, String> {
 
 /// `requestSchema.safeParse(await request.json().catch(() => undefined))`. `request.json()`은 UTF-8 BOM을 떼고 잘못된 UTF-8은 U+FFFD로 읽는다.
 /// JSON이 아닌 글은 `undefined`다. 짝 없는 서로게이트·깊이 상한을 넘은 글은 이 읽기가 Node와 같다고 확신할 수 없어 모른다(501)
-fn parse_body(raw: &[u8]) -> Parsed {
+fn parse_body<T>(raw: &[u8], validate: impl FnOnce(Option<&JsValue>) -> Result<T, String>) -> Parsed<T> {
     let raw = raw.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(raw);
     let text = String::from_utf8_lossy(raw);
     let value = match js_json::parse(&text) {
@@ -444,12 +450,12 @@ fn parse_body(raw: &[u8]) -> Parsed {
     }
 }
 
-async fn parse_request(raw: Bytes) -> Parsed {
+async fn parse_request<T: Send + 'static>(raw: Bytes, validate: impl FnOnce(Option<&JsValue>) -> Result<T, String> + Send + 'static) -> Parsed<T> {
     if raw.len() > MAX_BODY_BYTES {
         return Parsed::Unknown("요청 본문이 커서 읽지 않았습니다");
     }
     // 큰 본문(터미널 입력 덩어리)이 실행 스레드를 막지 않게 따로 돌린다
-    tokio::task::spawn_blocking(move || parse_body(&raw)).await.unwrap_or(Parsed::Unknown("요청 본문을 읽다 오류가 났습니다"))
+    tokio::task::spawn_blocking(move || parse_body(&raw, validate)).await.unwrap_or(Parsed::Unknown("요청 본문을 읽다 오류가 났습니다"))
 }
 
 /// `POST /api/sessions/:id/terminal`. 순서(Node `route.ts`): 접근 검사 → 세션을 바꿀 권한(403) → 터미널로 쓸 수 있는 세션(403·404·409) → 본문 검사(400) → 만든 사람 검사(닫기만 건너뜀, 403) → 동작
@@ -464,7 +470,7 @@ pub(super) async fn write(app: &Arc<EngineApp>, user: &str, id: &str, headers: &
             return refusal.into_response();
         }
     }
-    let request = match parse_request(raw).await {
+    let request = match parse_request(raw, validate).await {
         Parsed::Ok(request) => request,
         Parsed::Invalid(message) => return error_json(400, &format!("터미널 요청이 올바르지 않습니다: {message}")),
         Parsed::Unknown(reason) => return not_implemented(&format!("Node와 같은 답을 확신할 수 없어 답하지 않습니다: {reason}")),
@@ -496,6 +502,61 @@ pub(super) async fn write(app: &Arc<EngineApp>, user: &str, id: &str, headers: &
     }
 }
 
+/// `z.object({ keys: z.array(z.string().min(1).max(8)).min(1).max(16) })`가 내는 첫 문제의 글. 너무 긴 배열은 원소를 보기 전에 거절한다(zod 4.6.7에서 확인)
+fn validate_keys(value: Option<&JsValue>) -> Result<Vec<String>, String> {
+    let Some(JsValue::Obj(object)) = value else { return Err(format!("Invalid input: expected object, received {}", received(value))) };
+    let items = match object.get("keys") {
+        Some(JsValue::Arr(items)) => items,
+        other => return Err(format!("Invalid input: expected array, received {}", received(other))),
+    };
+    if items.is_empty() {
+        return Err("Too small: expected array to have >=1 items".to_owned());
+    }
+    if items.len() > MAX_START_KEYS {
+        return Err(format!("Too big: expected array to have <={MAX_START_KEYS} items"));
+    }
+    let mut keys = Vec::new();
+    for item in items {
+        let JsValue::Str(key) = item else { return Err(format!("Invalid input: expected string, received {}", received(Some(item)))) };
+        match key.chars().count() {
+            0 => return Err("Too small: expected string to have >=1 characters".to_owned()),
+            chars if chars > MAX_KEY_CHARS => return Err(format!("Too big: expected string to have <={MAX_KEY_CHARS} characters")),
+            _ => keys.push(key.clone()),
+        }
+    }
+    Ok(keys)
+}
+
+/// `POST /api/sessions/:id/terminal/start-keys`(#1873, ADR-352). 터미널 입력(`write`)과 같은 검사를 같은 순서로 거친 뒤,
+/// 시작 창인지와 키 묶음은 `TerminalCore::write_start_keys`가 키마다 확인한다
+pub(super) async fn start_keys(app: &Arc<EngineApp>, user: &str, id: &str, headers: &HeaderMap, raw: Bytes) -> Response {
+    let (shared, policy) = match prelude(app, headers).await {
+        Ok(ready) => ready,
+        Err(response) => return response,
+    };
+    {
+        let engine = locked(&shared);
+        if let Err(refusal) = manage_refusal(&engine, id, user, &policy).and_then(|()| target_refusal(app, &engine, id)) {
+            return refusal.into_response();
+        }
+    }
+    let keys = match parse_request(raw, validate_keys).await {
+        Parsed::Ok(keys) => keys,
+        Parsed::Invalid(message) => return error_json(400, &format!("시작 창 키 요청이 올바르지 않습니다: {message}")),
+        Parsed::Unknown(reason) => return not_implemented(&format!("Node와 같은 답을 확신할 수 없어 답하지 않습니다: {reason}")),
+    };
+    if let Err(refusal) = owner_refusal(app, &locked(&shared), id, user) {
+        return refusal.into_response();
+    }
+    // 여기부터 `id`는 위에서 권한을 확인한 그 글자다. 손님이 연결을 끊어도 Node처럼 묶음을 끝까지 보낸다(중간에서 멈추면 선택만 옮겨 놓고 답하지 않는다)
+    let (core, id) = (app.terminals().clone(), id.to_owned());
+    match tokio::spawn(async move { core.write_start_keys(&id, &keys, START_KEY_GAP).await }).await {
+        Ok(Ok(sent)) => json_body(200, format!("{{\"ok\":true,\"sent\":{sent}}}")),
+        Ok(Err(error)) => error_json(error.status, &error.message),
+        Err(_) => error_json(500, "터미널 요청을 처리하다 오류가 났습니다"),
+    }
+}
+
 type Done = Result<Result<(), super::terminal_core::TerminalError>, tokio::task::JoinError>;
 
 /// 동작의 결과를 응답으로. 실패(패닉)는 삼키지 않고 500이다
@@ -514,8 +575,8 @@ mod tests {
     use jangseung_guard::js_json::JsValue;
     use jangseung_session::SessionRecord;
 
-    fn parsed(text: &str) -> Parsed {
-        parse_body(text.as_bytes())
+    fn parsed(text: &str) -> Parsed<Request> {
+        parse_body(text.as_bytes(), validate)
     }
 
     fn invalid(text: &str) -> String {
@@ -536,7 +597,7 @@ mod tests {
         // 1000.0·1.0e2는 정수다
         assert_eq!(parsed(r#"{"action":"open","cols":1.0e2,"rows":1000.0}"#), Parsed::Ok(Request::Open(SizeRequest { cols: Some(100.0), rows: Some(1000.0) })));
         // UTF-8 BOM은 뗀다
-        assert!(matches!(parse_body(b"\xEF\xBB\xBF{\"action\":\"close\"}"), Parsed::Ok(Request::Close)));
+        assert!(matches!(parse_body(b"\xEF\xBB\xBF{\"action\":\"close\"}", validate), Parsed::Ok(Request::Close)));
     }
 
     /// 기대값은 Node에서 zod를 직접 돌려 얻었다(`apps/studio`의 zod 4.6.7, 첫 문제의 글)
@@ -589,6 +650,24 @@ mod tests {
         assert_eq!(invalid(r#"{"action":"input","data":5}"#), format!("{string} number"));
         assert_eq!(invalid(r#"{"action":"input","data":null}"#), format!("{string} null"));
         assert_eq!(invalid(r#"{"action":"input","data":""}"#), "Too small: expected string to have >=1 characters");
+    }
+
+    #[test]
+    fn 시작_창_키_요청의_zod_글() {
+        let invalid = |text: &str| match parse_body(text.as_bytes(), validate_keys) {
+            Parsed::Invalid(message) => message,
+            other => panic!("{text}: {other:?}"),
+        };
+        assert_eq!(parse_body(r#"{"keys":["\u001b[B","\r"],"extra":1}"#.as_bytes(), validate_keys), Parsed::Ok(vec!["\x1b[B".to_owned(), "\r".to_owned()]));
+        assert_eq!(invalid(""), "Invalid input: expected object, received undefined");
+        assert_eq!(invalid("{}"), "Invalid input: expected array, received undefined");
+        assert_eq!(invalid(r#"{"keys":[]}"#), "Too small: expected array to have >=1 items");
+        assert_eq!(invalid(r#"{"keys":["a",1,""]}"#), "Invalid input: expected string, received number");
+        assert_eq!(invalid(r#"{"keys":["",1]}"#), "Too small: expected string to have >=1 characters");
+        assert_eq!(invalid(r#"{"keys":["123456789"]}"#), "Too big: expected string to have <=8 characters");
+        let many = |last: &str| format!(r#"{{"keys":[{}"{last}"]}}"#, r#""\t","#.repeat(16));
+        assert_eq!(invalid(&many("1")), "Too big: expected array to have <=16 items");
+        assert_eq!(invalid(&many("")), "Too big: expected array to have <=16 items", "배열 길이가 먼저다");
     }
 
     #[test]

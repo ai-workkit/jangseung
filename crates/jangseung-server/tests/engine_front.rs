@@ -406,7 +406,7 @@ async fn 아직_없는_경로와_메서드는_501이고_경로는_원문이_정�
     stream.read_to_end(&mut head).await.unwrap();
     assert!(String::from_utf8_lossy(&head).starts_with("HTTP/1.1 501"), "{}", String::from_utf8_lossy(&head));
     // 아직 옮기지 않은 경로(세션 터미널의 세 라우트는 ADR-278이, 에이전트 목록과 통로는 ADR-341이 답한다: tests/engine_terminal_route.rs·engine_agents.rs)
-    for target in ["/", "/api/ai-accounts", "/api/sessions/a/terminal/x", "/api/agents/x", "/api/agents/", "/api/sessions/a/status", "/api/projects/a/token-report", "/api/projects/a/repository/issues", "/api/sessions/a/events/x", "/api/fleets"] {
+    for target in ["/", "/api/ai-accounts", "/api/sessions/a/terminal/x", "/api/agents/x", "/api/agents/", "/api/sessions/a/status/x", "/api/projects/a/token-report", "/api/projects/a/repository/issues", "/api/sessions/a/events/x", "/api/fleets"] {
         let response = get(&engine, target).await;
         assert_eq!(response.status(), 501, "{target}");
         assert_eq!(header(&response, "content-type").as_deref(), Some("application/json"));
@@ -436,6 +436,7 @@ async fn 아직_없는_경로와_메서드는_501이고_경로는_원문이_정�
     }
     // 정확히 맞는 것은 받는다. 쿼리는 경로에 영향을 주지 않는다
     assert_eq!(get(&engine, "/api/sessions/a?x=1").await.status(), 200);
+    assert_eq!(get(&engine, "/api/sessions/a/status").await.status(), 409, "보관 세션의 현황(ADR-378)");
     // 본문이 있는 GET은 Node가 연결을 다르게 다루므로 받지 않는다
     let with_body = raw_request(engine.port, &format!("GET /api/sessions HTTP/1.1\r\nHost: localhost:3000\r\n{}Content-Length: 2\r\nConnection: close\r\n\r\n{{}}", cookie_line())).await;
     assert_eq!(with_body.status(), 501);

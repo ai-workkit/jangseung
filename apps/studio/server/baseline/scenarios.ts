@@ -127,6 +127,27 @@ export const terminalScenarios: Scenario[] = ([
     },
   },
   {
+    name: 'terminal-session-status',
+    covers: '현황(ADR-098): 요구사항 문서가 없는 세션의 만든 직후·실행 중(지금 요청)·체크포인트를 남긴 뒤, 없는 세션 404, 이 서버에서 멈춘 세션도 답한다',
+    options: terminalOptions(),
+    files: ['app/hello.txt'],
+    run: async ({ start, cli, driver }) => {
+      const id = await start();
+      const status = (step: string, session = id) => driver.call(step, 'GET', `/api/sessions/${session}/status`);
+      await status('만든 직후');
+      const claude = await cli(id);
+      await claude.prompt('hello.txt를 고쳐 주세요');
+      await claude.write('app/hello.txt', '터미널 수정\n');
+      await status('실행 중');
+      await claude.stop('고쳤습니다.');
+      await driver.waitFor('실행 끝', (event) => event.type === 'run_finished');
+      await status('체크포인트를 남긴 뒤');
+      await status('없는 세션', 'no-such');
+      await driver.call('멈추기', 'DELETE', `/api/sessions/${id}`);
+      await status('멈춘 뒤');
+    },
+  },
+  {
     name: 'terminal-gate-feedback-then-pass',
     covers: '터미널 Stop 훅: 게이트 실패는 훅 응답(decision: block)으로 CLI에 돌려주고, 고친 뒤 다시 확인해 통과하면 체크포인트',
     options: terminalOptions({ files: WITH_TEST, docker: { rules: failExec(1) } }),

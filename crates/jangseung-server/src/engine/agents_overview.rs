@@ -24,6 +24,7 @@ use jangseung_session::json_text::event_to_file;
 
 use super::agents_pending::PendingFiles;
 use super::serve::{locked, Shared};
+use super::start_screen::{self, START_PENDING_MESSAGE};
 use super::terminal_activity::{parse_iso_ms, ActivityView, Subagent, SubagentState};
 use super::terminal_core::{Foreground, TerminalCore};
 use crate::auth::Env;
@@ -34,11 +35,6 @@ const OVERVIEW_TAIL: usize = 40;
 const TITLE_CHARS: usize = 80;
 /// 개입 사유 한 줄은 이 글자 수로 줄인다
 const REASON_CHARS: usize = 120;
-/// 첫 요청을 넘긴 뒤 이만큼 지나도 CLI가 뜨지 않으면 시작 창에서 멈춘 것으로 본다(#966).
-/// Node는 이 판정을 `start-screen.ts`의 `startScreenPending`으로 두고 시작 창 키 보내기(`POST …/terminal/start-keys`, #1873)도 같은 판정을 쓴다.
-/// 이 엔진에는 그 길이 없다(없는 라우트라 키를 보내지 않는다: 닫는 쪽). 상태 표시의 "앞 프로세스가 셸이면 시작 창이 아니다"는 Node와 같게 둔다(`terminal_status`)
-const START_PENDING_MS: u64 = 8_000;
-const START_PENDING_MESSAGE: &str = "그 칸에서 폴더 신뢰 등 CLI 시작 창에 답하세요";
 
 type Res<T> = Result<T, String>;
 
@@ -597,7 +593,7 @@ fn draft_of(text: Option<&str>) -> Option<JsValue> {
 /// `terminalStatusOf(terminal, snapshot, now)`. "쓰다 만 글"(`draft`)은 입력창에 되살리지 못한 글이 있을 때만 싣는다(ADR-369).
 /// `foreground_is_shell`은 시작 창으로 보일 때만 부른다(#1873): 앞 프로세스가 셸이라고 확인되면 시작 창이 아니라 CLI가 떠 있지 않다고만 알린다
 fn terminal_status(cli_alive: bool, start_pending_since: Option<u64>, snapshot: &JsValue, now: u64, draft: Option<&str>, foreground_is_shell: impl FnOnce() -> bool) -> Res<JsValue> {
-    if !cli_alive && start_pending_since.is_some_and(|since| now.saturating_sub(since) >= START_PENDING_MS) && !foreground_is_shell() {
+    if start_screen::pending(cli_alive, start_pending_since, now) && !foreground_is_shell() {
         return Ok(object(vec![("cli", Some(JsValue::str("down"))), ("waiting", Some(JsValue::str("input"))), ("message", Some(JsValue::str(START_PENDING_MESSAGE))), ("draft", draft_of(draft))]));
     }
     if snapshot.prop("terminalInferred").is_some_and(JsValue::truthy) {
@@ -997,7 +993,7 @@ mod tests {
             (jangseung_guard::js_json::stringify(&status), asked.get())
         };
         let started = Some(1_000);
-        let late = 1_000 + START_PENDING_MS;
+        let late = 1_000 + start_screen::START_PENDING_MS;
         assert_eq!(shown(false, started, late, true), (r#"{"cli":"down"}"#.to_owned(), 1));
         assert_eq!(shown(false, started, late, false), (format!(r#"{{"cli":"down","waiting":"input","message":"{START_PENDING_MESSAGE}"}}"#), 1));
         // 시작 창이 아니면(CLI가 떠 있음, 첫 요청 없이 엶, 8초 전) 앞 프로세스를 묻지 않는다
