@@ -219,9 +219,14 @@ function helpLines(width: number): string[] {
   ].flatMap((line) => wrapText(line, width, indentOf(line)).map((part) => fit(part, width)));
 }
 
+/** 도움말 화면의 줄. text가 있으면 그 글이다 */
+function readingLines(width: number, text?: string): string[] {
+  return text === undefined ? helpLines(width) : text.split('\n').flatMap((line) => wrapText(` ${line}`, width, 1)).map((line) => fit(line, width));
+}
+
 /** 도움말을 이 화면에서 굴릴 수 있는 만큼(#945). 머리줄 하나와 아래 안내 줄 하나를 뺀 자리에 다 들어가면 0 */
-export function helpMaxOffset(size: { cols: number; rows: number }): number {
-  return Math.max(0, helpLines(size.cols).length - Math.max(1, size.rows - 2));
+export function helpMaxOffset(size: { cols: number; rows: number }, text?: string): number {
+  return Math.max(0, readingLines(size.cols, text).length - Math.max(1, size.rows - 2));
 }
 
 /**
@@ -331,10 +336,11 @@ function renderBody(state: DeskState, size: { cols: number; rows: number }, pane
   }
 
   if (state.help) {
-    const all = helpLines(cols);
+    const all = readingLines(cols, state.helpText);
     const room = Math.max(0, rows - 2);
-    const offset = Math.min(state.helpOffset ?? 0, helpMaxOffset({ cols, rows }));
-    lines.push(...all.slice(offset, offset + room).map((line) => relabel(state, line)));
+    const offset = Math.min(state.helpOffset ?? 0, helpMaxOffset({ cols, rows }, state.helpText));
+    // 앞글쇠 이름은 도움말에서만 바꾼다(오류 글은 받은 그대로다)
+    lines.push(...all.slice(offset, offset + room).map((line) => (state.helpText === undefined ? relabel(state, line) : line)));
     while (lines.length < rows - 1) lines.push(' '.repeat(cols));
     const more = all.length > room;
     const where = more ? ` ${offset + 1}–${Math.min(all.length, offset + room)}/${all.length}줄 · ↑↓ j k 굴리기 · Space PgDn 다음 쪽 ·` : '';

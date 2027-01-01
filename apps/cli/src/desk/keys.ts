@@ -208,6 +208,8 @@ export interface DeskState {
   sidebarHidden?: boolean;
   /** 도움말 화면. ↑↓·j k·PgUp PgDn·Space는 굴리고, 그 밖의 키 하나는 닫기만 한다 */
   help?: boolean;
+  /** 도움말 화면에 도움말 대신 보일 글(새 요청이 실패한 까닭 전체) */
+  helpText?: string;
   /** 도움말을 굴린 줄 수(#945). 화면 크기에 맞춘 최댓값은 그리는 쪽(desk.ts)이 맞춘다 */
   helpOffset?: number;
   /** 세션 멈추기·이어서 작업을 묻는 중. y나 Enter면 하고, 다른 키면 그만둔다 */
@@ -515,7 +517,7 @@ export function handleInput(start: DeskState, chunk: string, final = false): { s
         state = { ...state, helpOffset: Math.max(0, (state.helpOffset ?? 0) + step) };
         continue;
       }
-      state = { ...state, help: false, helpOffset: undefined };
+      state = { ...state, help: false, helpOffset: undefined, helpText: undefined };
       continue;
     }
     if (state.records) {

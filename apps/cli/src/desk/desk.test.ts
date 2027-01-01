@@ -358,6 +358,51 @@ describe('desk 작업대(#860)', () => {
     expect(ctx.client.of('open', 'a')).toHaveLength(2);
   });
 
+  it('새 요청이 실패한 까닭은 길어도 끝까지 볼 수 있고, 닫으면 쓰던 요청이 남는다', async () => {
+    const ctx = setup();
+    ctx.client.startError = `${Array.from({ length: 60 }, (_, at) => `빌드 줄 ${at}`).join('\n')}\n${'가'.repeat(120)}끝말`;
+    const screen = () => ctx.io.all.replace(/\x1b\[[0-9;]*m/g, '');
+    ctx.io.type('\x02n');
+    await tick();
+    if (ctx.app.state.prompt?.step === 'project') ctx.io.type('\r');
+    // AI를 직접 골랐을 때도 보인다
+    ctx.io.type('\t고쳐줘\r');
+    await tick();
+    expect(screen()).toContain('새 요청을 처리하지 못했습니다');
+    expect(screen()).toContain('빌드 줄 1');
+    expect(screen()).not.toContain('끝말');
+    for (let page = 0; page < 10; page += 1) ctx.io.type(' ');
+    await tick();
+    expect(screen()).toContain('끝말');
+    ctx.io.type('x');
+    await tick();
+    expect(ctx.app.state.help).toBe(false);
+    expect(ctx.app.state.prompt).toMatchObject({ text: '고쳐줘', sending: false });
+    // 다음에 여는 도움말은 도움말이다
+    ctx.io.type('\x1b');
+    await tick(100);
+    ctx.io.type('\x02?');
+    await tick();
+    expect(ctx.app.state.helpText).toBeUndefined();
+  });
+
+  it('보내는 동안 새 요청을 닫았으면 화면을 덮지 않고 아래 줄에 까닭을 적는다', async () => {
+    const ctx = setup();
+    let fail: (error: Error) => void = () => {};
+    ctx.client.start = () => new Promise((_, reject) => (fail = reject));
+    ctx.io.type('\x02n');
+    await tick();
+    if (ctx.app.state.prompt?.step === 'project') ctx.io.type('\r');
+    ctx.io.type('고쳐줘\r');
+    await tick();
+    ctx.io.type('\x1b');
+    await tick(100);
+    fail(new Error('도커가 꺼졌습니다'));
+    await tick();
+    expect(ctx.app.state.help).toBeFalsy();
+    expect(ctx.app.state.message).toBe('보내지 못했습니다: 도커가 꺼졌습니다');
+  });
+
   it('새 요청을 보냈지만 서버가 실패 까닭(sendError)을 돌려주면 그것을 보인다', async () => {
     const ctx = setup();
     ctx.client.startResult = { session: { id: 'new' }, routing: { backend: 'claude-code' }, sendError: '설계를 먼저 승인하세요' };
@@ -2232,6 +2277,10 @@ describe('쓰던 요청 글 임시 저장(#1380)', () => {
     await tick(400);
     expect(drafts.kept.get('prompt:p1')).toBe('고쳐 줘');
     ctx.client.startError = undefined;
+    // 첫 키는 까닭 화면을 닫기만 하고, 다시 보내지 않는다
+    ctx.io.type('\r');
+    await tick();
+    expect(ctx.client.started).toHaveLength(1);
     ctx.io.type('\r');
     await tick(400);
     expect(ctx.app.state.prompt).toBeUndefined();
