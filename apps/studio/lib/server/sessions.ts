@@ -399,7 +399,7 @@ interface Session {
    * 폴더 신뢰 기록의 결과(ADR-222). 이 컴퓨터 방식 터미널의 claude가 쓰는 복사 모드 세션만 적는다. 기억에만 둔다
    * (스튜디오를 다시 띄우면 비고, 그러면 안내를 보이지 않는다)
    */
-  folderTrust?: { recorded: true } | { recorded: false; reason: string };
+  folderTrust?: { recorded: true } | { recorded: false; reason: string; /** 사람이 claude에서 한 번 믿으면 되는 원본 폴더. 다른 까닭이면 없다 */ source?: string };
   /** 에이전트 실행을 시작한 횟수. 테스트 탭 실행이 도는 사이에 에이전트 실행이 있었는지 가리는 데 쓴다(ADR-152) */
   runsStarted?: number;
   /**
@@ -6279,7 +6279,7 @@ async function recordFolderTrust(session: Session, seeded: boolean, folders: rea
     for (const [, original] of pairs) {
       const source = await sourceFolderTrusted(original, { sessionsRoot: sessionsRoot(), ...(configDir ? { configDir } : {}) });
       if (source.trusted) continue;
-      session.folderTrust = { recorded: false, reason: source.reason };
+      session.folderTrust = { recorded: false, reason: source.reason, ...(source.notTrusted || source.missing ? { source: original } : {}) };
       if (!source.missing && !source.notTrusted) {
         emit(session, { type: 'notice', text: `claude의 폴더 신뢰를 적지 못했습니다. 터미널에서 claude가 폴더 신뢰를 물으면 직접 고르세요 (${source.reason})`, at: new Date().toISOString() });
       }
@@ -6319,6 +6319,12 @@ async function recordFolderTrust(session: Session, seeded: boolean, folders: rea
 export function sessionFolderTrustFailure(id: string): string | undefined {
   const trust = store.sessions.get(id)?.folderTrust;
   return trust && !trust.recorded ? trust.reason : undefined;
+}
+
+/** 사람이 claude에서 한 번 믿으면 다음 세션부터 신뢰를 묻지 않는 원본 폴더. 이어받은 세션처럼 믿어도 다시 묻는 경우는 undefined */
+export function sessionUntrustedSource(id: string): string | undefined {
+  const trust = store.sessions.get(id)?.folderTrust;
+  return trust && !trust.recorded ? trust.source : undefined;
 }
 
 /**

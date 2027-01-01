@@ -22,6 +22,8 @@ const fake = vi.hoisted(() => ({
   turns: [] as string[],
   requests: {} as Record<string, string>,
   sessions: 0,
+  /** 터미널 안의 CLI가 시작 창(폴더 신뢰 등)에서 멈춰 있는가. 세션 id면 그 세션만 */
+  startScreen: false as boolean | string,
   /** createSession에 넘어간 백엔드와 모델 */
   options: [] as Array<{ backend?: string; modelId?: string }>,
 }));
@@ -102,9 +104,10 @@ vi.mock('./terminal-lane', async (importOriginal) => {
       if (answer.feedback === undefined) return;
     }
   };
+  const stuck = (sessionId: string): boolean => fake.startScreen === true || fake.startScreen === sessionId;
   const driver = {
     open: async () => {},
-    cliAlive: () => true,
+    cliAlive: (id: string) => !stuck(id),
     write: (sessionId: string, data: string) => {
       const pasted = /^\x1b\[200~([\s\S]*)\x1b\[201~$/.exec(data)?.[1];
       if (pasted !== undefined) setTimeout(() => void cli(sessionId, pasted), 0);
@@ -113,7 +116,7 @@ vi.mock('./terminal-lane', async (importOriginal) => {
   return {
     ...actual,
     terminalLaneDriver: driver,
-    runTerminalTask: (sessionId: string, request: string, options: Parameters<typeof actual.runTerminalTask>[2]) => actual.runTerminalTask(sessionId, request, options, { driver, usageGraceMs: 0, pollMs: 5 }),
+    runTerminalTask: (sessionId: string, request: string, options: Parameters<typeof actual.runTerminalTask>[2]) => actual.runTerminalTask(sessionId, request, options, { driver, usageGraceMs: 0, pollMs: 5, atStartScreen: stuck }),
   };
 });
 
@@ -144,6 +147,7 @@ beforeEach(async () => {
   fake.turns = [];
   fake.requests = {};
   fake.sessions = 0;
+  fake.startScreen = false;
   fake.options = [];
   await file('studio.yaml', `version: 1
 name: demo
@@ -301,6 +305,20 @@ describe('명세 파일을 돌린다', () => {
     expect(JSON.stringify(plan.lanes)).toContain('contract.yaml');
   }, 40_000);
 
+  it('CLI가 시작 창에서 멈추면 레인에 사람을 기다린다고 남기고, 답하면 지우고 이어 간다', async () => {
+    fake.agent = good;
+    fake.startScreen = true;
+    const created = await start(header + A);
+    const plan = await until(created.id, (next) => next.lanes[0]?.waitingHuman === true);
+    expect(plan.lanes[0]!.waiting).toContain('시작 창');
+    expect(fake.turns).toEqual([]);
+    fake.startScreen = false;
+    const end = await until(created.id, ended);
+    expect(end.status).toBe('done');
+    expect(end.lanes[0]!.waiting).toBeUndefined();
+    expect(end.lanes[0]!.waitingHuman).toBeUndefined();
+  }, 40_000);
+
   it('이어서 돌리면 확인된 작업은 다시 돌지 않고, 시작할 때의 명세로 돈다', async () => {
     fake.agent = async (task, turn, work) => (task === 'a' ? good(task, turn, work) : file('app/b/wrong.txt', 'x', work));
     const created = await start(header + A + B);
@@ -360,6 +378,22 @@ describe('명세 파일을 돌린다', () => {
     plans.resumeTaskPlan(created.id, 'kim');
     expect(await until(created.id, ended)).toMatchObject({ status: 'done' });
     expect(fake.turns).toEqual(['b#1']);
+  }, 40_000);
+
+  it('시작 창에서 기다리다 스튜디오가 다시 시작됐으면, 이어서 돌릴 때 낡은 기다림을 지운다', async () => {
+    fake.agent = good;
+    fake.startScreen = true;
+    const created = await start(header + A);
+    const before = await until(created.id, (next) => next.lanes[0]?.waitingHuman === true);
+    delete (globalThis as { __bStudioTaskPlans?: unknown }).__bStudioTaskPlans;
+    vi.resetModules();
+    plans = await import('./task-plans');
+    expect(plans.getTaskPlan(created.id, 'kim')).toMatchObject({ status: 'interrupted', lanes: [{ waitingHuman: true }] });
+    // 앞 스튜디오의 레인은 이 프로세스에 아직 돈다. 죽은 것처럼 그 세션은 풀어 주지 않는다
+    fake.startScreen = before.lanes[0]!.sessionId!;
+    const [lane] = plans.resumeTaskPlan(created.id, 'kim').lanes;
+    expect([lane!.waiting, lane!.waitingHuman]).toEqual([undefined, undefined]);
+    expect(await until(created.id, ended)).toMatchObject({ status: 'done' });
   }, 40_000);
 
   it('도는 동안 명세 파일이 바뀌어도 시작할 때의 내용으로 돈다', async () => {

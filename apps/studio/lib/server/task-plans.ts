@@ -966,6 +966,9 @@ function resumePlanFile(plan: TaskPlanView): TaskPlanView {
     lane.sessionId = undefined;
     lane.status = 'queued';
     lane.error = undefined;
+    // 스튜디오가 죽으면 기다리던 글이 남는다. 지금 기다리는 것으로 읽히지 않게 한다
+    lane.waiting = undefined;
+    lane.waitingHuman = undefined;
     lane.finishedAt = undefined;
     for (const task of lane.tasks) {
       if (task.status === 'done') continue;
@@ -1222,8 +1225,9 @@ async function runLane(plan: TaskPlanView, lane: TaskPlanLaneView, start: { obse
             writableScope: task.paths,
             doneTests: taskDoneTests(task),
             ...(plan.planFile ? { plan: planTaskChecks(plan, plan.planFile.contracts, task) } : {}),
-            onWaiting: (note) => {
+            onWaiting: (note, human) => {
               lane.waiting = note;
+              lane.waitingHuman = human ? true : undefined;
               persist(plan);
             },
           },

@@ -215,6 +215,33 @@ describe('세션 터미널 (이슈 #673)', () => {
     await disposeSessionTerminal(id, target.sandboxId, backend);
   });
 
+  it('CLI가 스스로 뜨기를 기다리는 쪽(레인)이 연 터미널도 시작을 기다린다고 남긴다(#2047). 사람이 먼저 열어 둔 터미널이어도 같고, 이미 떠 있으면 남기지 않는다', async () => {
+    const { backend } = fakeBackend();
+    const before = Date.now();
+    await openSessionTerminal(id, target, {}, backend, { awaitCli: true });
+    const since = sessionTerminalPresence(id)?.startPendingSince;
+    expect(since).toBeGreaterThanOrEqual(before);
+    // 다시 불러도 기다린 시각을 새로 세지 않는다
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await openSessionTerminal(id, target, {}, backend, { awaitCli: true });
+    expect(sessionTerminalPresence(id)?.startPendingSince).toBe(since);
+    noteSessionTerminalCli(id, true);
+    await openSessionTerminal(id, target, {}, backend, { awaitCli: true });
+    expect(sessionTerminalPresence(id)).toEqual({ cliAlive: true });
+    await disposeSessionTerminal(id, target.sandboxId, backend);
+
+    // 사람이 칸을 먼저 열었다(보통 길은 남기지 않는다). 그 뒤 레인이 붙는다. 여는 도중에 붙어도 같다
+    for (const late of [false, true]) {
+      const human = openSessionTerminal(id, target, {}, backend);
+      if (late) await human;
+      if (late) expect(sessionTerminalPresence(id)?.startPendingSince).toBeUndefined();
+      await openSessionTerminal(id, target, {}, backend, { awaitCli: true });
+      expect(sessionTerminalPresence(id)?.startPendingSince).toBeDefined();
+      await human;
+      await disposeSessionTerminal(id, target.sandboxId, backend);
+    }
+  });
+
   it('되돌려 주는 최근 출력에는 상한이 있다(오래된 것부터 버린다)', async () => {
     const { backend, record } = fakeBackend();
     await openSessionTerminal(id, target, {}, backend);

@@ -12,13 +12,14 @@ vi.mock('./sessions', () => ({
   cancelRun: () => {},
   sessionFolderTrustFailure: () => undefined,
 }));
+const opens = vi.hoisted(() => [] as unknown[][]);
 vi.mock('./session-terminal', () => ({
-  openSessionTerminal: async () => {},
+  openSessionTerminal: async (...args: unknown[]) => void opens.push(args),
   sessionTerminalCliAlive: () => false,
   writeSessionTerminal: () => {},
 }));
 
-import { runReviewFixOnTerminal, runTerminalTask, type TerminalTaskDeps, type TerminalTaskOptions } from './terminal-lane';
+import { runReviewFixOnTerminal, runTerminalTask, terminalLaneDriver, type TerminalTaskDeps, type TerminalTaskOptions } from './terminal-lane';
 
 const options = (overrides: Partial<TerminalTaskOptions> = {}): TerminalTaskOptions => ({ writableScope: ['api/src'], doneTests: [], ...overrides });
 
@@ -45,12 +46,14 @@ function harness(
     wrap?: boolean;
     /** 폴더 신뢰를 미리 적지 못한 사유(없으면 적었거나 적으려 하지 않은 것) */
     trustFailure?: string;
+    /** 사람이 claude에서 한 번 믿으면 되는 원본 폴더 */
+    untrustedSource?: string;
   } = {},
 ) {
   const writes: string[] = [];
   const contexts: Array<{ writableScope: readonly string[]; doneTests: readonly TaskCardDone[] } | undefined> = [];
   /** 가짜 세션 상태·열린 실행. 테스트가 바꿔 멈춤·늦은 종료·다른 실행을 흉내 낸다 */
-  const state = { status: 'ready' as string, open: config.preOpen as string | undefined, cancels: [] as string[], attention: undefined as { kind: string; message: string } | undefined };
+  const state = { status: 'ready' as string, open: config.preOpen as string | undefined, cancels: [] as string[], attention: undefined as { kind: string; message: string } | undefined, startScreen: false };
   let listener: ((event: StudioEvent) => void) | undefined;
   let pastedText = '';
   let enters = 0;
@@ -96,6 +99,8 @@ function harness(
     status: () => state.status,
     attention: () => state.attention,
     trustFailure: () => config.trustFailure,
+    untrustedSource: () => config.untrustedSource,
+    atStartScreen: () => state.startScreen,
     openRunId: () => state.open,
     cancelRun: (_sessionId, runId) => {
       state.cancels.push(runId);
@@ -132,6 +137,52 @@ describe('터미널 레인의 한 작업', () => {
     expect(h.contexts).toEqual([{ writableScope: ['api/src'], doneTests: [] }, undefined]);
   });
 
+  it('레인이 여는 터미널은 CLI가 스스로 뜨기를 기다린다고 알리고 연다(시작 창 판정을 받게, #2047)', async () => {
+    await terminalLaneDriver.open('s1');
+    expect(opens.at(-1)).toMatchObject(['s1', {}, { cols: 120, rows: 32 }, undefined, { awaitCli: true }]);
+    expect(opens.at(-1)![4]).not.toHaveProperty('initialPrompt');
+  });
+
+  it('CLI가 시작 창에서 멈추면 사람이 답해야 한다고 알리고, 답하면 지우고 이어 간다. 대신 누르지 않는다(#2047)', async () => {
+    let alive = false;
+    const h = harness({ alive: () => alive, trustFailure: '믿은 적이 없어 적지 않았습니다', untrustedSource: '/work/orders' });
+    h.deps.cliTimeoutMs = 10 * 60_000;
+    const waiting: Array<[string | undefined, boolean]> = [];
+    const running = runTerminalTask('s1', 'do it', options({ onWaiting: (note, human) => waiting.push([note, human === true]) }), h.deps);
+    await until(() => waiting.length > 0, '안내가 없습니다');
+    expect(waiting[0]).toEqual([expect.stringContaining('뜨기를 기다립니다'), false]);
+
+    h.state.startScreen = true;
+    await until(() => waiting.at(-1)![1], '사람을 기다린다고 알리지 않았습니다');
+    const note = waiting.at(-1)![0]!;
+    expect(note).toContain('시작 창');
+    expect(note).toContain('10분');
+    // 다음부터 묻지 않게 하는 길: 어느 폴더에서 무엇을 하는지
+    expect(note).toContain('/work/orders');
+    expect(note).toContain('다음부터 묻지 않습니다');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    // 바뀔 때만 알린다. 터미널에는 아무것도 쓰지 않았다
+    expect(waiting).toHaveLength(2);
+    expect(h.writes).toEqual([]);
+
+    alive = true;
+    await until(() => h.writes.length >= 2, '붙여 넣지 않았습니다');
+    expect(waiting.at(-1)).toEqual([undefined, false]);
+    h.emit({ type: 'run_finished', runId: h.startedRunId(), status: 'done', summary: '끝' });
+    await running;
+  });
+
+  it('한 번 믿어도 다시 묻는 세션(이어받은 세션 등)에는 그 까닭만 적고, 신뢰 기록에 문제가 없으면 신뢰 이야기를 하지 않는다. 답이 없으면 그렇게 말하고 실패한다', async () => {
+    for (const [trustFailure, text] of [['다른 세션에서 이어받은 세션이라 적지 않았습니다', '이어받은 세션'], [undefined, '시작 창']] as const) {
+      const h = harness({ alive: false, ...(trustFailure ? { trustFailure } : {}) });
+      h.state.startScreen = true;
+      const notes: string[] = [];
+      await expect(runTerminalTask('s1', 'do it', options({ onWaiting: (note, human) => void (human && notes.push(note!)) }), h.deps)).rejects.toThrow('시작 창에 답이 없어');
+      expect(notes).toEqual([expect.stringContaining(text)]);
+      expect(notes[0]).not.toContain('다음부터 묻지 않습니다');
+    }
+  });
+
   it('실행을 기다리는 동안 CLI가 확인을 기다리면 카드에 그 사실을 보여 주고, 풀리면 지운다(B7)', async () => {
     const h = harness();
     const waiting: Array<string | undefined> = [];
@@ -150,6 +201,23 @@ describe('터미널 레인의 한 작업', () => {
     h.emit({ type: 'run_finished', runId: h.startedRunId(), status: 'done', summary: '끝' });
     await running;
     expect(waiting.at(-1)).toBeUndefined();
+  });
+
+  it('권한·질문 창은 사람을 기다리는 것이고, CLI가 쉰다는 알림(idle_prompt)은 아니다(#2047)', async () => {
+    for (const [kind, human] of [['permission_prompt', true], ['elicitation_dialog', true], ['idle_prompt', false]] as const) {
+      const h = harness();
+      const waiting: Array<[string | undefined, boolean]> = [];
+      const running = runTerminalTask('s1', 'do it', options({ onWaiting: (note, asked) => waiting.push([note, asked === true]) }), h.deps);
+      await until(() => h.writes.length >= 2, '붙여 넣지 않았습니다');
+      h.state.attention = { kind, message: '확인' };
+      await until(() => waiting.at(-1)?.[0]?.includes('확인을 기다립니다') === true, '확인 기다림을 알리지 않았습니다');
+      expect(waiting.at(-1)![1]).toBe(human);
+      h.state.attention = undefined;
+      await until(() => waiting.at(-1)?.[0] === undefined, '기다림을 지우지 않았습니다');
+      expect(waiting.at(-1)![1]).toBe(false);
+      h.emit({ type: 'run_finished', runId: h.startedRunId(), status: 'done', summary: '끝' });
+      await running;
+    }
   });
 
   it('CLI가 늦게 떠도 기다렸다가 진행하고, 기다리는 동안 무엇을 기다리는지 알린다', async () => {

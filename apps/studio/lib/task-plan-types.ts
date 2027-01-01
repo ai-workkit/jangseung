@@ -149,6 +149,8 @@ export interface TaskPlanLaneView {
   tasks: TaskPlanTaskView[];
   /** 지금 무엇을 기다리는지 화면에 보여 줄 한 줄(터미널 레인). 없으면 없다 */
   waiting?: string;
+  /** `waiting`이 사람을 기다리는 것이다: 그 세션의 터미널에서 답해야 이어진다(CLI 시작 창, 권한 확인 등) */
+  waitingHuman?: true;
   error?: string;
   /** 세션 생성부터 준비까지 걸린 시간 */
   bootMs?: number;
