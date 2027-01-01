@@ -2,6 +2,7 @@ import { execFile, spawn as spawnProcess } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { chmodSync, closeSync, openSync } from 'node:fs';
 import { access, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { connect, createServer } from 'node:net';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { ensureExamples, readInstallMarker, type InstallMarker } from '../install-mode';
@@ -22,6 +23,14 @@ export const STUDIO_MARKER = 'b-studio';
 
 /** 떠 있는지·준비됐는지 보는 경로. 응답 본문의 `app`이 b-studio 표지다. 스튜디오에는 화면이 없다(ADR-186) */
 export const HEALTH_PATH = '/api/health';
+
+/** 포트를 적지 않았을 때 먼저 쓰는 포트 */
+export const DEFAULT_PORT = 3000;
+/**
+ * 기본 포트를 다른 프로그램이 쓸 때 차례로 보는 자리. 무작위로 고르지 않는다: 같은 때에 뜬 두 launch가 같은 포트를 골라야
+ * 잠금에서 진 쪽이 이긴 서버를 그 포트에서 기다린다(ADR-308의 경쟁 처리)
+ */
+const SPARE_PORTS: readonly number[] = Array.from({ length: 50 }, (_, index) => 3100 + index);
 
 const READY_TIMEOUT_MS = 90_000;
 const READY_INTERVAL_MS = 1_000;
@@ -86,6 +95,8 @@ export interface LaunchDeps {
   spawn: (command: string, args: readonly string[], options: { cwd: string; env: NodeJS.ProcessEnv; logPath: string }) => { pid: number | undefined };
   /** 앞단 실행 파일로 잠금이 비었는지 본다(잠깐 잡았다 놓는다). 서버가 되는 것은 launch가 아니라 앞단이다 */
   probeLock: (frontBinary: string, lockFile: string) => Promise<LockState>;
+  /** 이 컴퓨터의 루프백에서 누가 이 포트를 듣고 있는가. 바이트를 보내지 않는다(무엇인지 모르는 프로그램에 요청하지 않는다) */
+  portInUse: (port: number) => Promise<boolean>;
   /** pid가 살아 있는지(스테일한 서버를 죽이기 전에 확인한다) */
   isAlive: (pid: number) => boolean;
   /** 분리해 띄운 프로세스 그룹에 신호를 보낸다(`jangseung stop`과 같은 방식) */
@@ -117,7 +128,14 @@ export interface LaunchDeps {
 
 export interface LaunchOptions {
   mode: LaunchMode;
-  port: number;
+  /** 사람이 정한 포트. 없으면 떠 있는 스튜디오의 포트를 찾고, 없으면 DEFAULT_PORT나 빈 포트를 고른다(ADR-379) */
+  port?: number;
+  /** 쓰게 된 포트를 알린다(포트를 정하지 않았을 때 부르는 쪽이 붙을 곳을 안다) */
+  onPort?: (port: number) => void;
+  /** Docker가 꺼져 있어도 묻지 않고 띄운다. AI 새 요청에 필요하다는 것만 알린다(desk와 셸 칸은 Docker를 쓰지 않는다) */
+  dockerOptional?: boolean;
+  /** 안내에 포트와 주소를 적지 않는다(바로 desk를 여는 길). 주소는 `jangseung status`에 있다 */
+  hidePort?: boolean;
   /** 새로 띄울 때 서버 환경에 채울 값. 사용자가 이미 정한 변수는 덮어쓰지 않는다 */
   serverEnv?: Record<string, string>;
   /** 새로 띄운 서버를 기다리는 동안 확인할 때마다 지난 시간(ms)을 알린다(진행 표시용) */
@@ -176,35 +194,40 @@ export function launchArgs(port: number, runDir: string, lockFile: string, serve
  * 브라우저는 열지 않는다(화면은 터미널 작업대뿐, ADR-186). 실패하면 로그 끝을 보여 주고 종료 코드 1.
  */
 export async function runLaunch(options: LaunchOptions, deps: LaunchDeps): Promise<number> {
-  const url = studioUrl(options.port);
-  const origin = studioOrigin(options.port);
   const envMode = MODE_ENV[options.mode];
   const info = (text: string) => console.log(text);
 
   const frontBinary = frontBinaryPath(deps.repoRoot);
   // 서버를 죽인 뒤 다시 띄우는 길이면 true. 이때 잠금이 아직 쥐어져 있으면 옛 서버가 안 끝난 것이다
   let restarting = false;
+  // 포트를 적지 않았으면 launch가 남긴 기록에서 떠 있는 스튜디오를 찾는다. 기록이 없으면 어느 포트에도 요청하지 않고 아래에서 고른다
+  const auto = options.port === undefined;
+  let port = options.port ?? (await runningPort(deps, frontBinary));
 
   // 1. 이미 떠 있나 — 새로 띄우지 않고 재사용한다. 단, 중첩 라우트 표가 스테일하면(아래) 재시작한다.
   // 헬스의 표지로 알아본다(화면이 없으니 첫 화면은 보지 않는다)
-  const existing = await deps.probe(`${origin}${HEALTH_PATH}`);
-  if (existing.reachable) {
+  const existing = port === undefined ? undefined : await deps.probe(`${studioOrigin(port)}${HEALTH_PATH}`);
+  if (auto && existing?.reachable && !isBStudioHealth(existing.body)) {
+    // 기록은 남았는데 그 포트를 이제 다른 프로그램이 쓴다. 기록을 버리고 새로 고른다
+    port = undefined;
+  } else if (port !== undefined && existing?.reachable) {
     if (!isBStudioHealth(existing.body)) {
-      console.error(`포트 ${options.port}에 다른 프로그램이 응답합니다. --port로 다른 포트를 지정하세요.`);
+      console.error(`포트 ${port}에 다른 프로그램이 응답합니다. --port로 다른 포트를 지정하세요.`);
       return 1;
     }
     const stored = await readPidFile(deps.paths.pid, envMode);
     // 오래 켜둔 dev 서버는 병합을 여러 번 겪으면 최상위 라우트는 응답해도 중첩 라우트 표가 스테일해질 수 있다.
     // 그러면 여기서 재사용하지 않고 죽인 뒤 2·3단계로 내려가 새로 띄운다
-    const nested = await deps.probe(`${origin}${NESTED_HEALTH_PATH}`);
+    const nested = await deps.probe(`${studioOrigin(port)}${NESTED_HEALTH_PATH}`);
     const stale = !nested.reachable || nested.status !== 200;
     if (!stale) {
-      info(`이미 스튜디오가 ${url}에서 실행 중입니다 (모드 ${stored.mode}).`);
+      info(`이미 스튜디오가 ${options.hidePort ? '' : `${studioUrl(port)}에서 `}실행 중입니다 (모드 ${stored.mode}).`);
+      options.onPort?.(port);
       finish(info);
       await announceUpdate(deps, info);
       return 0;
     }
-    info(`스튜디오가 떠 있지만 라우트 표가 오래된 것 같아 다시 켭니다 (포트 ${options.port}).`);
+    info(`스튜디오가 떠 있지만 라우트 표가 오래된 것 같아 다시 켭니다 (포트 ${port}).`);
     restarting = true;
     if (stored.pid !== null && deps.isAlive(stored.pid)) {
       try {
@@ -227,7 +250,9 @@ export async function runLaunch(options: LaunchOptions, deps: LaunchDeps): Promi
 
   // 2. Docker — 이미 켜져 있으면 건드리지 않는다
   const docker = await deps.exec('docker', ['info']);
-  if (docker.code !== 0) {
+  if (docker.code !== 0 && options.dockerOptional) {
+    info('Docker가 꺼져 있습니다. 터미널은 그대로 쓰고, AI 새 요청을 보내기 전에 켜세요(`colima start` 또는 Docker Desktop).');
+  } else if (docker.code !== 0) {
     const colima = await deps.exec('colima', ['version']);
     if (colima.code !== 0) {
       console.error('Docker를 켤 수 없습니다. Docker Desktop이나 colima를 켜세요(colima가 있으면 `colima start`).');
@@ -289,6 +314,13 @@ export async function runLaunch(options: LaunchOptions, deps: LaunchDeps): Promi
     return 1;
   }
 
+  // 포트를 고른 뒤에 잠금을 본다: 방금 뜬 스튜디오가 그 포트를 열어 비켜 골랐다면 잠금은 이미 그 서버가 쥐고 있어 아래에서 거기에 붙는다
+  const chosen = port ?? (await pickPort(deps));
+  if (chosen === undefined) {
+    console.error(`포트 ${DEFAULT_PORT}과 ${SPARE_PORTS[0]}~${SPARE_PORTS.at(-1)}을 모두 다른 프로그램이 쓰고 있습니다. --port로 빈 포트를 지정하세요.`);
+    return 1;
+  }
+
   // 3c. 서버 잠금 — 쥔 쪽이 있으면 띄우지 않는다. 판정하지 못하면 health 판정(위에서 답이 없었다)으로 계속하되 알린다
   const lock = await deps.probeLock(frontBinary, deps.paths.lock);
   if (lock.state === 'held') return attachToRunning(options, deps, lock.pid, restarting, info);
@@ -311,9 +343,9 @@ export async function runLaunch(options: LaunchOptions, deps: LaunchDeps): Promi
     env.JANGSEUNG_PROJECTS_DIR = installed.examplesDest;
   }
   const serverCommand = installed ? installedServerCommand(deps.repoRoot, installed.nodeBinary) : undefined;
-  const child = deps.spawn(frontBinary, launchArgs(options.port, deps.paths.run, deps.paths.lock, serverCommand), { cwd: deps.repoRoot, env, logPath: deps.paths.log });
-  await writeFile(deps.paths.pid, `${JSON.stringify({ pid: child.pid, port: options.port, mode: options.mode }, null, 2)}\n`, { mode: 0o600 });
-  info(`스튜디오를 시작합니다 (모드 ${options.mode}, 포트 ${options.port}, 로그 ${deps.paths.log})`);
+  const child = deps.spawn(frontBinary, launchArgs(chosen, deps.paths.run, deps.paths.lock, serverCommand), { cwd: deps.repoRoot, env, logPath: deps.paths.log });
+  await writeFile(deps.paths.pid, `${JSON.stringify({ pid: child.pid, port: chosen, mode: options.mode }, null, 2)}\n`, { mode: 0o600 });
+  info(`스튜디오를 시작합니다 (모드 ${options.mode}, ${options.hidePort ? '' : `포트 ${chosen}, `}로그 ${deps.paths.log})`);
 
   // 5. 준비 확인 — 최대 90초, 1초 간격
   const timeoutMs = deps.readyTimeoutMs ?? READY_TIMEOUT_MS;
@@ -327,7 +359,8 @@ export async function runLaunch(options: LaunchOptions, deps: LaunchDeps): Promi
           if (deps.isAlive(spawnedPid)) return false;
           return (await deps.probeLock(frontBinary, deps.paths.lock)).state === 'free';
         };
-  const ready = await waitForReady(deps, `${origin}${HEALTH_PATH}`, timeoutMs, intervalMs, options.onWaiting, gaveUp);
+  const healthUrl = `${studioOrigin(chosen)}${HEALTH_PATH}`;
+  const ready = await waitForReady(deps, async () => healthUrl, timeoutMs, intervalMs, options.onWaiting, gaveUp);
   if (ready === 'exited') {
     console.error(`스튜디오 앞단(PID ${spawnedPid})이 준비되기 전에 끝났습니다. 로그 끝 ${LOG_TAIL_LINES}줄:`);
     for (const line of await tailLog(deps.paths.log, LOG_TAIL_LINES)) console.error(`  ${line}`);
@@ -346,13 +379,14 @@ export async function runLaunch(options: LaunchOptions, deps: LaunchDeps): Promi
   if (lock.state === 'free') {
     const holder = await deps.probeLock(frontBinary, deps.paths.lock);
     if (holder.state === 'held' && holder.pid !== undefined && holder.pid !== child.pid) {
-      await writeFile(deps.paths.pid, `${JSON.stringify({ pid: holder.pid, port: options.port, mode: options.mode }, null, 2)}\n`, { mode: 0o600 });
+      await writeFile(deps.paths.pid, `${JSON.stringify({ pid: holder.pid, port: chosen, mode: options.mode }, null, 2)}\n`, { mode: 0o600 });
       info(`같은 때에 다른 launch가 서버(PID ${holder.pid})를 먼저 띄워 그 서버를 씁니다.`);
     }
   }
 
   // 6. 안내
-  info(`스튜디오가 떴습니다: ${url}`);
+  options.onPort?.(chosen);
+  info(options.hidePort ? '스튜디오가 떴습니다' : `스튜디오가 떴습니다: ${studioUrl(chosen)}`);
   info(`종료: jangseung stop · 로그: ${deps.paths.log}`);
   finish(info);
   await announceUpdate(deps, info);
@@ -375,16 +409,29 @@ async function attachToRunning(options: LaunchOptions, deps: LaunchDeps, holderP
     console.error(`옛 서버${who}가 아직 끝나지 않아(잠금을 쥐고 있습니다) 새로 띄우지 않고 멈춥니다. 잠시 뒤 다시 실행하세요.`);
     return 1;
   }
-  const origin = studioOrigin(options.port);
   info(`이미 다른 launch가 띄운 서버${who}가 있습니다. 새로 띄우지 않고 준비를 기다립니다.`);
   const timeoutMs = deps.readyTimeoutMs ?? READY_TIMEOUT_MS;
   const intervalMs = deps.readyIntervalMs ?? READY_INTERVAL_MS;
-  const ready = await waitForReady(deps, `${origin}${HEALTH_PATH}`, timeoutMs, intervalMs, options.onWaiting);
-  if (ready !== 'ready') {
+  // 포트를 적지 않았으면 그 서버를 띄운 launch가 기록을 남길 때까지 확인할 때마다 다시 읽는다. 기록한 포트라도 표지가 있어야 그 서버로 본다
+  let port = options.port;
+  const ready = await waitForReady(
+    deps,
+    async () => {
+      if (options.port === undefined) port = await runningPort(deps);
+      return port === undefined ? undefined : `${studioOrigin(port)}${HEALTH_PATH}`;
+    },
+    timeoutMs,
+    intervalMs,
+    options.onWaiting,
+    undefined,
+    options.port === undefined ? isBStudioHealth : undefined,
+  );
+  if (ready !== 'ready' || port === undefined) {
     console.error(`서버${who}가 ${Math.round(timeoutMs / 1_000)}초 안에 응답하지 않았습니다. 새로 띄우지 않았습니다. 로그: ${deps.paths.log}`);
     return 1;
   }
-  info(`이미 스튜디오가 ${studioUrl(options.port)}에서 실행 중입니다.`);
+  options.onPort?.(port);
+  info(`이미 스튜디오가 ${options.hidePort ? '' : `${studioUrl(port)}에서 `}실행 중입니다.`);
   finish(info);
   await announceUpdate(deps, info);
   return 0;
@@ -405,15 +452,66 @@ function withDefaults(base: NodeJS.ProcessEnv, defaults: Record<string, string> 
   return env;
 }
 
-/** PID 파일에서 pid와 CLI 모드를 읽는다. 없거나 깨졌으면 pid=null, mode=요청한 모드의 JANGSEUNG_MODE 값 */
-async function readPidFile(file: string, fallbackMode: string): Promise<{ pid: number | null; mode: string }> {
+/**
+ * launch가 남긴 기록의 포트. 기록한 pid가 살아 있고, 잠금이 비었다고 확인되지 않을 때만 준다 —
+ * 지난번 기록만 보고 그 포트에 요청하면 이제는 다른 프로그램일 수 있다. frontBinary가 없으면 잠금은 보지 않는다(부르는 쪽이 이미 봤다)
+ */
+async function runningPort(deps: LaunchDeps, frontBinary?: string): Promise<number | undefined> {
+  const stored = await readPidFile(deps.paths.pid, '');
+  if (stored.port === undefined || stored.pid === null || !deps.isAlive(stored.pid)) return undefined;
+  if (frontBinary !== undefined && (await deps.fileExists(frontBinary)) && (await deps.probeLock(frontBinary, deps.paths.lock)).state === 'free') return undefined;
+  return stored.port;
+}
+
+/** 새로 띄울 포트: 기본 포트가 비었으면 그것, 아니면 SPARE_PORTS의 첫 빈 것. 모두 쓰이고 있으면 없다 */
+async function pickPort(deps: LaunchDeps): Promise<number | undefined> {
+  for (const port of [DEFAULT_PORT, ...SPARE_PORTS]) if (!(await deps.portInUse(port))) return port;
+  return undefined;
+}
+
+/**
+ * 이 포트를 누가 듣고 있는가. 먼저 루프백 주소에 잠깐 귀를 열어 본다. 열리면 모든 주소(0.0.0.0, ::)에서 듣는 프로그램이 있는지
+ * 연결만 해 본다(macOS는 그런 프로그램이 있어도 루프백에 귀를 열게 해 준다). 어느 쪽도 바이트를 보내지 않는다. 모르면 쓰는 중으로 본다
+ */
+export async function portInUse(port: number): Promise<boolean> {
+  const hosts = ['127.0.0.1', '::1'];
+  for (const host of hosts) if (!(await canListen(port, host))) return true;
+  for (const host of hosts) if (await accepts(port, host)) return true;
+  return false;
+}
+
+function canListen(port: number, host: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    const server = createServer();
+    // 이 컴퓨터에 그 주소가 없으면(IPv6를 끔) 그 주소에서 듣는 프로그램도 없다
+    server.once('error', (error: NodeJS.ErrnoException) => resolve(error.code === 'EADDRNOTAVAIL' || error.code === 'EAFNOSUPPORT'));
+    server.listen({ port, host, exclusive: true }, () => server.close(() => resolve(true)));
+  });
+}
+
+function accepts(port: number, host: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    const socket = connect({ port, host });
+    const done = (used: boolean) => {
+      socket.destroy();
+      resolve(used);
+    };
+    socket.setTimeout(500, () => done(true));
+    socket.once('connect', () => done(true));
+    socket.once('error', () => done(false));
+  });
+}
+
+/** PID 파일에서 pid·포트와 CLI 모드를 읽는다. 없거나 깨졌으면 pid=null, mode=요청한 모드의 JANGSEUNG_MODE 값 */
+async function readPidFile(file: string, fallbackMode: string): Promise<{ pid: number | null; port?: number; mode: string }> {
   const raw = await readFile(file, 'utf8').catch(() => undefined);
   if (raw === undefined) return { pid: null, mode: fallbackMode };
   try {
-    const parsed = JSON.parse(raw) as { pid?: unknown; mode?: unknown };
+    const parsed = JSON.parse(raw) as { pid?: unknown; port?: unknown; mode?: unknown };
     const pid = typeof parsed.pid === 'number' ? parsed.pid : null;
     const mode = typeof parsed.mode === 'string' ? (MODE_ENV[parsed.mode as LaunchMode] ?? parsed.mode) : fallbackMode;
-    return { pid, mode };
+    const port = typeof parsed.port === 'number' && Number.isInteger(parsed.port) && parsed.port > 0 && parsed.port <= 65_535 ? { port: parsed.port } : {};
+    return { pid, ...port, mode };
   } catch {
     return { pid: null, mode: fallbackMode };
   }
@@ -425,17 +523,21 @@ async function readPidFile(file: string, fallbackMode: string): Promise<{ pid: n
  */
 async function waitForReady(
   deps: LaunchDeps,
-  url: string,
+  /** 물을 주소. 아직 모르면 없다(다음 확인에 다시 묻는다) */
+  address: () => Promise<string | undefined>,
   timeoutMs: number,
   intervalMs: number,
   onWaiting?: (elapsedMs: number) => void,
   gaveUp?: () => Promise<boolean>,
+  /** 200이어도 본문이 이것에 맞아야 준비로 본다. 없으면 200이면 된다 */
+  accept?: (body: string) => boolean,
 ): Promise<'ready' | 'timeout' | 'exited'> {
   for (let waited = 0; waited <= timeoutMs; waited += intervalMs) {
     if (waited > 0) await deps.sleep(intervalMs);
     onWaiting?.(waited);
-    const result = await deps.probe(url);
-    if (result.reachable && result.status === 200) return 'ready';
+    const url = await address();
+    const result = url === undefined ? undefined : await deps.probe(url);
+    if (result?.reachable && result.status === 200 && (accept === undefined || accept(result.body))) return 'ready';
     if (gaveUp && (await gaveUp())) return 'exited';
   }
   return 'timeout';
@@ -555,6 +657,7 @@ export function createLaunchDeps(env: NodeJS.ProcessEnv = process.env, platform:
     repoRoot,
     paths: { log: path.join(launchDir, 'studio.log'), pid: path.join(launchDir, 'studio.pid'), lock: path.join(launchDir, 'studio.lock'), run: path.join(launchDir, 'run') },
     probe: realProbe,
+    portInUse,
     probeLock: (frontBinary, lockFile) => realProbeLock(frontBinary, lockFile, repoRoot),
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     exec: (command, args) => realExec(command, args, repoRoot),

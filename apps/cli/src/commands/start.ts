@@ -3,7 +3,7 @@
  * 서버를 띄우고 기다리는 일은 launch가, 화면은 desk가 한다. 여기서는 둘을 잇고, 기다리는 동안 한 줄 진행 표시를 보인다
  */
 import { desk, type DeskOptions } from '../desk/desk';
-import { createLaunchDeps, HEALTH_PATH, runLaunch, studioOrigin, type LaunchMode, type LaunchOptions, type ProbeResult } from './launch';
+import { createLaunchDeps, DEFAULT_PORT, HEALTH_PATH, runLaunch, studioOrigin, type LaunchMode, type LaunchOptions, type ProbeResult } from './launch';
 
 /**
  * 새로 띄우는 서버에 채울 환경. desk의 칸은 세션 터미널이라 개인 PC 모드가 필요하다(이 컴퓨터 방식은 지원 경로라 실험 기능 없이 열린다, ADR-200).
@@ -23,7 +23,8 @@ export function waitingLine(elapsedMs: number): string {
 
 export interface StudioOptions {
   mode: LaunchMode;
-  port: number;
+  /** 사람이 정한 포트. 없으면 launch가 고르고 알려 준다 */
+  port?: number;
   notify?: boolean;
   mouse?: boolean;
 }
@@ -48,9 +49,13 @@ function terminalOff(health: ProbeResult): boolean {
 export async function runStudio(options: StudioOptions, deps: StudioDeps): Promise<number> {
   const spinning = deps.progress.isTTY;
   let drew = false;
+  let port = options.port ?? DEFAULT_PORT;
   const code = await deps.launch({
     mode: options.mode,
-    port: options.port,
+    ...(options.port === undefined ? {} : { port: options.port }),
+    onPort: (used) => (port = used),
+    dockerOptional: true,
+    hidePort: true,
     serverEnv: { ...STUDIO_SERVER_ENV },
     onWaiting: (elapsedMs) => {
       if (!spinning) return;
@@ -62,14 +67,14 @@ export async function runStudio(options: StudioOptions, deps: StudioDeps): Promi
   if (code !== 0) return code;
 
   // 떠 있던 서버를 재사용했으면 세션 터미널이 꺼진 채일 수 있다. 그러면 desk의 칸이 열리지 않으니 먼저 알린다
-  if (terminalOff(await deps.probe(`${studioOrigin(options.port)}${HEALTH_PATH}`))) {
+  if (terminalOff(await deps.probe(`${studioOrigin(port)}${HEALTH_PATH}`))) {
     console.error('떠 있는 스튜디오는 세션 터미널을 쓸 수 없게 떠 있습니다(개인 PC 모드가 아니거나, 컨테이너 방식인데 실험 기능이 꺼짐).');
     console.error('jangseung stop으로 끈 뒤 jangseung을 다시 실행하세요.');
     return 1;
   }
 
   const deskCode = await deps.desk({
-    port: options.port,
+    port,
     ...(options.notify === undefined ? {} : { notify: options.notify }),
     ...(options.mouse === undefined ? {} : { mouse: options.mouse }),
   });

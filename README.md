@@ -170,54 +170,15 @@ legend line ctrl "운영 전"
 
 ## 빠른 시작
 
-### Homebrew로 설치(macOS)
-
 ```bash
-brew install --cask ai-workkit/jangseung/jangseung
-jangseung             # 스튜디오를 뒤에서 띄우고 desk를 연다. Ctrl-b n 새 요청, Ctrl-b q 나가기
-jangseung stop        # 뒤에서 도는 스튜디오 끄기
-jangseung update      # 새 판으로 올리기(설치한 tap으로 brew upgrade --cask <tap>/jangseung)
+brew install --cask ai-workkit/jangseung/jangseung   # macOS 13 이상
+cd <내 프로젝트>
+jangseung
 ```
 
-- macOS 13 이상, Apple Silicon·Intel. 묶음에 Node가 들어 있어 Node·pnpm·Rust를 따로 설치하지 않습니다.
-- 옛 tap(`bot-loop/jangseung` 또는 `dj258255/jangseung`)으로 설치했다면 한 번만 `brew trust ai-workkit/jangseung` 뒤 `brew upgrade --cask ai-workkit/jangseung/jangseung`으로 올리세요. 조직 이름이 `ai-workkit`으로 바뀌어 Homebrew가 tap 이름을 바꾸면, 새 이름은 믿는 tap이 아니라서 옛 판의 `jangseung update`가 실패할 것으로 예상합니다([트러블슈팅 1244](docs/troubleshooting.md#1244-조직-이름을-ai-workkit으로-바꾼-뒤-옛-판의-jangseung-update가-올리지-못할-것으로-예상된다)).
-- Docker Desktop 또는 Colima, 로그인된 Claude Code CLI가 필요합니다.
-- 묶음은 Apple 서명·공증을 하지 않았습니다. 설치 단계에서 받은 파일의 격리 표시를 지우고, 받은 파일은 cask의 sha256으로 확인합니다([ADR-305](docs/decisions.md)).
-- 하루 한 번 새 판을 확인해 알립니다. 끄려면 `JANGSEUNG_NO_UPDATE_CHECK=1` 또는 `~/.config/jangseung/desk.json`의 `"updateCheck": false`.
-
-### 소스에서 실행
-
-준비물은 Node.js 22 이상, pnpm 10.29.3, Rust 툴체인(cargo, [rustup](https://rustup.rs)), Docker Desktop 또는 Colima입니다. `pnpm install`이 막는 검사 판정의 Rust 모듈을 함께 빌드하고, `pnpm studio`는 뜨기 전에 공개 포트를 여는 Rust 앞단(`cargo build --release -p jangseung-server`, 미리 빌드하려면 `pnpm build:server`)을 빌드합니다. 에이전트를 실행하려면 `ANTHROPIC_API_KEY` 또는 로그인된 Claude Code CLI가 필요합니다.
-
-```bash
-git clone https://github.com/ai-workkit/jangseung.git
-cd jangseung
-corepack enable
-pnpm install
-pnpm studio up examples/orders
-```
-
-준비가 끝나면 터미널에 웹 미리보기와 OpenAPI 주소가 표시됩니다. `Ctrl+C`를 누르면 컨테이너와 샌드박스 전용 볼륨을 정리합니다.
-
-터미널 작업대는 한 명령으로 엽니다. 스튜디오를 브라우저 없이 뒤에서 띄우고(이미 떠 있으면 재사용) 바로 desk가 열립니다. 먼저 `pnpm cli:install`로 `jangseung` 명령을 설치하면(`~/.local/bin/jangseung`) 어느 폴더에서든 칠 수 있습니다. 저장소 안에서는 `pnpm studio`가 같은 명령입니다.
-
-```bash
-pnpm cli:install      # ~/.local/bin/jangseung을 만든다(한 번만)
-jangseung             # Ctrl-b n 새 요청, Ctrl-b q 나가기
-jangseung stop        # 뒤에서 도는 스튜디오 끄기
-```
-
-스크립트에서는 같은 세션을 명령으로 다룹니다(`jangseung ls·new·send·keys·wait·read·status·events`, 세션 멈추기는 `jangseung stop --session <id>`). 모두 `--json`을 받고, `wait`는 상태를 종료 코드로 알립니다. 게이트·권한·소유자 검사는 서버가 그대로 하고 이 명령들은 서버 API를 부르기만 합니다. 예제와 종료 코드 표는 [시작하기의 "스크립트로 제어하기"](docs/getting-started.md#스크립트로-제어하기)에 있습니다.
-
-```bash
-id=$(jangseung new orders "주문 목록에 페이지네이션을 넣어 줘")   # 규칙으로 AI를 골라 터미널로 보낸다
-jangseung wait "$id" --for idle --timeout 900               # 0이면 쉬는 중이고 게이트 통과, 1이면 게이트 실패
-jangseung read "$id" --lines 40                             # 터미널 화면의 마지막 40줄
-```
-
-휴대폰에서는 Expo 앱(`apps/mobile`)으로 같은 와이파이의 세션 카드·터미널을 보고 키를 보냅니다. 설치와 쓰는 법은 [휴대폰 앱](docs/phone-app.md)에 있습니다(실제 기기 확인 전).
-
-계약을 깨는 요청(`--allow-breaking`)과 인증 방식은 [시작하기](docs/getting-started.md)에 정리했습니다.
+그 폴더의 터미널이 바로 열립니다. AI에게 맡기려면 `Ctrl-b n`을 누르고 요청을 씁니다. 처음 쓰는 폴더면 만들 파일을 먼저 보이고, `y`를 눌러야 등록합니다.
+AI 작업에는 Docker(Docker Desktop 또는 Colima)와 로그인된 Claude Code CLI가 필요합니다. 나가기는 `Ctrl-b q`, 모든 키는 `Ctrl-b ?`, 뒤에서 도는 서버 끄기는 `jangseung stop`입니다.
+소스에서 실행하기, 업데이트, 스크립트로 쓰기는 [시작하기](docs/getting-started.md)에 있습니다.
 
 ## 작동 방식
 

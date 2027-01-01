@@ -13,7 +13,7 @@ interface Harness {
   writes: string[];
 }
 
-function harness(options: { launchCode?: number; health?: ProbeResult; deskCode?: number; tty?: boolean; waits?: number[] } = {}): Harness {
+function harness(options: { launchCode?: number; health?: ProbeResult; deskCode?: number; usedPort?: number; tty?: boolean; waits?: number[] } = {}): Harness {
   const launches: LaunchOptions[] = [];
   const desks: Harness['desks'] = [];
   const writes: string[] = [];
@@ -21,6 +21,7 @@ function harness(options: { launchCode?: number; health?: ProbeResult; deskCode?
     launch: async (launchOptions) => {
       launches.push(launchOptions);
       for (const ms of options.waits ?? []) launchOptions.onWaiting?.(ms);
+      if (options.usedPort !== undefined) launchOptions.onPort?.(options.usedPort);
       return options.launchCode ?? 0;
     },
     probe: async () => options.health ?? { reachable: true, status: 200, body: '{"status":"ok","app":"b-studio","terminal":true}' },
@@ -47,6 +48,15 @@ describe('pnpm studio(인자 없이): 서버는 화면 없이 뒤에서, 바로 
     const text = log.mock.calls.flat().join('\n');
     expect(text).toContain('뒤에서');
     expect(text).toContain('jangseung stop');
+  });
+
+  it('포트를 적지 않으면 launch에 맡기고, launch가 알려 준 포트로 desk를 연다. Docker는 없어도 된다', async () => {
+    const h = harness({ usedPort: 3101 });
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    expect(await runStudio({ mode: 'local' }, h.deps)).toBe(0);
+    expect(h.launches[0]!.port).toBeUndefined();
+    expect(h.launches[0]).toMatchObject({ dockerOptional: true, hidePort: true });
+    expect(h.desks).toEqual([{ port: 3101 }]);
   });
 
   it('세션 터미널을 켜고(실험 기능) Codex도 고를 수 있게 서버 환경을 채운다', async () => {

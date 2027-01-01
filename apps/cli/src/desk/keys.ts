@@ -37,7 +37,7 @@ import { openAgentTree, treeKey, type AgentTreeState } from './agent-tree';
 import { needsYou, passed, staleFailure } from './cards';
 import { changesKey, changesPaste, type ChangesEffect, type ChangesState } from './changes';
 import { fleetsKey, fleetsPaste, openFleets, type FleetsEffect, type FleetsState } from './fleets';
-import { folderKey, folderPaste, openFolder, type FolderEffect, type FolderState } from './folder';
+import { folderKey, folderPaste, openFolder, openFolderHere, type FolderEffect, type FolderState } from './folder';
 import { insideKey, openInside, type InsideState } from './inside';
 import { isPinId, openPin, pinId, pinKey, type PinState } from './pinned';
 import type { KittyImages } from './kitty';
@@ -121,6 +121,8 @@ export interface PromptState {
   projectIndex: number;
   /** 고른 프로젝트를 등록에서 뺄지 묻는 중 */
   removing?: boolean;
+  /** Docker가 꺼져 있다. 보내기를 막지는 않고 켜라고 알린다 */
+  dockerOff?: boolean;
   text: string;
   /** 'rules'(규칙대로), 직접 고를 백엔드, 또는 `백엔드@계정id`(#885) */
   choices: string[];
@@ -1576,11 +1578,11 @@ function promptKey(state: DeskState, key: string, effects: Effect[]): DeskState 
 }
 
 /** 폴더 열기 화면을 연다(#916). 덮는 화면은 하나만 둔다. 홈 폴더 목록은 desk가 받아 채운다 */
-export function openFolderScreen(state: DeskState, effects: Effect[], from?: 'prompt', relink?: { id: string; name: string }): DeskState {
+export function openFolderScreen(state: DeskState, effects: Effect[], from?: 'prompt', relink?: { id: string; name: string }, here?: string): DeskState {
   if (state.plans) effects.push({ type: 'plans', effect: { type: 'close' } });
   if (state.fleets) effects.push({ type: 'fleets', effect: { type: 'close' } });
   if (state.runtime) effects.push({ type: 'runtime', effect: { type: 'close' } });
-  const opened = openFolder(from, relink);
+  const opened = here === undefined ? openFolder(from, relink) : openFolderHere(here);
   for (const effect of opened.effects) effects.push({ type: 'folder', effect });
   return { ...state, folder: opened.state, prompt: undefined, settings: undefined, records: undefined, detail: undefined, requirements: undefined, plans: undefined, fleets: undefined, runtime: undefined, changes: undefined };
 }

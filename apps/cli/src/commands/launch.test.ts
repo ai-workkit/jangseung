@@ -1,9 +1,10 @@
 import { closeSync } from 'node:fs';
 import { chmod, mkdtemp, readFile, stat, writeFile } from 'node:fs/promises';
+import { createServer, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { frontBinaryPath, frontBuildArgs, HEALTH_PATH, installedServerCommand, isBStudioHealth, LAUNCH_MODES, launchArgs, MODE_ENV, openLaunchLog, runLaunch, studioOrigin, studioUrl, type ExecResult, type LaunchDeps, type LockState, type ProbeResult } from './launch';
+import { frontBinaryPath, frontBuildArgs, HEALTH_PATH, installedServerCommand, isBStudioHealth, LAUNCH_MODES, launchArgs, MODE_ENV, openLaunchLog, portInUse, runLaunch, studioOrigin, studioUrl, type ExecResult, type LaunchDeps, type LockState, type ProbeResult } from './launch';
 
 let dir: string;
 
@@ -48,6 +49,8 @@ function harness(
     env?: NodeJS.ProcessEnv;
     /** 잠금 확인이 차례로 돌려줄 상태. 다 쓰면 비었다(free) */
     lock?: LockState[];
+    /** 다른 프로그램이 쓰는 포트 */
+    used?: number[];
     /** 띄운 앞단(4242)이 준비 전에 끝난 상태. 생략하면 띄운 뒤 살아 있다 */
     childExits?: boolean;
   } = {},
@@ -86,6 +89,7 @@ function harness(
       if (options.childExits !== true) alive.add(4242);
       return { pid: 4242 };
     },
+    portInUse: async (port) => (options.used ?? []).includes(port),
     isAlive: (pid) => alive.has(pid),
     killGroup: (pid, signal) => {
       alive.delete(pid);
@@ -730,5 +734,172 @@ describe('두 launch가 겹칠 때(#1671, ADR-308)', () => {
     await runLaunch({ mode: 'local', port: 3000 }, h.deps);
     expect(h.spawns[0]?.args).toContain(h.deps.paths.lock);
     expect(h.spawns[0]?.args.indexOf('--lock-file')).toBeGreaterThan(-1);
+  });
+});
+
+describe('runLaunch: 포트를 적지 않았을 때', () => {
+  const record = (pid: number, port: number) => writeFile(path.join(dir, 'studio.pid'), JSON.stringify({ pid, port, mode: 'local' }));
+  const quiet = () => ({ log: vi.spyOn(console, 'log').mockImplementation(() => {}), error: vi.spyOn(console, 'error').mockImplementation(() => {}) });
+  const portOf = (h: Harness) => h.spawns[0]!.args[h.spawns[0]!.args.indexOf('--port') + 1];
+
+  it('3000이 비었으면 3000에 띄우고, 띄우기 전에는 어느 포트에도 요청하지 않는다', async () => {
+    const h = harness({ probe: [health] });
+    const { log } = quiet();
+    const ports: number[] = [];
+    expect(await runLaunch({ mode: 'local', onPort: (port) => ports.push(port) }, h.deps)).toBe(0);
+    expect(portOf(h)).toBe('3000');
+    expect(ports).toEqual([3000]);
+    expect(h.probes).toEqual(['http://127.0.0.1:3000/api/health']);
+    expect(log.mock.calls.flat().join('\n')).toContain('http://127.0.0.1:3000/');
+  });
+
+  it('3000을 다른 프로그램이 쓰면 다음 빈 포트에 띄우고 어디에 떴는지 알리며, 3000에는 요청하지 않는다', async () => {
+    const h = harness({ used: [3000, 3100], probe: [health] });
+    const { log } = quiet();
+    const ports: number[] = [];
+    expect(await runLaunch({ mode: 'local', onPort: (port) => ports.push(port) }, h.deps)).toBe(0);
+    expect(portOf(h)).toBe('3101');
+    expect(ports).toEqual([3101]);
+    expect(h.probes.filter((url) => url.includes(':3000'))).toEqual([]);
+    const text = log.mock.calls.flat().join('\n');
+    expect(text).toContain('스튜디오가 떴습니다: http://127.0.0.1:3101/');
+    // 3000이 차 있는 것은 평소 상태다. 문제로 알리지 않는다
+    expect(text).not.toContain('3000');
+    expect(JSON.parse(await readFile(path.join(dir, 'studio.pid'), 'utf8'))).toMatchObject({ port: 3101 });
+  });
+
+  it('두 번째로 쳐도 처음 고른 포트의 서버에 붙는다. 그사이 3000이 비어도 새로 띄우지 않는다', async () => {
+    const world = { holder: undefined as number | undefined, used: [3000] };
+    const make = () => {
+      const h = harness({ alivePids: [4242] });
+      h.deps.portInUse = async (port) => world.used.includes(port);
+      h.deps.probeLock = async () => (world.holder === undefined ? { state: 'free' } : { state: 'held', pid: world.holder });
+      h.deps.probe = async (url) => (world.holder !== undefined && url.includes(':3100/') ? { ...health, body: '{"ok":true,"app":"b-studio"}' } : down);
+      const spawn = h.deps.spawn;
+      h.deps.spawn = (...args) => {
+        const child = spawn(...args);
+        world.holder = child.pid;
+        return child;
+      };
+      return h;
+    };
+    const { log } = quiet();
+    const ports: number[] = [];
+    const onPort = (port: number) => ports.push(port);
+    const first = make();
+    expect(await runLaunch({ mode: 'local', onPort, hidePort: true }, first.deps)).toBe(0);
+    world.used = [];
+    const second = make();
+    expect(await runLaunch({ mode: 'local', onPort, hidePort: true }, second.deps)).toBe(0);
+    expect(first.spawns).toHaveLength(1);
+    expect(second.spawns).toEqual([]);
+    expect(ports).toEqual([3100, 3100]);
+    expect(log.mock.calls.flat().join('\n')).not.toMatch(/3100|3000/);
+  });
+
+  it('빈 포트를 찾지 못하면 띄우지 않고 --port를 안내한다', async () => {
+    const h = harness();
+    h.deps.portInUse = async () => true;
+    const { error } = quiet();
+    expect(await runLaunch({ mode: 'local' }, h.deps)).toBe(1);
+    expect(h.spawns).toEqual([]);
+    expect(error.mock.calls.flat().join('\n')).toContain('--port');
+  });
+
+  it('launch가 남긴 기록의 서버가 살아 있고 표지가 맞으면 그 포트에 붙는다', async () => {
+    await record(777, 3107);
+    const h = harness({ alivePids: [777], lock: [{ state: 'held', pid: 777 }], probe: [health, nestedOk] });
+    quiet();
+    const ports: number[] = [];
+    expect(await runLaunch({ mode: 'local', onPort: (port) => ports.push(port) }, h.deps)).toBe(0);
+    expect(h.spawns).toEqual([]);
+    expect(h.probes[0]).toBe('http://127.0.0.1:3107/api/health');
+    expect(ports).toEqual([3107]);
+  });
+
+  it('기록한 프로세스가 죽었거나 잠금이 비었으면 그 포트에 요청하지 않고 새로 띄운다', async () => {
+    await record(777, 3107);
+    // 잠금을 모를 때도 죽은 pid의 기록은 쓰지 않는다
+    const dead = harness({ lock: [{ state: 'unknown', reason: 'x' }], probe: [health] });
+    quiet();
+    expect(await runLaunch({ mode: 'local' }, dead.deps)).toBe(0);
+    expect(dead.probes).toEqual(['http://127.0.0.1:3000/api/health']);
+
+    await record(777, 3107);
+    const reused = harness({ alivePids: [777], lock: [{ state: 'free' }], probe: [health] });
+    expect(await runLaunch({ mode: 'local' }, reused.deps)).toBe(0);
+    expect(reused.probes).toEqual(['http://127.0.0.1:3000/api/health']);
+  });
+
+  it('잠금을 모르고 기록한 포트에 표지가 없으면 다른 프로그램으로 보고 새로 고른다', async () => {
+    await record(777, 3107);
+    const unknown: LockState = { state: 'unknown', reason: 'x' };
+    const h = harness({ alivePids: [777], lock: [unknown, unknown, unknown], probe: [upOther, health] });
+    quiet();
+    expect(await runLaunch({ mode: 'local' }, h.deps)).toBe(0);
+    expect(portOf(h)).toBe('3000');
+  });
+
+  it('기동 중인 서버의 기록이 늦게 남아도 그 포트를 읽어 기다린다', async () => {
+    const h = harness({ alivePids: [777], lock: [{ state: 'held', pid: 777 }], probe: [down, upOther, health] });
+    h.deps.sleep = async () => void (await record(777, 3102));
+    quiet();
+    const ports: number[] = [];
+    expect(await runLaunch({ mode: 'local', onPort: (port) => ports.push(port) }, h.deps)).toBe(0);
+    expect(h.spawns).toEqual([]);
+    // 표지가 없는 200은 그 서버로 보지 않는다
+    expect(h.probes).toEqual(Array(3).fill('http://127.0.0.1:3102/api/health'));
+    expect(ports).toEqual([3102]);
+  });
+
+  it('포트를 고르는 사이 다른 launch가 띄웠으면 두 번째 서버를 띄우지 않고 그 포트에 붙는다', async () => {
+    const h = harness({ alivePids: [777], lock: [{ state: 'free' }, { state: 'held', pid: 777 }], probe: [health] });
+    h.deps.portInUse = async (port) => {
+      if (port === 3000) await record(777, 3000);
+      return port === 3000;
+    };
+    quiet();
+    expect(await runLaunch({ mode: 'local' }, h.deps)).toBe(0);
+    expect(h.spawns).toEqual([]);
+  });
+
+  it('--port를 적었으면 그 포트만 본다: 기록도 빈 포트도 보지 않는다', async () => {
+    await record(777, 3107);
+    const h = harness({ alivePids: [777], used: [3200], probe: [upOther] });
+    const { error } = quiet();
+    expect(await runLaunch({ mode: 'local', port: 3200 }, h.deps)).toBe(1);
+    expect(h.probes).toEqual(['http://127.0.0.1:3200/api/health']);
+    expect(error.mock.calls.flat().join('\n')).toContain('포트 3200에 다른 프로그램이 응답합니다');
+  });
+});
+
+describe('portInUse: 바이트를 보내지 않고 본다', () => {
+  async function listening(host: string): Promise<{ port: number; received: () => number; close: () => Promise<void> }> {
+    let received = 0;
+    const server = createServer((socket) => {
+      socket.on('data', (chunk) => (received += chunk.length));
+      socket.on('error', () => {});
+    });
+    await new Promise<void>((resolve) => server.listen(0, host, resolve));
+    return { port: (server.address() as AddressInfo).port, received: () => received, close: () => new Promise((resolve) => server.close(() => resolve())) };
+  }
+
+  it.each(['127.0.0.1', '0.0.0.0', '::'])('%s에서 듣는 프로그램이 있으면 쓰는 중이고, 끝나면 빈 포트다', async (host) => {
+    const other = await listening(host);
+    expect(await portInUse(other.port)).toBe(true);
+    expect(other.received()).toBe(0);
+    await other.close();
+    expect(await portInUse(other.port)).toBe(false);
+  });
+});
+
+describe('runLaunch: desk를 여는 길은 Docker가 꺼져 있어도 띄운다', () => {
+  it('묻지도 켜지도 않고 AI 새 요청에 필요하다고만 알린다', async () => {
+    const h = harness({ probe: [health], exec: [FAIL], answer: true });
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    expect(await runLaunch({ mode: 'local', dockerOptional: true }, h.deps)).toBe(0);
+    expect(h.execs.some(({ command }) => command === 'colima')).toBe(false);
+    expect(h.spawns).toHaveLength(1);
+    expect(log.mock.calls.flat().join('\n')).toContain('AI 새 요청을 보내기 전에 켜세요');
   });
 });

@@ -1,23 +1,14 @@
 # 시작하기
 
-이 문서는 로컬 Docker에서 주문 예제를 실행하고 첫 에이전트 요청을 보내는 데까지 안내합니다.
-
-## Homebrew로 설치(macOS)
-
-저장소를 받지 않고 쓰려면 Homebrew로 설치합니다. 아래 1~3절(Node·pnpm·Rust, 저장소 설치)은 건너뛰고 4절부터 읽습니다.
-
 ```bash
 brew install --cask ai-workkit/jangseung/jangseung
-jangseung
+cd <내 프로젝트>
+jangseung            # 그 폴더의 터미널이 열린다
 ```
 
-- macOS 13 이상(Apple Silicon·Intel). Docker Desktop 또는 Colima, 로그인된 Claude Code CLI가 필요합니다.
-- 묶음(`jangseung-<판>-darwin-<arm64|x64>.tar.gz`)에는 Node 22, 운영 의존성, 네이티브 모듈, Rust 앞단이 들어 있습니다. 서명·공증을 하지 않아 설치 단계에서 받은 파일의 격리 표시(`com.apple.quarantine`)를 지웁니다. 받은 파일은 cask의 sha256으로 확인합니다.
-- 예제 프로젝트는 설치 폴더가 아니라 `~/.cache/jangseung/examples`로 복사해 씁니다(이미 있으면 덮지 않습니다).
-- 새 판은 하루 한 번 확인해 알리고, `jangseung update`가 설치한 tap의 이름으로 `brew upgrade --cask <tap>/jangseung`을 부릅니다(tap 이름은 Homebrew 설치 기록에서 읽습니다)(아래 "새 판 확인과 업데이트").
-- 한 번 잰 값(2026-12-08, Apple Silicon, Homebrew 7.0.19): v0.5.0 설치 13초, `jangseung --version` 0.5.0, 묶음 안 파일의 격리 표시 0개, 묶음 Node로 네이티브 모듈 불러오기 성공. Docker가 꺼져 있어 `jangseung` 전체 흐름(스튜디오 띄우기·desk)은 설치본으로 재지 않았습니다.
-- 지우기: `brew uninstall --cask jangseung`. 사용자 데이터(`~/.cache/jangseung`, `~/.config/jangseung`, 옛 이름의 `~/.cache/b-studio`·`~/.config/b-studio`)는 지우지 않습니다.
-- `jangseung`이 "네이티브 모듈을 불러오지 못했습니다"로 끝나면 격리 표시가 남은 것일 수 있습니다. `brew reinstall --cask jangseung`으로 다시 설치합니다.
+AI에게 맡길 때는 `Ctrl-b n`을 누릅니다. 처음 쓰는 폴더면 만들 파일을 보이고 `y`를 눌러야 등록합니다. 나가기는 `Ctrl-b q`, 도움말은 `Ctrl-b ?`입니다.
+macOS 13 이상(Apple Silicon·Intel)에서 돕니다. AI 작업에는 Docker Desktop 또는 Colima와 로그인된 Claude Code CLI가 필요합니다. 터미널만 쓸 때는 Docker가 꺼져 있어도 됩니다.
+설치본이면 1~3절(소스에서 실행)을 건너뛰고 [4절](#4-스튜디오-띄우기)부터 읽습니다.
 
 ## 1. 요구 사항
 
@@ -73,6 +64,8 @@ jangseung stop              # 뒤에서 도는 서버 끄기
 
 `jangseung` 명령은 아래에서 설치합니다. 설치하기 전에는 저장소 안에서 `pnpm studio`(`pnpm studio stop`)가 같은 명령입니다.
 
+되살릴 칸이 없으면 친 폴더의 셸 칸이 열립니다(칸 머리에 「셸 · 검증 밖」). 아래 줄에는 새 요청, 셸, 도움말 키만 보이고, 확인할 세션이 있으면 그 수가 먼저 보입니다. 셸 칸에서 `Ctrl-b n`을 누르면 지금 폴더부터 봅니다. 등록하지 않은 폴더면 바로 살펴 만들 파일을 보이고, `Esc`를 누르면 다른 프로젝트를 고릅니다. 홈 폴더에서는 프로젝트 고르기가 바로 나옵니다.
+
 ### 어느 폴더에서든 `jangseung`으로 띄우기
 
 저장소 밖에서도 한 단어로 띄우려면 `jangseung` 명령을 설치합니다. `~/.local/bin/jangseung`에 이 저장소의 `bin/jangseung.mjs`로 가는 링크를 만듭니다.
@@ -108,7 +101,7 @@ pnpm studio stop
 ```
 
 - `--mode`: `local`(기본, `JANGSEUNG_MODE=claude-code`) · `commandcode` · `codex`
-- `--port`: 기본 3000
+- `--port`: 적으면 그 포트만 씁니다. 적지 않으면 `launch`가 남긴 기록의 서버가 살아 있을 때 거기에 붙고, 없으면 3000에 띄웁니다. 3000을 다른 프로그램이 쓰면 3100부터 빈 포트에 띄웁니다. 그 프로그램에는 요청을 보내지 않습니다. `jangseung`·`ls`·`new`·`stop`도 포트 없이 같은 서버에 붙고, 주소는 `jangseung status`로 봅니다
 - 로그: `~/.cache/jangseung/launch/studio.log`, PID: `~/.cache/jangseung/launch/studio.pid`
 - 떠 있는지는 `/api/health`의 표지(`"app": "b-studio"`)로 봅니다. 서버의 `/`는 화면 대신 "웹 화면은 없습니다"라는 JSON(404)을 줍니다.
 
@@ -116,8 +109,18 @@ pnpm studio stop
 
 문제가 생기면:
 
-- **포트를 이미 쓰는 중**: `launch`가 "다른 프로그램이 응답합니다"라고 하면 `--port 3100`처럼 다른 포트를 씁니다.
-- **Docker가 꺼져 있음**: colima가 설치돼 있으면 `launch`가 켤지 묻습니다. 터미널이 아닌 곳(스크립트·CI)에서는 묻지 않고 멈추므로 `colima start`를 먼저 하세요. colima가 없으면 Docker Desktop을 켜세요.
+- **포트를 이미 쓰는 중**: `--port`로 적은 포트에 "다른 프로그램이 응답합니다"라고 하면 다른 포트를 적거나 `--port`를 뺍니다.
+- **저장소에서 직접 띄운 서버(`pnpm dev`)**: `launch`의 기록이 없어 찾지 못하고 하나를 더 띄웁니다. 그 서버에 붙으려면 `--port 3000`처럼 포트를 적습니다.
+- **Docker가 꺼져 있음**: `jangseung`은 그대로 열리고, AI 새 요청 창이 Docker가 필요하다고 알립니다. `launch`는 전처럼 Docker가 있어야 띄웁니다. colima가 설치돼 있으면 `launch`가 켤지 묻습니다. 터미널이 아닌 곳(스크립트·CI)에서는 묻지 않고 멈추므로 `colima start`를 먼저 하세요. colima가 없으면 Docker Desktop을 켜세요.
+
+### 설치본이 두는 파일과 지우기
+
+- 묶음(`jangseung-<판>-darwin-<arm64|x64>.tar.gz`)에는 Node 22, 운영 의존성, 네이티브 모듈, Rust 앞단이 들어 있습니다. 서명·공증을 하지 않아 설치 단계에서 받은 파일의 격리 표시(`com.apple.quarantine`)를 지웁니다. 받은 파일은 cask의 sha256으로 확인합니다.
+- 예제 프로젝트는 설치 폴더가 아니라 `~/.cache/jangseung/examples`로 복사해 씁니다(이미 있으면 덮지 않습니다).
+- 새 판은 하루 한 번 확인해 알리고, `jangseung update`가 설치한 tap의 이름으로 `brew upgrade --cask <tap>/jangseung`을 부릅니다(tap 이름은 Homebrew 설치 기록에서 읽습니다)([새 판 확인과 업데이트](#새-판-확인과-업데이트)).
+- 한 번 잰 값(2026-12-08, Apple Silicon, Homebrew 7.0.19): v0.5.0 설치 13초, `jangseung --version` 0.5.0, 묶음 안 파일의 격리 표시 0개, 묶음 Node로 네이티브 모듈 불러오기 성공. Docker가 꺼져 있어 `jangseung` 전체 흐름(스튜디오 띄우기·desk)은 설치본으로 재지 않았습니다.
+- 지우기: `brew uninstall --cask jangseung`. 사용자 데이터(`~/.cache/jangseung`, `~/.config/jangseung`, 옛 이름의 `~/.cache/b-studio`·`~/.config/b-studio`)는 지우지 않습니다.
+- `jangseung`이 "네이티브 모듈을 불러오지 못했습니다"로 끝나면 격리 표시가 남은 것일 수 있습니다. `brew reinstall --cask jangseung`으로 다시 설치합니다.
 
 ### 새 판 확인과 업데이트
 
@@ -426,6 +429,7 @@ desk에서 하던 일을 셸 스크립트에서 합니다. 띄워 둔 스튜디�
 | `jangseung keys <세션> <키...>` | `Enter Esc Tab S-Tab Space BSpace Delete Up Down Left Right Home End PgUp PgDn C-<글자> M-<글자>`나 글자 하나(`1`·`y`). 권한 창에 답할 때 쓴다. CLI 시작 창(폴더 신뢰 등)에는 방향키·Tab과 맨 끝의 Enter·Esc·숫자 하나만 보낸다. 사람이 그 칸에 먼저 입력했으면 보내지 않는다 |
 | `jangseung wait <세션> [--for idle\|input\|permission\|done\|gate\|any] [--timeout 초] [--changed]` | 조건이 될 때까지 기다린다(스튜디오의 목록 이벤트 통로, 없는 옛 스튜디오면 1초 간격으로 읽는다). 기본 `any`, 기본 시간 1800초(0이면 끝없이). 기다리기 시작한 순간에 세션이 이미 그 상태면 곧장 끝난다. `--changed`를 주면 그 첫 상태는 무시하고, 상태(작업 상태와 게이트)가 한 번 바뀐 뒤에 조건이 맞을 때만 끝낸다(권한·질문 알림도 바뀐 뒤부터). `jangseung send` 직후 CLI가 받기 전의 쉬는 상태를 보고 끝나는 것을 막는다. 시작 상태를 읽지 못하면 바뀐 것으로 치지 않아 시간 초과(3)로 끝난다 |
 | `jangseung read <세션> [--lines N] [--raw]` | 터미널 화면의 글. 기본은 지금 화면, `--lines N`은 지난 줄까지 합친 마지막 N줄, `--raw`는 색 같은 서식 제어 문자를 남긴 지금 화면 |
+| `jangseung status [--json]` | 붙은 스튜디오의 주소와 세션 수. 포트는 평소 안내에 나오지 않으므로 여기서 본다 |
 | `jangseung status <세션> [--json]` | 게이트 결과, 체크포인트, 바뀐 파일, 토큰, 확인 필요 항목 |
 | `jangseung stop --session <세션>` | 세션을 멈춘다(기록과 작업 복사본은 남는다) |
 | `jangseung events [--session s] [--json]` | 세션 상태가 바뀔 때마다 한 줄. 처음에 지금 세션을 `snapshot`으로 낸다. Ctrl-c로 끝낸다 |

@@ -26,7 +26,8 @@ import { ExecServer, deskExecDir, type ExecHost, type ShellInfo } from './exec-s
 import { planShell } from './shell-integration';
 import { ShellExec, type ExecRequest } from './shell-exec';
 import type { DeskPlan, LaneChoice, PlansEffect, PlansState } from './plans';
-import { clipWords, spaceItems, spaceScreen, spriteFor } from './cards';
+import { clipWords, needsYou, spaceItems, spaceScreen, spriteFor } from './cards';
+import { projectHere, worthOpening } from './here';
 import { helpMaxOffset, plusTabRect, previewLine, renderScreen, sidebarView, spaceRect, type PaneView } from './render';
 import { recordsScrollLimit, statsLoad, type RecordsLoad } from './records';
 import { gridFor, leafCount, placePanes, PRESET_GRIDS, tabBarShown, terminalSize, type GridPath, type PaneLayout } from './screen';
@@ -357,6 +358,12 @@ export interface DeskAppOptions {
   shellEnv?: Record<string, string | undefined>;
   /** 셸 칸의 폴더(기본은 desk를 띄운 폴더) */
   shellCwd?: string;
+  /** 되살릴 칸이 없으면 첫 칸에 지금 폴더(shellCwd)의 셸을 연다 */
+  firstShell?: boolean;
+  /** 새 요청이 지금 폴더(shellCwd)를 먼저 본다. 원격 스튜디오면 그 컴퓨터의 폴더가 아니라서 끈다 */
+  openHere?: boolean;
+  /** Docker가 답하는가. 새 요청을 열 때마다 묻는다. 없으면 묻지 않는다 */
+  dockerReady?: () => Promise<boolean>;
   /** jangseung exec가 붙는 소켓을 여는 폴더. 없으면 열지 않는다(테스트는 임시 폴더를 준다) */
   execDir?: string;
   /** 셸 통합용 임시 파일을 만드는 폴더(기본은 시스템 임시 폴더) */
@@ -565,6 +572,9 @@ export async function desk(options: DeskOptions, env: NodeJS.ProcessEnv = proces
     commentStore: { load: (id) => loadComments(dir, id), save: (id, comments) => saveComments(dir, id, comments) },
     warnings,
     execDir: deskExecDir(env),
+    firstShell: true,
+    // 원격 스튜디오의 폴더와 Docker는 이 컴퓨터의 것이 아니다
+    ...(url ? {} : { openHere: true, dockerReady }),
     ...(initialNotice ? { updateNotice: initialNotice } : {}),
   });
   // 기록이 낡았으면 뒤에서 한 번 확인한다(상한 3초). 화면을 막지 않고, 새 판이 새로 알려졌을 때만 아래 줄에 알린다
@@ -574,6 +584,11 @@ export async function desk(options: DeskOptions, env: NodeJS.ProcessEnv = proces
   const code = await app.run();
   if (app.exitWarning) console.error(app.exitWarning);
   return code;
+}
+
+/** 이 컴퓨터의 Docker가 답하는가 */
+function dockerReady(): Promise<boolean> {
+  return new Promise((resolve) => execFile('docker', ['info'], { timeout: 10_000 }, (error) => resolve(!error)));
 }
 
 /** 셸 칸 하나. exec는 셸 통합 표지를 받는 셸에만 있다 */
@@ -704,6 +719,9 @@ export class DeskApp {
   readonly #spriteWarned = new Set<string>();
   readonly #shellEnv: Record<string, string | undefined>;
   readonly #shellCwd: string;
+  readonly #firstShell: boolean;
+  readonly #openHere: boolean;
+  readonly #dockerReady: (() => Promise<boolean>) | undefined;
   readonly #settingsHost: SettingsHost | undefined;
   readonly #requirementsHost: RequirementsHost;
   /** 편집기를 띄운 동안(#894). 그사이 온 키는 편집기가 끝난 뒤의 desk로 가지 않게 버린다 */
@@ -754,6 +772,9 @@ export class DeskApp {
     this.#spawnShell = options.spawnShell ?? spawnWithNodePty;
     this.#shellEnv = options.shellEnv ?? process.env;
     this.#shellCwd = options.shellCwd ?? process.cwd();
+    this.#firstShell = options.firstShell === true;
+    this.#openHere = options.openHere === true;
+    this.#dockerReady = options.dockerReady;
     this.#execDir = options.execDir;
     this.#shellTmp = options.shellTmp;
     this.#catalog = options.spriteCatalog;
@@ -951,8 +972,19 @@ export class DeskApp {
     if (this.#client.limits) this.#usageTimer = setInterval(() => void this.#fetchUsage({ refresh: false, force: true }), USAGE_POLL_MS);
     // 되살린 배치의 칸을 연다
     if (this.#visible().length > 0) this.#slotsChanged();
+    else if (this.#firstShell) this.#openFirstShell();
     this.#render();
     return done;
+  }
+
+  /** 켜자마자 보이는 셸 칸. 아래 줄은 셸 설명 대신 시작 알림(설정 오류·새 판)이나 기다리는 세션을 보이고, 없으면 키 안내를 보인다 */
+  #openFirstShell(): void {
+    const started = this.#state.message;
+    this.#state = { ...this.#state, view: undefined };
+    void this.#openShell(this.#state.focus, this.#state.tab);
+    const waiting = needsYou(this.#state, Date.now()).length;
+    const message = [started, waiting ? `확인할 세션 ${waiting}개 · ${this.#state.prefixLabel ?? 'Ctrl-b'} j로 봅니다` : ''].filter(Boolean).join(' / ');
+    this.#state = { ...this.#state, message: message || undefined };
   }
 
   /** jangseung exec가 붙는 소켓을 연다. 못 열어도 desk는 그대로 돈다(exec만 안 된다) */
@@ -1501,6 +1533,8 @@ export class DeskApp {
     switch (effect.type) {
       case 'close':
         return;
+      case 'skip':
+        return this.#openPrompt(undefined, undefined, false);
       case 'list':
         try {
           const listing = await this.#call('folders')(effect.path);
@@ -3830,7 +3864,7 @@ export class DeskApp {
   }
 
   /** 새 요청을 연다. projectId를 주면 그 프로젝트를 골라 요청 쓰기로 바로 간다(폴더를 등록한 뒤, #916) */
-  async #openPrompt(projectId?: string, note?: string): Promise<void> {
+  async #openPrompt(projectId?: string, note?: string, here = this.#openHere && this.#outsideSession()): Promise<void> {
     try {
       const [projects, rules, accounts] = await Promise.all([
         this.#client.projects(),
@@ -3848,6 +3882,14 @@ export class DeskApp {
         this.#state.selected,
       );
       const choices = listed.projects;
+      const local = here && projectId === undefined ? projectHere(this.#shellCwd, choices) : undefined;
+      if (here && projectId === undefined && !local && worthOpening(this.#shellCwd, this.#shellEnv.HOME)) {
+        const effects: Effect[] = [];
+        this.#state = { ...openFolderScreen(this.#state, effects, 'prompt', undefined, this.#shellCwd), message: note };
+        for (const effect of effects) this.#apply(effect);
+        this.#scheduleRender();
+        return;
+      }
       if (choices.length === 0) {
         // 처음 쓰는 사람: 내 폴더를 프로젝트로 등록하는 화면을 바로 연다(#916)
         const effects: Effect[] = [];
@@ -3863,7 +3905,7 @@ export class DeskApp {
         prompt: {
           step: (choices.length === 1 && !choices[0]!.missing) || given >= 0 ? 'request' : 'project',
           projects: choices,
-          projectIndex: given >= 0 ? given : listed.index,
+          projectIndex: given >= 0 ? given : local ? choices.indexOf(local) : listed.index,
           text: '',
           // 터미널로 띄울 수 없는 AI는 고를 수 없다(스튜디오가 거절한다)
           ...promptChoices(rules.allowed.filter((backend) => TERMINAL_BACKENDS.includes(backend)), accounts),
@@ -3871,9 +3913,23 @@ export class DeskApp {
         },
       };
       this.#scheduleRender();
+      void this.#checkDocker();
     } catch (error) {
       this.#say(`새 요청을 열지 못했습니다: ${messageOf(error)}`);
     }
+  }
+
+  /** 지금 폴더를 먼저 볼 자리인가: 고른 칸이 세션이 아니고, 카드 화면에서 다른 세션을 고르고 있지도 않다 */
+  #outsideSession(): boolean {
+    if (this.#state.view === 'space' && deskSessions(this.#state.items).length > 0) return false;
+    const id = this.#state.slots[this.#state.focus];
+    return id === undefined || isShellId(id);
+  }
+
+  async #checkDocker(): Promise<void> {
+    if (!this.#dockerReady || (await this.#dockerReady()) || !this.#state.prompt) return;
+    this.#state = { ...this.#state, prompt: { ...this.#state.prompt, dockerOff: true } };
+    this.#scheduleRender();
   }
 
   #schedulePreview(text: string): void {

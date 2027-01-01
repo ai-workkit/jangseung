@@ -221,7 +221,7 @@ describe('아래 키 안내는 한 줄에 몇 개만(#935)', () => {
       for (const cols of [100, 72]) {
         const line = footer(patch, cols);
         expect(line).not.toContain('…');
-        expect(line).toContain('모든 키');
+        expect(line).toMatch(/모든 키|도움말/);
         expect(line.trim().split(' · ').length).toBeLessThanOrEqual(7);
       }
     }

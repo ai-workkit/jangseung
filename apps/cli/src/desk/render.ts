@@ -71,8 +71,10 @@ export function previewLine(preview: DeskPreview): string {
  * 아래 키 안내(#935): 화면마다 자주 쓰는 키 네다섯 개만 중요한 차례로 두고, 끝에 모든 키를 보는 법을 둔다.
  * 폭이 모자라면 fitHint가 뒤 항목부터 통째로 뺀다. 나머지 키는 도움말(?)에 있다
  */
-/** 칸 화면: 그 밖의 키는 고른 칸의 CLI로 간다 */
-const IDLE_HINT = ' Ctrl-b 누르고 › j 다음 확인 · w 카드 · m 에이전트 · n 새 요청 · Space 빠른 전환 · ? 모든 키';
+/** 칸 화면: 그 밖의 키는 고른 칸의 CLI로 간다. 늘 셋만 보이고, 나머지는 앞글쇠를 누르면 나온다 */
+const IDLE_HINT = ' Ctrl-b › n 새 요청 · c 셸 · ? 도움말';
+/** 세션을 아직 만들지 않았을 때: 키마다 무엇인지 적는다 */
+const FIRST_HINT = ' Ctrl-b 누르고 › n 새 요청(AI, 검증 있음) · c 셸(검증 밖) · ? 도움말';
 /** 앞글쇠를 누른 뒤 */
 export const KEY_HINT = ' Ctrl-b › 숫자·o 칸 · Enter 열기 · j 다음 확인 · w 카드 · m 에이전트 · u 사용량 · n 새 요청 · ? 모든 키';
 const SPACE_HINT = ' 카드 화면 · ←→ 고르기 · Enter 칸에 열기 · s 에이전트 안 · i 자세히 · m 에이전트 · d 지금 변경 · Esc 칸 화면 · ? 모든 키';
@@ -454,7 +456,9 @@ function renderBody(state: DeskState, size: { cols: number; rows: number }, pane
         ? `${prompt.labels?.[choice] ?? backendLabel(choice)}로 바로 보냅니다(규칙을 건너뜀)`
         : (prompt.preview ?? '요청을 쓰면 어느 AI로 갈지 여기 보입니다');
     const checks = prompt.allowCheckChanges ? ' · 확인 선언 변경 허용 켬(Ctrl-t 끄기)' : ' · Ctrl-t 확인 선언 변경 허용';
-    lines[rows - 2] = fit(` AI: ${prompt.labels?.[choice] ?? CHOICE_LABEL(choice)} (Tab 바꾸기)${checks} · ${preview}`, cols);
+    lines[rows - 2] = prompt.dockerOff
+      ? fitAnsi(`${fg(theme, 'yellow')} Docker가 꺼져 있습니다. AI 작업에 필요합니다: colima start(또는 Docker Desktop)로 켠 뒤 보내세요${RESET}`, cols)
+      : fit(` AI: ${prompt.labels?.[choice] ?? CHOICE_LABEL(choice)} (Tab 바꾸기)${checks} · ${preview}`, cols);
     if (prompt.removing && project) {
       lines[rows - 2] = fit(' 목록에서만 뺍니다. 폴더 안의 파일과 세션 기록은 지우지 않습니다', cols);
       lines[rows - 1] = fit(` ‹${project.name}›을 프로젝트 목록에서 뺄까요? · y 빼기 · 다른 키 그만두기`, cols);
@@ -533,7 +537,9 @@ function renderBody(state: DeskState, size: { cols: number; rows: number }, pane
               ? USAGE_HINT
               : isPinId(state.slots[state.focus])
                 ? PIN_HINT
-                : IDLE_HINT;
+                : deskSessions(state.items).length
+                  ? IDLE_HINT
+                  : FIRST_HINT;
     lines.push(fitHint(relabel(state, hint), cols));
     const rect = placed.find((entry) => entry.slot === state.focus)?.rect;
     const view = panes[state.focus];
