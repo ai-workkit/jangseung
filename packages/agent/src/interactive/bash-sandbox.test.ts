@@ -185,18 +185,19 @@ sandboxedOnly('Bash 쓰기 샌드박스(macOS sandbox-exec, Linux bwrap)', () =>
 
   it('desk의 셸 칸 소켓(홈의 desk-exec 폴더)에는 붙지 못한다: 붙으면 사람의 셸 칸에 명령을 넣어 샌드박스 밖에서 돌릴 수 있다', async () => {
     // 홈을 임시 폴더로 바꿔 desk-exec 폴더에 진짜 유닉스 소켓을 연다. 같은 폴더 밖의 소켓에는 붙는다(대조군)
-    const home = path.join(base, 'home');
+    // 유닉스 소켓 경로 길이 한도(macOS 104바이트) 안에 들게 짧은 이름을 쓴다
+    const home = path.join(base, 'h');
     const deskDir = path.join(home, DESK_EXEC_RELATIVE_DIR);
     await mkdir(deskDir, { recursive: true });
     const servers: Server[] = [];
     const listen = (file: string) =>
-      new Promise<void>((resolve) => {
+      new Promise<void>((resolve, reject) => {
         const server = createServer((socket) => socket.end('HELLO\n'));
         servers.push(server);
+        server.once('error', reject);
         server.listen(file, () => resolve());
       });
-    // 유닉스 소켓 경로 길이 한도(macOS 104바이트) 안에 들게 짧은 이름을 쓴다
-    const deskSock = path.join(deskDir, 'exec-1.sock');
+    const deskSock = path.join(deskDir, 'e.sock');
     const otherSock = path.join(outside, 'o.sock');
     try {
       await listen(deskSock);
