@@ -15,6 +15,8 @@ flowchart TB
     DESK[apps/cli/src/desk 터미널 작업대]
   end
   FRONT[crates/jangseung-server<br/>Rust 앞단, 공개 포트]
+  ENGINE[crates/jangseung-server의 engine<br/>시험용 Rust 엔진]
+  AICLI[세션 터미널의 AI CLI<br/>Claude Code · Codex]
   subgraph Node[Node 프로세스: 앞단의 자식, 유닉스 소켓]
     SERVER[apps/studio/server<br/>node:http, 인증 재확인, 라우트]
     subgraph Core[코어 패키지]
@@ -26,6 +28,7 @@ flowchart TB
   end
   subgraph Rust[Rust 판정·I/O 코어]
     NODEN[crates/jangseung-node<br/>napi 접착]
+    SESSION[crates/jangseung-session<br/>세션 기록·상태]
     IO[crates/jangseung-io<br/>프로세스·파일·소켓·PTY·CDP]
     GUARD[crates/jangseung-guard<br/>순수 판정]
   end
@@ -38,6 +41,10 @@ flowchart TB
   CLI --> FRONT
   DESK --> FRONT
   FRONT -->|유닉스 소켓| SERVER
+  FRONT -.->|"--engine rust(Node 대신)"| ENGINE
+  ENGINE -.-> SESSION
+  ENGINE -.-> IO
+  SERVER <-->|PTY · 훅 · MCP| AICLI
   SERVER --> SPEC
   SERVER --> ROUTER --> AGENT
   AGENT --> SANDBOX
@@ -45,6 +52,7 @@ flowchart TB
   SANDBOX -->|napi| NODEN
   NODEN --> IO --> GUARD
   NODEN --> GUARD
+  NODEN --> SESSION --> GUARD
   SANDBOX --> EDGE
   EDGE --> WEB
   EDGE --> API
@@ -87,7 +95,7 @@ flowchart TB
 | 4f. 세션 경로 | 체크포인트 git·tar·원격(A1·A2), 작업 공간 I/O(A3), 샌드박스 조율(A4a~c), 게이트 조율·check·선언한 검사·화면 확인 판정·자동 화면 고르기(A5a~c), 화면 확인 러너 CDP(A6a·A6b·A6c-1, 화면 중계는 받는 쪽이 없어 지움 A6c-2, 게이트 기본값 전환 A6c-3) | 여기까지 옮김. 도구(A7), 러너(A8), 세션 기록·수명·상태 기계·터미널(B1~B4), 옮겨 심기(C1)는 남음 |
 | 4g. Node 제거 | Node 서버와 napi를 지우고 실행 파일 하나로 | 시작 전 |
 
-- A6c-1까지 옮겼지만 게이트가 쓰는 화면 확인의 기본값은 아직 옛 길입니다. 기본값 전환은 A6c의 일입니다(ADR-199).
+- 게이트가 쓰는 화면 확인의 기본값은 Rust 러너(`runInBrowserNative`)입니다(A6c-3). 옛 Playwright 러너(`runInBrowser`)는 차등 시험의 기준값으로만 남아 있습니다(ADR-199).
 - 앞단과 Node가 함께 도는 중간 상태는 4g까지 이어지므로 프로세스가 하나 늘어 있습니다. 가벼워졌다는 말은 4g 뒤에 잰 값으로만 적기로 했고, 지금은 재지 않았습니다(ADR-195 결정 8).
 - Windows는 유닉스 소켓 때문에 지원하지 않습니다. 지원 범위가 macOS·리눅스라 받아들인 결정입니다(ADR-195).
 - 실제 환경 확인(앞단 너머 실제 Claude Code 세션, 실제 Docker, 실제 브라우저)의 날짜와 기록은 [구현 상태](status.md#지원)의 표에 있습니다.
@@ -98,15 +106,21 @@ flowchart TB
 sequenceDiagram
   participant U as 사용자(desk)
   participant S as 스튜디오 서버
-  participant M as Model
+  participant M as 세션 터미널의 AI CLI
   participant X as Sandbox
   participant G as Verification gate
   U->>S: 변경 요청
-  S->>M: 대화 + 제한된 도구 계약
-  loop 모델 턴
-    M->>X: 파일 읽기/쓰기 · 명령 · HTTP
-    X-->>M: 가려진 결과
+  S->>M: 터미널에 요청 붙여 넣기
+  M->>S: 요청 시작 훅
+  loop CLI의 작업
+    M->>S: 쓰기 직전 훅
+    S-->>M: 허용 또는 거절
+    M->>S: 서비스 명령 · HTTP(jangseung 도구)
+    S->>X: 실행
+    X-->>S: 결과
+    S-->>M: 가려진 결과
   end
+  M->>S: 턴 끝 훅
   S->>G: 변경 파일 검증
   G->>X: 파일 반영 확인 · 서비스 재시작 · readiness
   G->>X: OpenAPI 계약 비교
@@ -114,7 +128,8 @@ sequenceDiagram
     G-->>S: Git + DB 체크포인트
     S-->>U: 완료
   else 실패
-    G-->>M: 로그와 실패 원인
+    G-->>S: 로그와 실패 원인
+    S-->>M: 턴 끝 훅의 답으로 돌려줌
   end
 ```
 

@@ -11,6 +11,65 @@
 
 <img src="docs/images/desk-space.png" width="760" alt="터미널 작업대의 카드 화면. 왼쪽에 스페이스(프로젝트) shop과 blog가 있고, 오른쪽에 shop의 에이전트 네 개가 카드로 놓였다. 카드마다 픽셀 그림, 이름, Claude·Codex 배지, 상태(작업 중, 권한 대기, 끝남, CLI 대기), 지금 하는 일, 검증 결과·체크포인트·토큰, 그 계정의 5시간·주간 사용량 막대가 있다">
 
+## 구조와 기술
+
+<!-- archdeck:figure -->
+<a href="README-diagrams/jangseung-tech.svg#gh-light-mode-only"><img alt="jangseung의 구조와 기술" src="README-diagrams/jangseung-tech.svg"></a><a href="README-diagrams/jangseung-tech.dark.svg#gh-dark-mode-only" style="display:none"><img alt="jangseung의 구조와 기술" src="README-diagrams/jangseung-tech.dark.svg"></a>
+
+<details><summary>dg</summary>
+
+```dg
+fig jangseung-tech "jangseung의 구조와 기술" box=row
+cols a b c d e
+rows r1 r2 r3
+node phone "휴대폰 앱" "Expo, React Native" icon=screen col=a row=r1
+node desk "터미널 작업대" "TypeScript, xterm headless" icon=screen col=a row=r2
+node front "공개 포트 앞단" "Rust, axum, hyper" icon=gateway col=b row=r2
+node engine "Rust 엔진" "시험용, tokio" icon=server col=b row=r3
+node studio "스튜디오 서버" "Node.js, node:http, tsx" icon=server col=c row=r2
+node cli "세션 터미널의 AI" "Claude Code, Codex CLI" icon=agent col=c row=r1
+node core "판정과 입출력" "Rust 크레이트, napi-rs" icon=approve col=d row=r2
+node save "체크포인트" "Git, pg_dump" icon=storage col=d row=r3
+node edge "edge 프록시" "Node.js 컨테이너" icon=gateway col=e row=r2
+node app "프로젝트 서비스" "Docker, Compose" icon=platform col=e row=r3
+node page "화면 확인" "Chromium, CDP" icon=quality col=d row=r1
+zone box "샌드박스" : edge app
+desk -> front "HTTP, SSE" k=sync
+phone -> front "HTTP" k=ctrl
+front -> studio "유닉스 소켓" k=sync
+front -> engine "--engine rust" k=ctrl
+studio -> cli "PTY, 훅, MCP" k=sync end=both
+studio -> core "napi" k=sync
+engine -> core k=ctrl
+core -> save "git"
+core -> page "CDP"
+core -> edge "docker"
+edge -> app "HTTP"
+legend line sync "요청과 응답"
+legend line data "실행과 저장"
+legend line ctrl "운영 전"
+```
+
+</details>
+<!-- /archdeck:figure -->
+
+- 기본 서버는 Node.js입니다. Rust 앞단이 공개 포트를 열고 요청을 Node 서버로 넘기며, 판정과 입출력은 Rust 크레이트를 napi로 불러 씁니다.
+- Node 서버를 대신할 Rust 엔진은 옮기는 중입니다. `--engine rust`로 따로 켜는 시험용이고 모든 요청을 받지는 못합니다([#1300](https://github.com/ai-workkit/jangseung/issues/1300)).
+- 휴대폰 앱은 코드가 있지만 실제 기기에서 확인하기 전이라 「운영 전」으로 그렸습니다.
+
+| 무엇 | 기술 | 쓰는 곳 |
+|---|---|---|
+| 터미널 작업대와 명령 | TypeScript, `@xterm/headless`, `tsx` | `apps/cli/` |
+| 기본 서버 | Node.js 22 이상, `node:http` | `apps/studio/` |
+| 공개 포트 앞단과 시험용 엔진 | Rust, `axum`, `hyper`, `tokio` | `crates/jangseung-server/` |
+| 판정, 입출력, 세션 상태 | Rust, `napi-rs`로 Node에 연결 | `crates/`의 나머지 |
+| AI 연결 | Claude Code·Codex CLI의 훅, MCP(`@modelcontextprotocol/sdk`) | `packages/agent/`, `apps/studio/` |
+| 격리 실행 | Docker, Compose, Node.js edge 프록시 | `packages/sandbox/` |
+| 설정 검사 | YAML, `zod` | `packages/spec/` |
+| 화면 확인 | 헤드리스 Chromium, CDP | `crates/jangseung-io/` |
+| 체크포인트 | Git 커밋, PostgreSQL 덤프 | `packages/agent/`, `crates/jangseung-io/` |
+| 휴대폰 앱 | Expo, React Native | `apps/mobile/` |
+
 ## 화면은 터미널 하나입니다
 
 웹 화면은 없습니다. `jangseung`(저장소에서는 `pnpm studio`) 하나로 스튜디오를 뒤에서 띄우고 터미널 작업대(desk)를 엽니다. Ghostty·iTerm2 같은 터미널에서 그대로 씁니다.
