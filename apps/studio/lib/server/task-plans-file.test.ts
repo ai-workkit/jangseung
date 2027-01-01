@@ -5,7 +5,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import type { Sandbox } from '@jangseung/sandbox';
 import type { LoadedProject } from '@jangseung/spec';
-import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { TaskPlanTaskView, TaskPlanView } from '../task-plan-types';
 
 const execFileAsync = promisify(execFile);
@@ -120,11 +120,11 @@ vi.mock('./terminal-lane', async (importOriginal) => {
   };
 });
 
-const KEYS = ['HOME', 'JANGSEUNG_MODE', 'JANGSEUNG_AUTH', 'JANGSEUNG_EXPERIMENTAL', 'JANGSEUNG_SESSIONS_DIR', 'JANGSEUNG_TASK_PLANS_DIR', 'JANGSEUNG_USAGE_DIR', 'JANGSEUNG_CLAUDE_CONFIG_DIR', 'JANGSEUNG_BACKENDS'] as const;
-const saved = Object.fromEntries(KEYS.map((key) => [key, process.env[key]]));
 let root = '';
 let plans: typeof import('./task-plans');
 
+// 환경 변수는 되돌리지 않는다. 계획이 도는 중에 시험이 실패하면 레인은 뒤에서 계속 돌며 계획과 세션을 적는데, 그 자리는 쓸 때의 환경 변수로 정해진다.
+// 되돌려 두면 사용자의 ~/.cache/jangseung에 쓴다. 시험 파일마다 프로세스가 따로라 다른 파일에는 닿지 않는다
 beforeEach(async () => {
   root = await mkdtemp(path.join(tmpdir(), 'plan-file-run-'));
   Object.assign(process.env, {
@@ -164,13 +164,6 @@ workflow:
   delete (globalThis as { __bStudioTaskPlans?: unknown }).__bStudioTaskPlans;
   vi.resetModules();
   plans = await import('./task-plans');
-});
-
-afterAll(() => {
-  for (const key of KEYS) {
-    if (saved[key] === undefined) delete process.env[key];
-    else process.env[key] = saved[key];
-  }
 });
 
 async function file(name: string, content: string, base = fake.root): Promise<void> {
