@@ -1,8 +1,9 @@
 import type { AgentUsage, RunMetrics } from '@jangseung/agent';
 import type { StudioEvent } from '@/lib/studio-events';
 import { terminalPasteText } from '@/lib/terminal';
-import { openSessionTerminal, sessionTerminalCliAlive, writeSessionTerminal } from './session-terminal';
-import { cancelRun, getSnapshot, openTerminalRunId, sessionFolderTrustFailure, sessionHistory, sessionTerminalTarget, setTerminalTaskContext, subscribe } from './sessions';
+import { openSessionTerminal, sessionTerminalAtStartScreen, sessionTerminalCliAlive, writeSessionTerminal } from './session-terminal';
+import { cancelRun, getSnapshot, openTerminalRunId, sessionFolderTrustFailure, sessionHistory, sessionTerminalTarget, sessionUntrustedSource, setTerminalTaskContext, subscribe, type TerminalTaskContext } from './sessions';
+import type { PlanTaskChecks } from './plan-task-checks';
 import type { TaskCardDone } from './task-cards';
 
 /**
@@ -30,17 +31,19 @@ export interface TerminalTaskOptions {
   writableScope: readonly string[] | undefined;
   /** 이 카드의 완료 검사. 이 실행 동안만 게이트의 test 단계에 더한다 */
   doneTests: readonly TaskCardDone[];
+  /** 명세 파일의 작업에만 더 거는 확인(계약 파일, 나와야 하는 파일, 시도 상한). 쓰기 범위가 있을 때만 걸린다 */
+  plan?: PlanTaskChecks;
   /** 우리가 붙여 넣은 요청의 run_started를 잡은 순간 한 번 부른다(그 실행의 runId). 이후 이벤트를 runId로 받으려는 쪽이 쓴다 */
   onStarted?: (runId: string) => void;
-  /** 지금 무엇을 기다리는지 화면에 알린다(없으면 undefined). CLI를 기다리는 동안만 값이 있다 */
-  onWaiting?: (note: string | undefined) => void;
+  /** 지금 무엇을 기다리는지 화면에 알린다(없으면 undefined). human이 참이면 사람이 그 칸에서 답해야 이어진다 */
+  onWaiting?: (note: string | undefined, human?: boolean) => void;
 }
 
 export interface TerminalTaskDeps {
   driver: TerminalLaneDriver;
   subscribe: (sessionId: string, listener: (event: StudioEvent) => void) => () => void;
   readEvents: (sessionId: string) => StudioEvent[];
-  setTaskContext: (sessionId: string, context: { writableScope: readonly string[]; doneTests: readonly TaskCardDone[] } | undefined) => void;
+  setTaskContext: (sessionId: string, context: TerminalTaskContext | undefined) => void;
   /** 세션이 아직 살아 있는가를 알기 위한 상태 읽기 */
   status: (sessionId: string) => string | undefined;
   /**
@@ -53,6 +56,10 @@ export interface TerminalTaskDeps {
   cancelRun: (sessionId: string, runId: string) => void;
   /** 그 세션 폴더의 신뢰를 미리 적지 못한 사유(적었거나 적으려 하지 않았으면 undefined). 있을 때만 폴더 신뢰 안내를 보인다 */
   trustFailure: (sessionId: string) => string | undefined;
+  /** 사람이 claude에서 한 번 믿으면 다음 세션부터 묻지 않게 되는 원본 폴더. 믿어도 다시 묻는 세션이면 undefined */
+  untrustedSource: (sessionId: string) => string | undefined;
+  /** CLI가 시작 창에서 사람의 답을 기다린다고 보이는가 */
+  atStartScreen: (sessionId: string) => boolean;
   /** 취소한 실행이 닫히기를 기다리는 상한. 넘으면 맥락을 지우지 않고 남긴다 */
   closeTimeoutMs: number;
   /** CLI가 뜨기를 기다리는 상한 */
@@ -71,7 +78,7 @@ export interface TerminalTaskDeps {
 /** 이 모듈 안 기본 driver. 실행기(task-plans)가 터미널을 열 때도 이것을 쓴다 */
 export const terminalLaneDriver: TerminalLaneDriver = {
   open: async (sessionId) => {
-    await openSessionTerminal(sessionId, sessionTerminalTarget(sessionId), { cols: 120, rows: 32 });
+    await openSessionTerminal(sessionId, sessionTerminalTarget(sessionId), { cols: 120, rows: 32 }, undefined, { awaitCli: true });
   },
   cliAlive: (sessionId) => sessionTerminalCliAlive(sessionId),
   write: (sessionId, data) => writeSessionTerminal(sessionId, data),
@@ -84,6 +91,18 @@ const WAIT_CLI_NOTE = '터미널의 claude가 뜨기를 기다립니다.';
 
 function trustFailureNote(reason: string): string {
   return `${WAIT_CLI_NOTE} 이 세션 폴더의 신뢰를 미리 적지 못했습니다(${reason}) — claude가 폴더 신뢰를 물으면 격자에서 그 칸을 열어 "Yes, I trust this folder"를 고르세요.`;
+}
+
+/** CLI가 시작 창에서 멈췄다(보통은 폴더 신뢰). 대신 고르지 않는다(ADR-222). 답하는 명령은 보이는 쪽이 세션 id로 붙인다 */
+function startScreenNote(sessionId: string, deps: TerminalTaskDeps): string {
+  const source = deps.untrustedSource(sessionId);
+  const failure = deps.trustFailure(sessionId);
+  const trust = source
+    ? ` 폴더 신뢰를 묻는 것이면, 원본 폴더(${source})에서 claude를 한 번 켜 신뢰를 고르면 다음부터 묻지 않습니다.`
+    : failure
+      ? ` 폴더 신뢰를 미리 적지 못했습니다(${failure}).`
+      : '';
+  return `CLI가 시작 창에서 사람의 답을 기다립니다(폴더 신뢰 등). ${Math.ceil(deps.cliTimeoutMs / 60_000)}분 안에 답하지 않으면 실패합니다.${trust}`;
 }
 
 /**
@@ -106,6 +125,8 @@ const defaultDeps: TerminalTaskDeps = {
   openRunId: openTerminalRunId,
   cancelRun,
   trustFailure: sessionFolderTrustFailure,
+  untrustedSource: (sessionId) => sessionUntrustedSource(sessionId),
+  atStartScreen: (sessionId) => sessionTerminalAtStartScreen(sessionId),
   closeTimeoutMs: 60_000,
   cliTimeoutMs: 10 * 60_000,
   submitTimeoutMs: 30_000,
@@ -143,7 +164,7 @@ export async function runTerminalTask(
   overrides?: Partial<TerminalTaskDeps>,
 ): Promise<TerminalTaskResult> {
   const deps: TerminalTaskDeps = { ...defaultDeps, ...overrides };
-  if (options.writableScope !== undefined) deps.setTaskContext(sessionId, { writableScope: options.writableScope, doneTests: options.doneTests });
+  if (options.writableScope !== undefined) deps.setTaskContext(sessionId, { writableScope: options.writableScope, doneTests: options.doneTests, ...(options.plan ? { plan: options.plan } : {}) });
   let unsubscribe: (() => void) | undefined;
   /** 붙여 넣은 뒤인가. 이 뒤로는 터미널의 실행이 열려 있을 수 있다 */
   let pasted = false;
@@ -151,9 +172,7 @@ export async function runTerminalTask(
   let ourRunStarted = false;
   try {
     // 1·2. CLI가 뜰 때까지 기다린다
-    const trustFailure = deps.trustFailure(sessionId);
-    options.onWaiting?.(trustFailure === undefined ? WAIT_CLI_NOTE : trustFailureNote(trustFailure));
-    await waitForCli(sessionId, deps);
+    await waitForCli(sessionId, deps, options.onWaiting);
     options.onWaiting?.(undefined);
 
     const pasteText = terminalPasteText(request);
@@ -317,12 +336,19 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-async function waitForCli(sessionId: string, deps: TerminalTaskDeps): Promise<void> {
+async function waitForCli(sessionId: string, deps: TerminalTaskDeps, onWaiting: TerminalTaskOptions['onWaiting']): Promise<void> {
   const started = Date.now();
+  let asking: boolean | undefined;
   for (;;) {
+    const before = asking;
+    asking = deps.atStartScreen(sessionId);
+    if (asking !== before) {
+      const trustFailure = deps.trustFailure(sessionId);
+      onWaiting?.(asking ? startScreenNote(sessionId, deps) : trustFailure === undefined ? WAIT_CLI_NOTE : trustFailureNote(trustFailure), asking);
+    }
     if (deps.driver.cliAlive(sessionId)) return;
     assertAlive(sessionId, deps);
-    if (Date.now() - started > deps.cliTimeoutMs) throw new Error(`${WAIT_CLI_NOTE}\n시간 안에 뜨지 않았습니다`);
+    if (Date.now() - started > deps.cliTimeoutMs) throw new Error(asking ? 'CLI의 시작 창에 답이 없어 멈췄습니다(폴더 신뢰 등)' : `${WAIT_CLI_NOTE}\n시간 안에 뜨지 않았습니다`);
     await deps.sleep(deps.pollMs);
   }
 }
@@ -347,7 +373,7 @@ async function waitForRun(
   sessionId: string,
   deps: TerminalTaskDeps,
   get: () => Extract<StudioEvent, { type: 'run_finished' }> | undefined,
-  onWaiting: ((note: string | undefined) => void) | undefined,
+  onWaiting: TerminalTaskOptions['onWaiting'],
 ): Promise<Extract<StudioEvent, { type: 'run_finished' }> | undefined> {
   const started = Date.now();
   let shown: string | undefined;
@@ -360,7 +386,8 @@ async function waitForRun(
     const note = attention ? `칸에서 claude가 확인을 기다립니다: ${attention.message}` : undefined;
     if (note !== shown) {
       shown = note;
-      onWaiting?.(note);
+      // 입력 대기 알림(idle_prompt)은 CLI가 쉰다는 말이라 사람을 부르지 않는다
+      onWaiting?.(note, attention !== undefined && attention.kind !== 'idle_prompt');
     }
     await deps.sleep(deps.pollMs);
   }

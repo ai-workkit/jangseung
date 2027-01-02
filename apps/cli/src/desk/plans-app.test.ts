@@ -118,6 +118,18 @@ class FakeClient implements DeskClient {
     this.calls.push(`delete ${id}`);
     this.planList = this.planList.filter((plan) => plan.id !== id);
   }
+  fileError: Error | undefined;
+  async createFilePlan(projectId: string, planFile: string, start: boolean) {
+    this.calls.push(`create-file ${projectId} ${planFile} ${start}`);
+    if (this.fileError) throw this.fileError;
+    const plan: DeskPlan = { ...waiting(), id: 'f1', request: '명세 login: 저장소', source: 'file', planFile: { id: 'login', path: planFile, sha256: 'f', contracts: [] } };
+    this.planList = [plan, ...this.planList];
+    return plan;
+  }
+  async answerPlanTask(id: string, taskId: string, approve: boolean) {
+    this.calls.push(`answer ${id} ${taskId} ${approve}`);
+    return this.#patch(id, { status: 'running' });
+  }
   async resumePlan(id: string) {
     this.calls.push(`resume-plan ${id}`);
     return this.#patch(id, { status: 'integrating' });
@@ -238,6 +250,38 @@ describe('작업 나누기 화면(#893)', () => {
     expect(ctx.app.state.plans?.mode).toBe('detail');
     expect(ctx.app.state.plans?.detail?.id).toBe('p9');
     expect(screenText(ctx.io)).toContain('레인으로 나누는 중');
+  });
+
+  it('f로 명세 파일을 걸면 문제를 줄마다 모두 보이고, 고쳐서 다시 보내면 승인 대기인 계획을 보인다(#2047)', async () => {
+    const ctx = setup();
+    ctx.client.fileError = new StudioRequestError('명세 파일에 문제가 2개 있어 시작하지 않았습니다(plans/a.yaml)\n- 3줄: owner: 모르는 키입니다\n- 9줄: tasks b: 순환', 400);
+    ctx.io.type('\x02t');
+    await tick();
+    ctx.io.type('f');
+    await tick();
+    ctx.io.type('\r');
+    ctx.io.type('plans/a.yaml\r');
+    await tick();
+    for (const line of ['문제가 2개', '- 3줄: owner: 모르는 키입니다', '- 9줄: tasks b: 순환']) expect(screenText(ctx.io)).toContain(line);
+    ctx.client.fileError = undefined;
+    ctx.io.type('\r');
+    await tick();
+    expect(ctx.client.calls.filter((call) => call.startsWith('create-file'))).toEqual(Array(2).fill('create-file shop plans/a.yaml false'));
+    expect(ctx.app.state.plans?.detail?.id).toBe('f1');
+    expect(screenText(ctx.io)).toContain('명세 plans/a.yaml');
+  });
+
+  it('작업의 시작 승인을 그 작업으로 보낸다(#2047)', async () => {
+    const ctx = setup();
+    ctx.client.planList = [{ ...waiting(), status: 'running', source: 'file', lanes: [{ id: 'lane-1', paths: [], status: 'waiting_approval', tasks: [{ id: 'a', title: '저장소', dependsOn: [], status: 'waiting_approval' }] }] }];
+    ctx.io.type('\x02t');
+    await tick();
+    ctx.io.type('\r');
+    await tick();
+    ctx.io.type('a');
+    ctx.io.type('y');
+    await tick();
+    expect(ctx.client.calls).toContain('answer p1 a true');
   });
 
   it('새 계획에 쓰던 글은 desk를 다시 띄워도 남고, 만들면 지운다(#1380)', async () => {

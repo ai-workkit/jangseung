@@ -12,20 +12,31 @@
  *    CLI가 시작 창에서 끝나 셸로 떨어진 뒤에도 참으로 남는다(훅이 오지 않는다). 그래서 혼자서는 열지 않는다
  */
 
-/** 첫 요청을 넘긴 뒤 이만큼 지나도 CLI가 뜨지 않으면 시작 창에서 멈춘 것으로 본다(#966). 보통은 몇 초 안에 뜬다 */
+/** 첫 요청을 넘긴(또는 레인이 연) 뒤 이만큼 지나도 CLI가 뜨지 않으면 시작 창에서 멈춘 것으로 본다(#966). 보통은 몇 초 안에 뜬다 */
 export const START_PENDING_MS = 8_000;
 export const START_PENDING_MESSAGE = '그 칸에서 폴더 신뢰 등 CLI 시작 창에 답하세요';
 
 /** 판정에 쓰는 터미널의 사정(session-terminal의 sessionTerminalPresence와 같은 이름) */
 export interface StartScreenPresence {
   cliAlive: boolean;
-  /** 첫 요청을 CLI 실행 인자로 넘겨 연 시각(ms). CLI가 떴다고 알려 오거나 터미널이 닫히면 없다 */
+  /** CLI가 스스로 뜨기를 기다리기 시작한 시각(ms): 첫 요청을 CLI 실행 인자로 넘겨 열었거나, 레인이 열었다. CLI가 떴다고 알려 오거나 터미널이 닫히면 없다 */
   startPendingSince?: number;
 }
 
-/** CLI가 시작 창에서 사람을 기다린다고 **보는가**: 첫 요청을 넘겨 연 터미널에서 CLI가 시작 훅을 보내지 않은 채 정해진 시간이 지났다 */
+/** CLI가 시작 창에서 사람을 기다린다고 **보는가**: 첫 요청을 넘겨 열었거나 레인이 연 터미널에서 CLI가 시작 훅을 보내지 않은 채 정해진 시간이 지났다 */
 export function startScreenPending(presence: StartScreenPresence, now: number): boolean {
   return !presence.cliAlive && presence.startPendingSince !== undefined && now - presence.startPendingSince >= START_PENDING_MS;
+}
+
+/** 시작 창이라고 사람에게 알려도 되는가: 시작 창 판정이 참이고, 앞 프로세스가 셸이라고 **확인되지는** 않았다. 표시에만 쓴다(키를 보내도 되는지는 writeStartScreenKeys가 따로 본다) */
+export function startScreenShown(presence: StartScreenPresence & { foreground?: () => 'cli' | 'shell' | 'other' | 'unknown' }, now: number): boolean {
+  if (!startScreenPending(presence, now)) return false;
+  try {
+    return presence.foreground?.() !== 'shell';
+  } catch {
+    // 읽지 못하면 모름이다. 끝났다고 단정하지 않는다
+    return true;
+  }
 }
 
 /** 옮기는 키: 선택을 옮길 뿐 고르지 않는다. 셸에 들어가도 명령을 실행하지 않는다(위·아래는 명령 기록을 불러오기만 한다) */

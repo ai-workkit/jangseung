@@ -12,6 +12,7 @@ import { basename, join } from 'node:path';
 import { StudioClient, StudioRequestError, findStudio, splitChoice } from './client';
 import { connectRemote } from './remote-desk';
 import { colorDepth, deskConfigDir, loadDeskConfig, loadDeskLayout, saveDeskConfig, saveDeskLayout, type DeskConfig, type DeskLayout, type DeskPrefix } from './config';
+import { dockerReady } from './docker';
 import { createDraftStore, draftFits, MAX_DRAFT_BYTES, MAX_DRAFTS, type DeskDraftStore } from './drafts';
 import { BROWSING, SHELL_ID, SHELL_TAKEN, flushPending, handleInput, initialState, prunePins, isShellId, openFolderScreen, pasteFor, promptProjects, reselect, setSidePast, sideAgentOf, sideFoldOf, sidePastOf, toInnerKeys, tabCommand, type DeskState, type Effect, type SessionAction } from './keys';
 import { insideFailed, insideLoaded, type InsideState } from './inside';
@@ -425,7 +426,7 @@ type RuntimeCall = 'sessionEvents' | 'setService' | 'boot' | 'previewUrl' | 'sub
 type FleetsCall = 'fleets' | 'fleet' | 'createFleet' | 'chooseFleetWinner' | 'deleteFleet';
 
 /** 작업 나누기 화면이 부르는 스튜디오 API(#893) */
-type PlansCall = 'plans' | 'plan' | 'createPlan' | 'approvePlan' | 'rejectPlan' | 'deletePlan' | 'resumePlan' | 'laneBackends' | 'setLane';
+type PlansCall = 'plans' | 'plan' | 'createPlan' | 'createFilePlan' | 'answerPlanTask' | 'approvePlan' | 'rejectPlan' | 'deletePlan' | 'resumePlan' | 'laneBackends' | 'setLane';
 
 /** 기록 화면과 세션 자세히가 부르는 스튜디오 API(#891) */
 type RecordsCall =
@@ -593,11 +594,6 @@ export async function desk(options: DeskOptions, env: NodeJS.ProcessEnv = proces
   const code = await app.run();
   if (app.exitWarning) console.error(app.exitWarning);
   return code;
-}
-
-/** 이 컴퓨터의 Docker가 답하는가 */
-function dockerReady(): Promise<boolean> {
-  return new Promise((resolve) => execFile('docker', ['info'], { timeout: 10_000 }, (error) => resolve(!error)));
 }
 
 /** 셸 칸 하나. exec는 셸 통합 표지를 받는 셸에만 있다 */
@@ -2189,6 +2185,11 @@ export class DeskApp {
     }));
   }
 
+  /** 막 만든 계획의 보기로 간다 */
+  #showNewPlan(plan: DeskPlan): void {
+    this.#patchPlans((plans) => ({ ...plans, mode: 'detail', form: undefined, detail: plan, lane: 0, list: [plan, ...(plans.list ?? []).filter((entry) => entry.id !== plan.id)] }));
+  }
+
   async #plansEffect(effect: PlansEffect): Promise<void> {
     if (effect.type === 'close') {
       clearInterval(this.#plansTimer);
@@ -2212,21 +2213,35 @@ export class DeskApp {
           try {
             const plan = await this.#call('createPlan')(effect.projectId, effect.request);
             this.#discardDraft(`plan:${effect.projectId}`);
-            this.#patchPlans((plans) => ({ ...plans, mode: 'detail', form: undefined, detail: plan, lane: 0, list: [plan, ...(plans.list ?? []).filter((entry) => entry.id !== plan.id)] }));
+            this.#showNewPlan(plan);
           } catch (error) {
             this.#patchPlans((plans) => ({ ...plans, ...(plans.form ? { form: { ...plans.form, sending: false } } : {}), note: `계획을 만들지 못했습니다: ${messageOf(error)}` }));
           }
           return;
         }
+        case 'create-file': {
+          try {
+            this.#showNewPlan(await this.#call('createFilePlan')(effect.projectId, effect.planFile, false));
+          } catch (error) {
+            // 명세의 문제는 줄마다 하나씩 온다. 한 줄로 접지 않고 모두 보인다
+            this.#patchPlans((plans) => (plans.form ? { ...plans, form: { ...plans.form, sending: false, problems: messageOf(error).split('\n') } } : plans));
+          }
+          return;
+        }
+        case 'answer-task':
+          this.#showPlan(await this.#call('answerPlanTask')(effect.id, effect.taskId, effect.approve), effect.approve ? '작업을 시작하게 했습니다' : '작업을 거절했습니다');
+          return;
         case 'approve':
           this.#showPlan(await this.#call('approvePlan')(effect.id, effect.publishIssues), effect.publishIssues ? '승인했습니다. 레인이 시작되고 이슈를 올립니다' : '승인했습니다. 레인이 시작됩니다');
           return;
         case 'reject':
           this.#showPlan(await this.#call('rejectPlan')(effect.id), '거부했습니다');
           return;
-        case 'resume':
-          this.#showPlan(await this.#call('resumePlan')(effect.id), '통합을 다시 시작했습니다');
+        case 'resume': {
+          const plan = await this.#call('resumePlan')(effect.id);
+          this.#showPlan(plan, plan.source === 'file' ? '확인되지 않은 작업부터 이어서 돌립니다' : '통합을 다시 시작했습니다');
           return;
+        }
         case 'delete':
           await this.#call('deletePlan')(effect.id);
           note('계획을 지웠습니다');
@@ -4219,7 +4234,7 @@ export class DeskApp {
     if (!this.#draftStore) return;
     const { prompt, plans, fleets } = this.#state;
     const promptProject = prompt?.step === 'request' ? prompt.projects[prompt.projectIndex] : undefined;
-    const planForm = plans?.mode === 'new' && plans.form?.step === 'request' ? plans.form : undefined;
+    const planForm = plans?.mode === 'new' && plans.form?.step === 'request' && !plans.form.file ? plans.form : undefined;
     const planProject = planForm?.projects[planForm.projectIndex];
     const fleetForm = fleets?.mode === 'new' && fleets.form && !fleets.form.loading ? fleets.form : undefined;
     this.#syncDraft('prompt', prompt && promptProject ? (prompt.sending ? 'hold' : { key: `prompt:${promptProject.id}`, text: prompt.text }) : undefined, (text) => {

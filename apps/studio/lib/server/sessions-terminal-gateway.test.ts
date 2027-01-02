@@ -159,7 +159,8 @@ vi.mock('./session-terminal', () => ({
 import { sessionFile, stateDirOf } from './session-store';
 import { agentRows, restoreAgentLedger } from './terminal-agents';
 import { authenticateModelProxyToken } from './model-proxy';
-import { CheckpointStore } from '@jangseung/agent';
+import { CheckpointStore, contentSha256 } from '@jangseung/agent';
+import type { PlanTaskChecks } from './plan-task-checks';
 import { ensureModelProxyListener } from './model-proxy-listener';
 import { cancelRun, createSession, getSnapshot, setTerminalCheckChanges, rememberedGitForTest, restoreCheckpoint, resumeSession, sessionCapabilities, sessionGateRepeat, sessionHistory, sessionTerminalActivity, sessionTerminalAgents, sessionTerminalTarget, setGitMemoryForTest, setTerminalBoard, setTerminalTaskContext, stopSession, subscribe, terminalGatewayHandlersForTest } from './sessions';
 
@@ -2210,6 +2211,105 @@ describe('터미널 실행에도 턴 상한·토큰 한도·정체 알림을 건
     } finally {
       delete process.env.JANGSEUNG_SESSION_TOKEN_LIMIT;
     }
+  }, 30_000);
+});
+
+describe('명세 파일의 작업은 에이전트의 말이 아니라 확인된 것으로 끝난다 (#2047)', () => {
+  /** 명세 작업의 맥락. 돌려보낸 글과 「끝났다고 함」을 센다 */
+  function planContext(session: Opened, plan: Partial<PlanTaskChecks>): { claimed: number; returned: string[] } {
+    const seen = { claimed: 0, returned: [] as string[] };
+    setTerminalTaskContext(session.id, {
+      writableScope: ['api/src'],
+      doneTests: [],
+      plan: { contracts: [], expectedFiles: [], expectedChanged: false, maxAttempts: 3, onClaimed: () => (seen.claimed += 1), onReturned: (feedback) => seen.returned.push(feedback), ...plan },
+    });
+    return seen;
+  }
+
+  it('나와야 하는 파일이 없으면 끝났다고 해도 통과하지 않고, 나오면 통과한다', async () => {
+    const session = await open();
+    const before = getSnapshot(session.id)!.checkpoints.length;
+    const seen = planContext(session, { expectedFiles: ['api/src/Memo.java'], expectedChanged: true });
+    await session.gateway.prompt({ prompt: '메모 추가' });
+
+    // 아무것도 바꾸지 않고 「다 했다」고만 한다
+    expect((await session.gateway.stop({ last_assistant_message: '다 했습니다.' })).feedback).toContain('나와야 하는 파일이 이번 작업에서 나오지 않았습니다: api/src/Memo.java');
+    // 빈 파일은 나온 것이 아니다
+    await write(session, 'api/src/Memo.java', '');
+    expect((await session.gateway.stop({ last_assistant_message: '다 했습니다.' })).feedback).toContain('api/src/Memo.java');
+    expect(session.ofType('run_finished')).toEqual([]);
+    expect(getSnapshot(session.id)!.checkpoints).toHaveLength(before);
+    expect(seen).toMatchObject({ claimed: 2, returned: [expect.any(String), expect.any(String)] });
+
+    await write(session, 'api/src/Memo.java', 'class Memo {}\n');
+    expect((await session.gateway.stop({ last_assistant_message: '다 했습니다.' })).message).toContain('검증 통과 — 체크포인트');
+    expect(seen.claimed).toBe(3);
+    expect(seen.returned).toHaveLength(2);
+    setTerminalTaskContext(session.id, undefined);
+    await stopSession(session.id);
+  }, 30_000);
+
+  it('완료 명령이 없으면 전부터 있던 파일로는 통과하지 못한다', async () => {
+    const session = await open();
+    planContext(session, { expectedFiles: ['api/src/Order.java'], expectedChanged: true });
+    await session.gateway.prompt({ prompt: '주문에 메모 추가' });
+    await write(session, 'api/src/Other.java', 'class Other {}\n');
+    expect((await session.gateway.stop({ last_assistant_message: '다 했습니다.' })).feedback).toContain('api/src/Order.java');
+    await write(session, 'api/src/Order.java', 'class Order { String memo; }\n');
+    expect((await session.gateway.stop({ last_assistant_message: '다 했습니다.' })).message).toContain('검증 통과');
+    setTerminalTaskContext(session.id, undefined);
+    await stopSession(session.id);
+  }, 30_000);
+
+  it('계약 파일이 시작할 때와 다르면 경로 안이어도 통과하지 않는다', async () => {
+    const session = await open();
+    planContext(session, { contracts: [{ path: 'api/src/Order.java', sha256: contentSha256('class Order {}\n') }] });
+    await session.gateway.prompt({ prompt: '메모 추가' });
+    await write(session, 'api/src/Memo.java', 'class Memo {}\n');
+    await write(session, 'api/src/Order.java', 'class Order { String memo; }\n');
+    expect((await session.gateway.stop({ last_assistant_message: '다 했습니다.' })).feedback).toContain('계약 파일이 시작할 때와 다릅니다: api/src/Order.java');
+    await write(session, 'api/src/Order.java', 'class Order {}\n');
+    expect((await session.gateway.stop({ last_assistant_message: '되돌렸습니다.' })).message).toContain('검증 통과 — 체크포인트');
+    setTerminalTaskContext(session.id, undefined);
+    await stopSession(session.id);
+  }, 30_000);
+
+  it('적은 시도 상한에 닿으면 더 돌려보내지 않고 실패로 닫는다: 확인과 게이트가 같은 상한을 쓴다', async () => {
+    const session = await open();
+    planContext(session, { expectedFiles: ['api/src/Memo.java'], maxAttempts: 2 });
+    await session.gateway.prompt({ prompt: '메모 추가' });
+    expect((await session.gateway.stop({ last_assistant_message: '다 했습니다.' })).feedback).toContain('api/src/Memo.java');
+    // 파일은 나왔지만 선언한 테스트가 실패한다. 두 번째 실패라 여기서 끝난다(기본 상한 3이면 한 번 더 돈다)
+    await write(session, 'api/src/Memo.java', 'class Memo {}\n');
+    fake.failCommands = ['./gradlew'];
+    const closed = await session.gateway.stop({ last_assistant_message: '다 했습니다.' });
+    expect(closed.feedback).toBeUndefined();
+    expect(session.ofType('run_finished').at(-1)).toMatchObject({ status: 'failed' });
+
+    planContext(session, { expectedFiles: ['api/src/None.java'], maxAttempts: 1 });
+    await session.gateway.prompt({ prompt: '다시' });
+    expect((await session.gateway.stop({ last_assistant_message: '다 했습니다.' })).feedback).toBeUndefined();
+    expect(session.ofType('run_finished').at(-1)).toMatchObject({ status: 'failed', summary: expect.stringContaining('명세를 1번 채우지 못했습니다') });
+    setTerminalTaskContext(session.id, undefined);
+    await stopSession(session.id);
+  }, 30_000);
+
+  it('바뀐 파일이 없고 완료 명령만 있으면 완료 명령을 돌린 뒤에 끝난다', async () => {
+    const session = await open();
+    setTerminalTaskContext(session.id, {
+      writableScope: ['api/src'],
+      doneTests: [{ name: 'done-a', service: 'api', command: ['sh', '-c', 'echo done'] }],
+      plan: { contracts: [], expectedFiles: [], expectedChanged: false, maxAttempts: 3 },
+    });
+    await session.gateway.prompt({ prompt: '이미 된 일' });
+    fake.failCommands = ['echo done'];
+    expect((await session.gateway.stop({ last_assistant_message: '다 했습니다.' })).feedback).toContain('done-a');
+    fake.failCommands = [];
+    await session.gateway.stop({ last_assistant_message: '다 했습니다.' });
+    expect(session.ofType('run_finished').at(-1)).toMatchObject({ status: 'done' });
+    expect(fake.execCalls).toEqual([['sh', '-c', 'echo done'], ['sh', '-c', 'echo done']]);
+    setTerminalTaskContext(session.id, undefined);
+    await stopSession(session.id);
   }, 30_000);
 });
 

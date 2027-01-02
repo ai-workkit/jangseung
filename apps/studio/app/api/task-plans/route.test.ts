@@ -86,6 +86,18 @@ describe('POST /api/task-plans', () => {
     expect(mocks.createTaskPlan).toHaveBeenCalledWith({ projectId: 'orders', request: '요청', owner: 'kim', cards });
   });
 
+  it('명세 파일은 경로만 받고, start는 true일 때만 곧바로 시작이다(#2047)', async () => {
+    expect((await post({ projectId: 'orders', planFile: 'plans/a.yaml' })).status).toBe(201);
+    expect((await post({ projectId: 'orders', planFile: 'plans/a.yaml', start: true, runner: 'terminal' })).status).toBe(201);
+    expect(mocks.createTaskPlan.mock.calls.map(([input]) => input)).toEqual([
+      { projectId: 'orders', owner: 'kim', planFile: 'plans/a.yaml', start: false },
+      { projectId: 'orders', owner: 'kim', planFile: 'plans/a.yaml', start: true, runner: 'terminal' },
+    ]);
+    mocks.createTaskPlan.mockClear();
+    for (const bad of [{ planFile: { version: 1 } }, { planFile: 'plans/a.yaml', start: 'yes' }]) expect((await post({ projectId: 'orders', ...bad })).status).toBe(400);
+    expect(mocks.createTaskPlan).not.toHaveBeenCalled();
+  });
+
   it('카드가 있으면 request 없이도 받아 그대로 createTaskPlan에 넘긴다 (수정 2-3)', async () => {
     const cards = [{ title: 'A', request: 'A 작업', paths: ['web/a'] }];
 

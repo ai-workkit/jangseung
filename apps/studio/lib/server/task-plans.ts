@@ -8,9 +8,11 @@ import {
   canCreatePullRequest,
   CheckpointStore,
   createIssue,
+  DEFAULT_MAX_ATTEMPTS,
   extractRequirementMentions,
   failureNotesFromEvents,
   isInScope,
+  loadPlanFile,
   parseRemote,
   planAskFromClient,
   planLanes,
@@ -30,6 +32,7 @@ import {
   type Note,
   type PlanAsk,
   type PlanBackend,
+  type PlanFileLoad,
   type RemoteLocation,
   type TaskLane,
   type Topology,
@@ -70,6 +73,7 @@ import { terminalClosedMessage } from './terminal-allowed';
 import { createStartGate, FIRST_CANCELLED_NOTE, WAIT_FIRST_RESPONSE_NOTE, type StartGate } from './staggered-start';
 import { runTerminalTask, terminalLaneDriver } from './terminal-lane';
 import { cardsToPlan, type TaskCardDone } from './task-cards';
+import { changedContracts, type PlanTaskChecks } from './plan-task-checks';
 import { findAiAccount } from './ai-accounts';
 import { pickCachePath } from '@jangseung/spec/data-dirs';
 import { readEnv } from '@jangseung/spec/env';
@@ -109,6 +113,8 @@ interface TaskPlanStore {
   boardTokens: Map<string, BoardIdentityToken[]>;
   redactors: Map<string, Redactor>;
   integrationPageChecks: Map<string, readonly WorkflowPageCheck[]>;
+  /** 시작 전 승인을 기다리는 명세 작업(`계획 id/작업 id`) → 답을 받는 함수. 재시작하면 사라지고 계획은 이어서 돌릴 수 있게 멈춘다 */
+  approvals: Map<string, (answer: { approve: boolean; reason?: string }) => void>;
   loaded: boolean;
 }
 const globalPlans = globalThis as typeof globalThis & { __bStudioTaskPlans?: TaskPlanStore };
@@ -118,6 +124,7 @@ const planStore: TaskPlanStore = (globalPlans.__bStudioTaskPlans ??= {
   boardTokens: new Map(),
   redactors: new Map(),
   integrationPageChecks: new Map(),
+  approvals: new Map(),
   loaded: false,
 });
 
@@ -225,6 +232,13 @@ export async function createTaskPlan(input: {
    * presetPlan과 함께 줄 수 없다
    */
   cards?: unknown;
+  /**
+   * 프로젝트 폴더 안 작업 명세 파일의 상대 경로(#2047). 여기서 한 번 읽어 검사하고 그 내용을 계획에 붙잡는다.
+   * 문제가 있으면 모두 적은 400으로 거절하고 아무것도 만들지 않는다. cards·presetPlan과 함께 줄 수 없다
+   */
+  planFile?: string;
+  /** 명세 파일을 곧바로 시작하는가. 아니면 승인을 기다린다(작업대가 내용을 보여 준 뒤 시작한다) */
+  start?: boolean;
   /** 서버 안에서만 넘긴다(벤치마크·테스트). 조율 전략 S2~S5와 topology·계약. HTTP 라우트는 이 필드를 넘기지 않는다 */
   coordination?: CoordinationInput;
   /**
@@ -253,10 +267,13 @@ export async function createTaskPlan(input: {
   const preset = input.presetPlan;
   const cards = input.cards;
   if (cards !== undefined && preset !== undefined) throw new StudioError(400, '작업 카드(cards)와 고정 계획(presetPlan)을 함께 넘길 수 없습니다');
+  if (input.planFile !== undefined && (cards !== undefined || preset !== undefined)) throw new StudioError(400, '명세 파일(planFile)은 작업 카드나 고정 계획과 함께 넘길 수 없습니다');
+  // 사람이 쓴 계획(카드, 명세 파일)은 모델을 부르지 않는다
+  const written = cards !== undefined || input.planFile !== undefined;
   if (input.runner === 'chat') throw new StudioError(400, '채팅식 작업 분해는 더 이상 지원하지 않습니다. 레인은 세션 터미널에서 돌립니다(runner를 빼거나 terminal로 보내세요)');
   if (input.runner !== undefined && input.runner !== 'terminal') throw new StudioError(400, 'runner는 terminal이어야 합니다');
-  // 카드 계획은 모델을 부르지 않으므로 JANGSEUNG_MODE 검사(PLANNER_MODES)를 하지 않는다. 세션 터미널 확인은 아래에서 한다
-  if (cards === undefined) {
+  // 사람이 쓴 계획은 모델을 부르지 않으므로 JANGSEUNG_MODE 검사(PLANNER_MODES)를 하지 않는다. 세션 터미널 확인은 아래에서 한다
+  if (!written) {
     if (preset === undefined) {
       // 모델이 만드는 계획은 모델을 부를 수 있는 모드에서만 만든다(유료 API 또는 이 PC에 로그인한 Claude Code 구독)
       if (!(PLANNER_MODES as readonly string[]).includes(mode)) {
@@ -274,13 +291,13 @@ export async function createTaskPlan(input: {
   }
   const requestText = (input.request ?? '').trim();
   // 요청 글은 카드 계획이면 없어도 된다(카드 제목으로 만든다). 그 밖의 계획에서는 필수다
-  if (!requestText && cards === undefined) throw new StudioError(400, '요청 내용을 입력하세요');
+  if (!requestText && !written) throw new StudioError(400, '요청 내용을 입력하세요');
   if (requestText.length > MAX_REQUEST) throw new StudioError(400, `요청은 ${MAX_REQUEST.toLocaleString()}자까지 입력할 수 있습니다`);
 
   let modelId = input.modelId?.trim() ?? '';
-  if (cards !== undefined) {
-    // 카드 계획은 모델을 부르지 않는다. 세션 터미널을 쓸 수 있을 때만 만들고, 기록용 모델 id는 'terminal'이다
-    if (!sessionTerminalAllowed()) throw new StudioError(409, `작업 카드는 세션 터미널을 쓸 수 있을 때(개인 PC 모드, 컨테이너 방식이면 JANGSEUNG_EXPERIMENTAL=1도) 씁니다. ${terminalClosedMessage()}`);
+  if (written) {
+    // 사람이 쓴 계획은 모델을 부르지 않는다. 세션 터미널을 쓸 수 있을 때만 만들고, 기록용 모델 id는 'terminal'이다
+    if (!sessionTerminalAllowed()) throw new StudioError(409, `${cards !== undefined ? '작업 카드는' : '명세 파일은'} 세션 터미널을 쓸 수 있을 때(개인 PC 모드, 컨테이너 방식이면 JANGSEUNG_EXPERIMENTAL=1도) 씁니다. ${terminalClosedMessage()}`);
     // 카드 계획도 통합이 서버가 쓰는 길 하나뿐이다. 그 길에 못 싣는 확인·조율·방식은 만들기 전에 거절한다
     assertIntegrationRunnable(input);
     modelId = 'terminal';
@@ -316,8 +333,9 @@ export async function createTaskPlan(input: {
       throw error;
     }
   }
-  // 요청 글이 없으면(카드 계획) 카드 제목들로 만든 한 줄을 계획의 요청으로 쓴다
-  const request = requestText || cardRequest(cardData!);
+  const fileData = input.planFile === undefined ? undefined : readPlanFile(project, input.planFile);
+  // 요청 글이 없으면(사람이 쓴 계획) 작업 제목들로 만든 한 줄을 계획의 요청으로 쓴다
+  const request = requestText || (fileData ? titlesRequest(`명세 ${fileData.plan.id}`, fileData.plan.tasks) : titlesRequest('작업 카드', cardData!.plan.tasks));
   // 같은 프로젝트·소유자의 세션에서 넘긴 것인지 확인한다 — 다른 사람·다른 프로젝트의 세션에서 시작하지 못하게 막는다
   if (input.sourceSessionId !== undefined) {
     const source = getSnapshot(input.sourceSessionId);
@@ -343,6 +361,11 @@ export async function createTaskPlan(input: {
   const effort = asEffort(input.effort);
 
   ensureLoaded();
+  if (fileData) {
+    // 같은 명세를 두 번 돌리면 같은 일을 두 벌 한다. 실패한 계획은 이어서 돌리거나 새로 시작할 수 있다
+    const active = [...plans.values()].find((other) => other.projectId === input.projectId && other.owner === input.owner && other.planFile?.path === fileData.path && ['planning', 'awaiting_approval', 'running', 'integrating'].includes(other.status));
+    if (active) throw new StudioError(409, `이 명세 파일로 만든 계획이 이미 있습니다: ${active.id} (${active.status})`);
+  }
   const plan: TaskPlanView = {
     id: randomUUID().slice(0, 8),
     owner: input.owner,
@@ -356,6 +379,8 @@ export async function createTaskPlan(input: {
     ...(preset === undefined ? {} : { preset: true as const }),
     // 사람이 쓴 작업 카드로 만든 계획. 레인은 세션 터미널에서 돈다
     ...(cardData !== undefined ? { source: 'cards' as const } : {}),
+    // 저장소의 명세 파일로 만든 계획. 읽은 내용과 계약 파일의 checksum을 여기서 붙잡는다
+    ...(fileData ? { source: 'file' as const, planFile: { id: fileData.plan.id, path: fileData.path, sha256: fileData.sha256, contracts: fileData.contracts } } : {}),
     // 레인은 늘 세션 터미널에서 돈다. 이 필드가 없는 기록은 채팅식이던 옛 계획이라 실행하지 않는다
     runner: 'terminal' as const,
     // 가볍게 확인은 레인·통합 실행에 그대로 넘긴다. 없으면(full) 지금과 한 글자도 다르지 않다
@@ -367,8 +392,30 @@ export async function createTaskPlan(input: {
   attachCoordination(plan, input.coordination, redactor);
   if (input.integrationChecks?.pageChecks?.length) integrationPageChecks.set(plan.id, input.integrationChecks.pageChecks);
   persist(plan);
-  void execute(plan, preset, cardData).catch((error: unknown) => fail(plan, describe(error)));
+  void execute(plan, preset, cardData, fileData && { ...fileData, start: input.start === true }).catch((error: unknown) => fail(plan, describe(error)));
   return clone(plan);
+}
+
+type PlanFileData = Extract<PlanFileLoad, { ok: true }> & { path: string; services: readonly string[] };
+
+/** 명세 파일을 읽어 검사한다. 문제가 있으면 모두 적어 400으로 거절한다 */
+function readPlanFile(project: LoadedProject, file: string): PlanFileData {
+  const services = project.managed.map(([name]) => name);
+  const relative = path.posix.normalize(file.trim().replaceAll('\\', '/'));
+  const loaded = loadPlanFile(project.root, relative, { limits: PLAN_LIMITS, services });
+  const problems = loaded.ok ? [] : [...loaded.problems];
+  if (loaded.ok) {
+    const serverDefault = resolveSessionBackend(undefined);
+    const allowed = allowedBackends();
+    for (const task of loaded.plan.tasks) {
+      const backend = task.backend ?? serverDefault;
+      if (!allowed.has(backend) || !isTerminalRunnableBackend(backend)) problems.push(`tasks ${task.id}: 이 서버의 세션 터미널에서 띄울 수 없는 AI입니다: ${backend}${task.backend ? '' : '(서버 기본). backend를 적으세요'}`);
+    }
+  }
+  if (!loaded.ok || problems.length > 0) {
+    throw new StudioError(400, `명세 파일에 문제가 ${problems.length}개 있어 시작하지 않았습니다(${relative})\n${problems.map((problem) => `- ${problem}`).join('\n')}`);
+  }
+  return { ...loaded, path: relative, services };
 }
 
 /**
@@ -769,6 +816,11 @@ export function setLaneBackend(planId: string, owner: string, laneId: string, in
   if (!lane) throw new StudioError(404, '레인을 찾을 수 없습니다');
 
   const backend = input.backend?.trim();
+  // 명세 파일의 계획은 파일에 적은 AI와 모델로 돈다. 계정만 따로 고를 수 있다(계정은 이 컴퓨터의 것이라 저장소 파일에 적지 않는다)
+  if (plan.source === 'file') {
+    if ((backend || undefined) !== lane.backend) throw new StudioError(409, '이 계획의 AI와 모델은 명세 파일에 적은 대로 돕니다. 바꾸려면 계획을 거부하고 파일을 고친 뒤 다시 시작하세요');
+    return clone(plan);
+  }
   // 고른 계정은 그 CLI의 계정이다. AI가 바뀌면(세션과 같음 포함) 맞지 않으니 지운다(#893)
   if (backend !== lane.backend) lane.accountId = undefined;
   if (!backend) {
@@ -867,7 +919,7 @@ export async function deleteTaskPlan(id: string, owner: string): Promise<void> {
   redactors.delete(id);
   integrationPageChecks.delete(id);
   removePlanFile(id);
-  const sessionIds = [...plan.lanes.map((lane) => lane.sessionId), plan.integration?.sessionId].filter((value): value is string => Boolean(value));
+  const sessionIds = [...plan.lanes.flatMap((lane) => [lane.sessionId, ...(lane.previousSessionIds ?? [])]), plan.integration?.sessionId].filter((value): value is string => Boolean(value));
   await Promise.all(sessionIds.map((sessionId) => stopAndDeleteSession(sessionId)));
 }
 
@@ -885,18 +937,93 @@ function removePlanFile(id: string): void {
  */
 export function resumeTaskPlan(id: string, owner: string): TaskPlanView {
   const plan = findPlan(id, owner);
+  if (plan.source === 'file') return resumePlanFile(plan);
   if (plan.status !== 'interrupted') throw new StudioError(409, '이어서 할 수 있는 계획이 아닙니다');
   plan.error = undefined;
   void integrate(plan).catch((error: unknown) => fail(plan, describe(error)));
   return clone(plan);
 }
 
-async function execute(plan: TaskPlanView, preset?: unknown, cards?: ReturnType<typeof cardsToPlan>): Promise<void> {
+/**
+ * 명세 파일 계획을 이어서 돌린다. 확인된(done) 작업은 다시 돌지 않고, 실패했거나 건너뛰었거나 도중에 끊긴 작업부터 시도를 새로 센다.
+ * 시작할 때 붙잡은 내용으로 돈다(명세 파일을 다시 읽지 않는다). 레인이 모두 끝나 있으면 합치는 단계만 다시 한다
+ */
+function resumePlanFile(plan: TaskPlanView): TaskPlanView {
+  if ((plan.status !== 'failed' && plan.status !== 'interrupted') || plan.lanes.length === 0) throw new StudioError(409, `이어서 돌릴 수 있는 계획이 아닙니다 (${plan.status})`);
+  for (const lane of plan.lanes) {
+    if (lane.status === 'done') continue;
+    // 마지막 작업까지 확인하고 레인을 닫기 전에 끊겼다. 결과는 작업마다 이미 적었다
+    if (lane.tasks.every((task) => task.status === 'done')) {
+      lane.status = 'done';
+      lane.error = undefined;
+      continue;
+    }
+    if (lane.sessionId) {
+      // 앞 세션의 CLI가 남아 있으면 같은 일을 둘이 한다
+      void stopSession(lane.sessionId).catch(() => {});
+      lane.previousSessionIds = [...(lane.previousSessionIds ?? []), lane.sessionId];
+    }
+    lane.sessionId = undefined;
+    lane.status = 'queued';
+    lane.error = undefined;
+    // 스튜디오가 죽으면 기다리던 글이 남는다. 지금 기다리는 것으로 읽히지 않게 한다
+    lane.waiting = undefined;
+    lane.waitingHuman = undefined;
+    lane.finishedAt = undefined;
+    for (const task of lane.tasks) {
+      if (task.status === 'done') continue;
+      // 시도는 새로 센다. 앞에서 실패한 기록이 이번 것으로 읽히지 않게 지운다
+      for (const key of ['summary', 'run', 'attempts', 'feedback', 'needsHuman', 'approvedAt', 'checkpoint'] as const) delete task[key];
+      task.status = 'queued';
+    }
+  }
+  plan.status = 'running';
+  plan.error = undefined;
+  plan.finishedAt = undefined;
+  plan.integration = undefined;
+  persist(plan);
+  void runApprovedPlan(plan).catch((error: unknown) => fail(plan, describe(error)));
+  return clone(plan);
+}
+
+const approvalKey = (planId: string, taskId: string): string => `${planId}/${taskId}`;
+
+/** 명세 파일에서 `needs_approval`인 작업을 시작하게 하거나 거절한다 */
+export function answerTaskApproval(id: string, owner: string, taskId: string, answer: { approve: boolean; reason?: string }): TaskPlanView {
+  const plan = findPlan(id, owner);
+  if (!plan.lanes.some((lane) => lane.tasks.some((task) => task.id === taskId))) throw new StudioError(404, '작업을 찾을 수 없습니다');
+  const settle = planStore.approvals.get(approvalKey(id, taskId));
+  if (!settle) throw new StudioError(409, '승인을 기다리는 작업이 아닙니다');
+  settle(answer);
+  return clone(plan);
+}
+
+/** 이 작업을 시작해도 된다는 사람의 답을 기다린다. 거절하면 던진다. 승인이 필요 없는 작업은 바로 지나간다 */
+async function waitForTaskApproval(plan: TaskPlanView, lane: TaskPlanLaneView, task: TaskPlanTaskView): Promise<void> {
+  if (!task.needsApproval) return;
+  const key = approvalKey(plan.id, task.id);
+  const before = lane.status;
+  lane.status = 'waiting_approval';
+  task.status = 'waiting_approval';
+  const answer = await new Promise<{ approve: boolean; reason?: string }>((resolve) => {
+    planStore.approvals.set(key, resolve);
+    persist(plan);
+  });
+  planStore.approvals.delete(key);
+  if (!answer.approve) {
+    task.summary = `사람이 시작을 허락하지 않았습니다${answer.reason ? `: ${answer.reason}` : ''}`;
+    throw new Error(`${task.id}: ${task.summary}`);
+  }
+  task.approvedAt = new Date().toISOString();
+  lane.status = before;
+}
+
+async function execute(plan: TaskPlanView, preset?: unknown, cards?: ReturnType<typeof cardsToPlan>, file?: PlanFileData & { start: boolean }): Promise<void> {
   const project = await findProject(plan.projectId);
   if (!project) return fail(plan, '프로젝트를 찾을 수 없습니다');
 
   // 모델이 계획을 만드는 경로인가(카드·고정 계획은 모델을 부르지 않는다)
-  const usedModel = preset === undefined && cards === undefined;
+  const usedModel = preset === undefined && cards === undefined && file === undefined;
   let lanes: TaskLane[];
   let cardDone: Record<string, TaskCardDone> | undefined;
   try {
@@ -904,6 +1031,14 @@ async function execute(plan: TaskPlanView, preset?: unknown, cards?: ReturnType<
       // 사람이 쓴 카드는 모델을 부르지 않는다. plan.planning은 남기지 않는다(모델 호출이 없었다)
       lanes = planLanes(cards.plan, PLAN_LIMITS);
       cardDone = cards.done;
+    } else if (file !== undefined) {
+      lanes = planLanes(
+        { tasks: file.plan.tasks.map((task) => ({ id: task.id, title: task.title, request: task.body, paths: task.allowedPaths, dependsOn: task.blockedBy, backend: task.backend, model: task.model })) },
+        PLAN_LIMITS,
+      );
+      cardDone = Object.fromEntries(
+        file.plan.tasks.flatMap((task) => (task.doneCommand === undefined ? [] : [[task.id, { name: `done-${task.id}`, service: task.doneService ?? file.services[0]!, command: ['sh', '-c', task.doneCommand] }]])),
+      );
     } else if (preset === undefined) {
       const planned = await requestTaskPlan(plannerAskFor(plan, project), project, plan.request, undefined, PLAN_LIMITS);
       plan.planning = { usage: planned.usage, durationMs: planned.durationMs };
@@ -933,6 +1068,7 @@ async function execute(plan: TaskPlanView, preset?: unknown, cards?: ReturnType<
     tasks: lane.tasks.map((task) => ({
       ...task,
       ...(cardDone?.[task.id] ? { doneCommand: cardDone[task.id]!.command.slice(2).join(' '), doneService: cardDone[task.id]!.service } : {}),
+      ...planFileFields(file, task.id),
       status: 'queued',
     })),
   }));
@@ -941,8 +1077,8 @@ async function execute(plan: TaskPlanView, preset?: unknown, cards?: ReturnType<
   if (usedModel && lanes.length >= 2 && !plan.coordination && contractsSetting()) {
     await askLaneContracts(plan, project, lanes);
   }
-  // 사람이 쓴 카드에서 "실행"을 누른 것이 승인이다(승인 함수가 남기는 것과 같은 필드). 모델 계획은 승인을 기다린다
-  if (cards !== undefined) {
+  // 사람이 쓴 카드에서 "실행"을 누른 것, 명세 파일을 시작하라고 부른 것이 승인이다(승인 함수가 남기는 것과 같은 필드). 모델 계획은 승인을 기다린다
+  if (cards !== undefined || file?.start) {
     plan.approvedBy = plan.owner;
     plan.approvedAt = new Date().toISOString();
     persist(plan);
@@ -952,6 +1088,13 @@ async function execute(plan: TaskPlanView, preset?: unknown, cards?: ReturnType<
   // 사람이 승인할 때까지 여기서 멈춘다. 승인 없이 레인을 돌리지 않는다
   plan.status = 'awaiting_approval';
   persist(plan);
+}
+
+/** 명세 파일의 작업에만 있는 칸 */
+function planFileFields(file: PlanFileData | undefined, taskId: string): Partial<TaskPlanTaskView> {
+  const task = file?.plan.tasks.find((candidate) => candidate.id === taskId);
+  if (!task) return {};
+  return { expectedFiles: task.expectedFiles, maxAttempts: task.maxAttempts, ...(task.needsApproval ? { needsApproval: true as const } : {}), tell: task.tell };
 }
 
 /**
@@ -1000,7 +1143,10 @@ async function runApprovedPlan(plan: TaskPlanView): Promise<void> {
   // 레인끼리는 의존 관계가 없으므로 작업 그래프로 동시에 돌린다. 한 레인이 실패해도 다른 레인은 끝까지 돌려 결과를 남긴다
   // 캐시를 나눠 쓰는 레인(같은 세션 옵션)끼리는 하나를 먼저 띄우고 그 첫 응답 뒤에 나머지를 띄운다(#1317)
   const gates = new Map<string, StartGate>();
-  const starts = plan.lanes.map((lane) => {
+  // 이어서 돌리는 계획의 끝난 레인은 다시 돌리지 않는다
+  const starts = plan.lanes.filter((lane) => lane.status !== 'done').map((lane) => {
+    // 시작하기 전에 사람을 기다리는 레인이 먼저 띄우는 레인이 되면 나머지가 그 승인까지 기다린다. 나눠 쓰지 않는다
+    if (lane.tasks.find((task) => task.status !== 'done')?.needsApproval) return { lane, gate: createStartGate(), first: true };
     const key = JSON.stringify(laneSessionOption(plan, lane));
     const shared = gates.get(key);
     const gate = shared ?? createStartGate();
@@ -1028,14 +1174,24 @@ async function runLane(plan: TaskPlanView, lane: TaskPlanLaneView, start: { obse
   let currentAccess: BoardAccess | undefined;
   let boardAttachedTo: string | undefined;
   let stopObserving: (() => void) | undefined;
+  // 이어서 돌리는 명세 계획이면 확인된 작업 다음부터다. 그 밖에는 늘 처음부터다
+  const first = lane.tasks.findIndex((task) => task.status !== 'done');
+  let current = lane.tasks[first];
   try {
-    const snapshot = await createSession(plan.projectId, plan.owner, 'copy', { ...laneSessionOption(plan, lane), ...seedFromSessionOption(plan) });
+    if (!current) throw new Error(`${lane.id}에 돌릴 작업이 없습니다`);
+    const seed = first > 0 ? resumeSeed(lane, lane.tasks[first - 1]!) : seedFromSessionOption(plan);
+    // 앞서 확인된 작업들이 바꾼 파일. 새 세션의 체크포인트에는 이것이 들어 있지 않다
+    const changedBefore = first > 0 ? (lane.changedFiles ?? []) : [];
+    // 사람의 승인을 기다리는 동안에는 샌드박스와 CLI를 띄우지 않는다
+    await waitForTaskApproval(plan, lane, current);
+    const snapshot = await createSession(plan.projectId, plan.owner, 'copy', { ...laneSessionOption(plan, lane), ...seed });
     lane.sessionId = snapshot.id;
     persist(plan);
     if (start.observe) stopObserving = subscribe(snapshot.id, start.observe);
     await waitForReady(snapshot.id);
     lane.bootMs = Math.round(performance.now() - bootStarted);
     lane.bootRxBytes = bootRxBytes(snapshot.id);
+    await assertContractsInCopy(plan, snapshot.workDir);
     if (start.wait) await waitForTurn(plan, lane, snapshot.id, start.wait);
     const terminalBoard = terminalLaneBoard(plan);
     if (terminalBoard) {
@@ -1049,6 +1205,10 @@ async function runLane(plan: TaskPlanView, lane: TaskPlanLaneView, start: { obse
     persist(plan);
 
     for (const [index, task] of lane.tasks.entries()) {
+      if (index < first) continue;
+      current = task;
+      // 첫 작업의 승인은 세션을 띄우기 전에 받았다
+      if (index > first) await waitForTaskApproval(plan, lane, task);
       task.status = 'running';
       persist(plan);
       const board = laneBoard(plan, lane, task.id);
@@ -1064,8 +1224,10 @@ async function runLane(plan: TaskPlanView, lane: TaskPlanLaneView, start: { obse
             // 카드의 쓰기 범위와 완료 검사를 그 작업의 실행 동안만 건다
             writableScope: task.paths,
             doneTests: taskDoneTests(task),
-            onWaiting: (note) => {
+            ...(plan.planFile ? { plan: planTaskChecks(plan, plan.planFile.contracts, task) } : {}),
+            onWaiting: (note, human) => {
               lane.waiting = note;
+              lane.waitingHuman = human ? true : undefined;
               persist(plan);
             },
           },
@@ -1088,29 +1250,27 @@ async function runLane(plan: TaskPlanView, lane: TaskPlanLaneView, start: { obse
       task.summary = outcome.summary;
       // 요청과 확인의 어긋남(#666)은 채팅식 실행의 알림으로만 왔다. 터미널 실행에는 그 길이 없어 새로 남기지 않는다
       delete task.mismatches;
-      if (outcome.status !== 'done') {
-        task.status = 'failed';
-        for (const rest of lane.tasks.slice(index + 1)) rest.status = 'skipped';
-        throw new Error(`${task.id}: ${outcome.status} ${outcome.summary}`);
-      }
+      if (outcome.status !== 'done') throw new Error(`${task.id}: ${outcome.status} ${outcome.summary}`);
+      if (plan.planFile) await assertCommitted(task, snapshot.id);
       task.status = 'done';
       task.checkpoint = checkpointView(getSnapshot(snapshot.id)?.checkpoints[0]);
+      // 명세 계획은 뒤 작업이 실패해도 여기까지의 결과에서 이어서 돌 수 있어야 한다
+      if (plan.planFile) recordLaneResult(lane, snapshot.id, changedBefore);
       persist(plan);
     }
     lane.status = 'done';
-    // 세션이 보관 처리된 뒤에도 통합이 결과를 다시 읽을 수 있게 작업 폴더와 바꾼 파일을 계획에 남긴다.
-    // 체크포인트는 최신부터 정렬돼 있고 마지막은 세션 시작 체크포인트라 변경 목록에서 뺀다
-    const finished = getSnapshot(snapshot.id);
-    if (finished) {
-      lane.workDir = finished.workDir;
-      lane.changedFiles = [...new Set(finished.checkpoints.slice(0, -1).flatMap((checkpoint) => checkpoint.files))].sort();
-      // 통합이 작업 폴더의 지금 파일이 아니라 이 커밋에 든 파일을 꺼내 쓴다(이슈 #744). 체크포인트는 최신부터라 [0]이 마지막이다
-      lane.checkpointSha = finished.checkpoints[0]?.sha;
-    }
+    recordLaneResult(lane, snapshot.id, changedBefore);
     persist(plan);
   } catch (error) {
     lane.status = 'failed';
     lane.error = describe(error);
+    if (current && current.status !== 'done' && current.status !== 'queued') {
+      // 끝났다고 한 채 닫혔으면 그 한 번도 확인하지 못한 시도다
+      if (current.status === 'claimed') current.attempts = (current.attempts ?? 0) + 1;
+      current.status = 'failed';
+      if (plan.planFile) current.needsHuman = true;
+    }
+    for (const rest of lane.tasks) if (rest.status === 'queued') rest.status = 'skipped';
     persist(plan);
     throw error;
   } finally {
@@ -1119,6 +1279,69 @@ async function runLane(plan: TaskPlanView, lane: TaskPlanLaneView, start: { obse
     if (boardAttachedTo) setTerminalBoard(boardAttachedTo, undefined);
     lane.finishedAt = new Date().toISOString();
     persist(plan);
+  }
+}
+
+/**
+ * 세션이 보관 처리된 뒤에도 통합이 결과를 다시 읽을 수 있게 작업 폴더와 바꾼 파일을 계획에 남긴다.
+ * 체크포인트는 최신부터 정렬돼 있고 마지막은 세션 시작 체크포인트라 변경 목록에서 뺀다
+ */
+function recordLaneResult(lane: TaskPlanLaneView, sessionId: string, changedBefore: readonly string[]): void {
+  const snapshot = getSnapshot(sessionId);
+  if (!snapshot) return;
+  lane.workDir = snapshot.workDir;
+  lane.changedFiles = [...new Set([...changedBefore, ...snapshot.checkpoints.slice(0, -1).flatMap((checkpoint) => checkpoint.files)])].sort();
+  // 통합이 작업 폴더의 지금 파일이 아니라 이 커밋에 든 파일을 꺼내 쓴다(이슈 #744). 체크포인트는 최신부터라 [0]이 마지막이다
+  lane.checkpointSha = snapshot.checkpoints[0]?.sha;
+}
+
+/** 이어서 돌리는 레인이 시작할 커밋. 기록이 없으면 원본에서 조용히 다시 시작하지 않고 던진다 */
+function resumeSeed(lane: TaskPlanLaneView, last: TaskPlanTaskView): { seedFromCheckpoint: { workDir: string; sha: string } } {
+  if (!lane.workDir || !last.checkpoint) throw new Error(`앞에서 확인된 작업 ${last.id}의 결과 기록이 없어 이어서 돌릴 수 없습니다. 명세 파일을 새로 시작하세요`);
+  return { seedFromCheckpoint: { workDir: lane.workDir, sha: last.checkpoint.sha } };
+}
+
+/** 작업 복사본의 계약 파일이 시작할 때 본 것과 같은가. 커밋하지 않은 계약 파일은 복사본에 들어가지 않으므로 에이전트를 부르기 전에 멈춘다 */
+async function assertContractsInCopy(plan: TaskPlanView, workDir: string): Promise<void> {
+  const contracts = plan.planFile?.contracts ?? [];
+  if (contracts.length === 0) return;
+  const changed = changedContracts(await new CheckpointStore(workDir).projectRoot(), contracts);
+  if (changed.length > 0) throw new Error(`작업 복사본의 계약 파일이 시작할 때와 다릅니다: ${changed.join(', ')}. 작업 복사본은 커밋된 내용에서 만듭니다. 계약 파일을 커밋한 뒤 명세 파일을 새로 시작하세요`);
+}
+
+/** 이 작업의 실행 동안 턴 끝 판정에 거는 것과, 그 결과를 작업 상태에 옮기는 자리 */
+function planTaskChecks(plan: TaskPlanView, contracts: PlanTaskChecks['contracts'], task: TaskPlanTaskView): PlanTaskChecks {
+  return {
+    contracts,
+    expectedFiles: task.expectedFiles ?? [],
+    expectedChanged: task.doneCommand === undefined,
+    maxAttempts: task.maxAttempts ?? DEFAULT_MAX_ATTEMPTS,
+    onClaimed: () => {
+      task.status = 'claimed';
+      persist(plan);
+    },
+    onReturned: (feedback) => {
+      task.status = 'running';
+      task.attempts = (task.attempts ?? 0) + 1;
+      task.feedback = feedback.replace(/^\[jangseung\] /, '').slice(0, 2_000);
+      persist(plan);
+    },
+  };
+}
+
+/**
+ * 통과했다는 실행이 남긴 커밋에 나와야 하는 파일이 들었는지 본다. 턴 끝 판정은 작업 폴더를 봤고, 통합과 이어서 돌리기는 커밋을 쓴다.
+ * .gitignore에 든 파일처럼 폴더에만 있으면 확인됨이 아니다. 계약 파일은 여기서 보지 않는다: 어느 작업의 경로에도 들 수 없고,
+ * 범위 밖 변경과 검증하는 동안의 변경은 게이트가 커밋 전에 막는다
+ */
+async function assertCommitted(task: TaskPlanTaskView, sessionId: string): Promise<void> {
+  const snapshot = getSnapshot(sessionId);
+  const sha = snapshot?.checkpoints[0]?.sha;
+  if (!snapshot || !sha) throw new Error(`${task.id}: 통과한 실행의 체크포인트를 찾지 못했습니다`);
+  const store = new CheckpointStore(snapshot.workDir);
+  for (const file of task.expectedFiles ?? []) {
+    const blob = await store.blobAt(file, sha);
+    if (blob.kind !== 'file' || blob.content.length === 0) throw new Error(`${task.id}: 나와야 하는 파일이 체크포인트에 없습니다: ${file}`);
   }
 }
 
@@ -1204,7 +1427,15 @@ async function integrate(plan: TaskPlanView): Promise<void> {
     const request = `작업 분해 통합: ${plan.request}`;
     // 서버가 레인 결과를 작업 폴더에 쓰고 터미널 턴 끝과 같은 판정으로 닫는다(ADR-224). 채팅식 실행도 모델 호출도 없다.
     // 가벼운 확인·S4·컨테이너 방식은 이 길에 실을 수 없어 위에서 멈췄다(integrationBlockReason)
-    const applied = await applyServerChanges(snapshot.id, { request, writes, deletes: removable, writableScope, doneTests });
+    const applied = await applyServerChanges(snapshot.id, {
+      request,
+      writes,
+      deletes: removable,
+      writableScope,
+      doneTests,
+      // 명세 계획은 합친 결과에서도 계약 파일과 나와야 하는 파일을 본다. 고칠 에이전트가 없으므로 한 번이다
+      ...(plan.planFile ? { plan: { contracts: plan.planFile.contracts, expectedFiles: plan.lanes.flatMap((lane) => lane.tasks.flatMap((task) => task.expectedFiles ?? [])), expectedChanged: false, maxAttempts: 1 } } : {}),
+    });
     const appliedCheckpoint: Checkpoint | undefined = applied.checkpoint;
     // 모델을 부르지 않으므로 usage·metrics는 없다
     integration.run = { status: applied.status, durationMs: applied.durationMs };
@@ -1350,6 +1581,7 @@ function seedFromSessionOption(plan: TaskPlanView): { seedFromSessionId?: string
 
 function taskRequest(plan: TaskPlanView, lane: TaskPlanLaneView, index: number): string {
   const task = lane.tasks[index]!;
+  if (plan.planFile) return planFileRequest(plan, plan.planFile, lane, index);
   const previous = lane.tasks.slice(0, index).map((item) => `- ${item.title}`).join('\n');
   let request = `${task.request}
 
@@ -1396,10 +1628,38 @@ function integrationDoneTests(plan: TaskPlanView): TaskCardDone[] {
   return tests;
 }
 
-/** 카드 계획에 요청 글이 없을 때 쓸 한 줄(#B6a 수정 2-3). 카드 제목들을 · 로 잇고, 200자를 넘으면 자르고 …를 붙인다 */
-function cardRequest(cardData: ReturnType<typeof cardsToPlan>): string {
-  const text = `작업 카드: ${cardData.plan.tasks.map((task) => task.title).join(' · ')}`;
+/** 사람이 쓴 계획에 요청 글이 없을 때 쓸 한 줄(#B6a 수정 2-3). 작업 제목들을 · 로 잇고, 200자를 넘으면 자르고 …를 붙인다 */
+function titlesRequest(label: string, tasks: ReadonlyArray<{ title: string }>): string {
+  const text = `${label}: ${tasks.map((task) => task.title).join(' · ')}`;
   return text.length > 200 ? `${text.slice(0, 200)}…` : text;
+}
+
+/**
+ * 명세 파일의 작업을 에이전트에게 주는 글. 실행기가 막거나 확인하는 것과 지켜 주기를 바라는 것을 나눠 적는다.
+ * 에이전트가 확인되는 것을 미리 알아야 헛된 시도를 덜 하고, 바라는 것을 강제되는 규칙으로 오해하지 않는다
+ */
+function planFileRequest(plan: TaskPlanView, file: NonNullable<TaskPlanView['planFile']>, lane: TaskPlanLaneView, index: number): string {
+  const task = lane.tasks[index]!;
+  const tell = task.tell ?? { context: [], steps: [], avoid: [] };
+  const others = plan.lanes.flatMap((other) => (other.id === lane.id ? [] : other.tasks.map((item) => item.title)));
+  const sections: Array<[string, string[]]> = [
+    ['먼저 읽을 파일', tell.context.map((item) => `- ${item}`)],
+    ['이 차례로 합니다', tell.steps.map((item, at) => `${at + 1}. ${item}`)],
+    ['하지 않습니다', tell.avoid.map((item) => `- ${item}`)],
+    ['같은 작업 공간에서 먼저 끝난 작업', lane.tasks.slice(0, index).map((item) => `- ${item.title}`)],
+    ['다른 작업 공간에서 함께 도는 작업(여기서 하지 않습니다)', others.map((item) => `- ${item}`)],
+    [
+      '실행기가 막거나 확인하는 것. 하나라도 어긋나면 끝난 것이 아닙니다',
+      [
+        `- 고쳐도 되는 경로: ${task.paths.join(', ')}`,
+        ...(file.contracts.length > 0 ? [`- 고치면 안 되는 계약 파일: ${file.contracts.map((contract) => contract.path).join(', ')}`] : []),
+        ...((task.expectedFiles ?? []).length > 0 ? [`- 나와야 하는 파일${task.doneCommand === undefined ? '(이번 작업에서 만들거나 고쳐야 합니다)' : ''}: ${task.expectedFiles!.join(', ')}`] : []),
+        ...(task.doneCommand ? [`- 완료 명령: ${task.doneService} 서비스에서 \`${task.doneCommand}\`가 통과해야 합니다`] : []),
+        `- 시도: ${task.maxAttempts ?? DEFAULT_MAX_ATTEMPTS}번까지. 그 안에 통과하지 못하면 사람에게 넘깁니다`,
+      ],
+    ],
+  ];
+  return [`[명세 ${file.id}/${task.id}] ${task.title}`, '', task.request.trim(), ...sections.flatMap(([title, lines]) => (lines.length > 0 ? ['', `${title}:`, ...lines] : []))].join('\n');
 }
 
 function coordinationGuidance(strategy: TaskPlanStrategy | undefined): string | undefined {
@@ -1709,8 +1969,19 @@ function ensureLoaded(): void {
         if (parsed.status === 'planning' || parsed.status === 'running' || parsed.status === 'integrating') {
           // 레인이 모두 끝나 통합만 남았으면 샌드박스가 사라져도 통합만 다시 시도할 수 있게 남긴다.
           // 다만 그 결과를 다시 읽을 기록(작업 폴더·바꾼 파일)이 레인마다 있어야 한다. 기록이 없으면 이어서 할 수 없는데 안내만 하면 누를 때마다 실패한다
+          // 명세 파일의 계획은 확인된 작업 다음부터 이어서 돌 수 있다
+          const resumable = parsed.source === 'file' && parsed.lanes.length > 0;
           const allLanesDone = parsed.lanes.length > 0 && parsed.lanes.every((lane) => lane.status === 'done');
-          if (allLanesDone && parsed.integration?.status !== 'done') {
+          if (resumable) {
+            parsed.status = 'interrupted';
+            parsed.error = '스튜디오가 다시 시작돼 멈췄습니다. 확인된 작업은 남아 있고 그다음부터 이어서 돌릴 수 있습니다.';
+            for (const lane of parsed.lanes) {
+              if (lane.status === 'done') continue;
+              lane.status = 'failed';
+              lane.error ??= '스튜디오가 다시 시작돼 멈췄습니다';
+              for (const task of lane.tasks) if (task.status !== 'done') task.status = task.status === 'queued' || task.status === 'skipped' ? 'skipped' : 'failed';
+            }
+          } else if (allLanesDone && parsed.integration?.status !== 'done') {
             if (parsed.lanes.every(hasResultRecord)) {
               parsed.status = 'interrupted';
               parsed.error = '스튜디오가 다시 시작됐습니다. 레인 결과는 남아 있으니 통합을 다시 시도할 수 있습니다.';

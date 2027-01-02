@@ -293,3 +293,70 @@ describe('desk 키와 작업 나누기 화면', () => {
     expect(result.effects).toEqual([]);
   });
 });
+
+describe('명세 파일의 계획 (#2047)', () => {
+  const filePlan = (tasks: DeskPlanLane['tasks'], patch: Partial<DeskPlan> = {}): DeskPlan =>
+    plan({ status: 'running', source: 'file', planFile: { id: 'login', path: 'plans/login.yaml', sha256: 'f', contracts: [{ path: 'api/openapi.yaml', sha256: 'e' }] }, lanes: [{ id: 'lane-1', status: 'running', paths: [], tasks }], ...patch });
+  const task = (patch: Partial<DeskPlanLane['tasks'][number]> = {}): DeskPlanLane['tasks'][number] => ({ id: 'api', title: '로그인 API', dependsOn: [], status: 'queued', paths: ['api/login'], expectedFiles: ['api/login/route.ts'], maxAttempts: 3, tell: { context: [], steps: [], avoid: ['새 라이브러리'] }, ...patch });
+  const shown = (value: DeskPlan): string => stripAnsi(plansScreen({ ...initialState(), plans: detailState(value) }, { x: 0, y: 0, w: 110, h: 46 }).lines.join('\n'));
+
+  it('f는 프로젝트를 고른 뒤 파일 경로를 받아 만든다', () => {
+    const opened = plansKey(listState(), 'f');
+    expect(opened.effects).toEqual([{ type: 'projects' }]);
+    let state: PlansState = { ...opened.state!, form: { ...opened.state!.form!, projects: [{ id: 'shop', name: 'shop' }] } };
+    state = plansKey(state, '\r').state!;
+    state = plansPaste(state, 'plans/login.yaml');
+    const sent = plansKey(state, '\r');
+    expect(sent.effects).toEqual([{ type: 'create-file', projectId: 'shop', planFile: 'plans/login.yaml' }]);
+    expect(sent.state?.form?.sending).toBe(true);
+  });
+
+  it('끝났다고 함과 확인됨, 시도, 강제하는 것과 전하기만 하는 것을 나눠 보인다', () => {
+    const text = shown(filePlan([task({ status: 'done' }), task({ id: 'ui', title: '화면', status: 'claimed', attempts: 1, feedback: '나와야 하는 파일이 없습니다: ui/login.tsx' })]));
+    expect(text).toContain('명세 plans/login.yaml');
+    expect(text).toContain('계약 파일: api/openapi.yaml');
+    expect(text).toMatch(/로그인 API .*확인됨/);
+    expect(text).toMatch(/화면 .*끝났다고 함.*확인 실패 1\/3번/);
+    expect(text).toContain('나와야 하는 파일이 없습니다: ui/login.tsx');
+    expect(text).toContain('강제함       고쳐도 되는 경로: api/login');
+    expect(text).toContain('전하기만 함  하지 말 것: 새 라이브러리');
+    // 명세가 아닌 계획의 끝남은 그대로다
+    expect(stripAnsi(plansScreen({ ...initialState(), plans: detailState(plan()) }, { x: 0, y: 0, w: 110, h: 40 }).lines.join('\n'))).not.toContain('강제함');
+  });
+
+  it('시작 전 승인을 기다리는 작업은 a로 시작하게 하고 x로 거절한다. 한 번 묻는다', () => {
+    const state = detailState(filePlan([task({ status: 'done' }), task({ id: 'ui', title: '화면', status: 'waiting_approval' })]));
+    expect(plansHint(state)).toContain('a 작업 시작 허락');
+    // 아래 줄에 다른 알림이 떠 있어도 무엇을 누를지 보인다
+    expect(shown(state.detail!)).toContain('사람이 허락해야 시작합니다 · a 시작 · x 거절');
+    const asked = plansKey(state, 'a');
+    expect(asked.effects).toEqual([]);
+    expect(plansHint(asked.state!)).toContain('‹화면› 작업을 시작하게 할까요?');
+    expect(plansKey(asked.state!, 'y').effects).toEqual([{ type: 'answer-task', id: 'p1', taskId: 'ui', approve: true }]);
+    expect(plansKey(asked.state!, 'q').effects).toEqual([]);
+    expect(plansKey(plansKey(state, 'x').state!, 'y').effects).toEqual([{ type: 'answer-task', id: 'p1', taskId: 'ui', approve: false }]);
+    expect(plansKey(detailState(filePlan([task({ status: 'running' })])), 'a').state?.note).toContain('승인을 기다리는 계획이 아닙니다');
+  });
+
+  it('고른 레인이 사람을 기다리면 까닭을 자르지 않고 보이고, 무엇을 누를지 알린다. 명세가 아닌 계획도 같다', () => {
+    const note = `CLI가 시작 창에서 사람의 답을 기다립니다(폴더 신뢰 등). ${'가나다 '.repeat(20)}원본 폴더에서 claude를 한 번 켜 신뢰를 고르면 다음부터 묻지 않습니다`;
+    const waiting = (patch: Partial<DeskPlanLane>): DeskPlan => filePlan([], { lanes: [{ id: 'lane-1', sessionId: 's-1', status: 'running', paths: [], tasks: [task({ status: 'running' })], waiting: note, ...patch }] });
+    for (const source of ['file', 'cards'] as const) {
+      const text = shown({ ...waiting({ waitingHuman: true }), source });
+      expect(text).toContain('사람을 기다립니다');
+      expect(text).toContain('다음부터 묻지 않습니다');
+      expect(text).toContain('Enter로 그 칸을 열어 답합니다');
+    }
+    expect(shown(waiting({}))).not.toContain('Enter로 그 칸을');
+  });
+
+  it('실패해도 e로 이어서 돌린다. 명세가 아닌 실패한 계획은 그대로 안 된다', () => {
+    const failed = detailState(filePlan([task({ status: 'failed', attempts: 3, needsHuman: true })], { status: 'failed' }));
+    expect(plansHint(failed)).toContain('e 이어서 돌리기');
+    expect(shown(failed.detail!)).toContain('사람이 봐야 함');
+    const asked = plansKey(failed, 'e').state!;
+    expect(plansHint(asked)).toContain('확인된 작업은 다시 돌지 않고');
+    expect(plansKey(asked, 'y').effects).toEqual([{ type: 'resume', id: 'p1' }]);
+    expect(plansKey(detailState(plan({ status: 'failed' })), 'e').state?.confirm).toBeUndefined();
+  });
+});

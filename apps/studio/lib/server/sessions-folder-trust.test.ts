@@ -63,7 +63,7 @@ vi.mock('@jangseung/agent', async (importOriginal) => ({
 }));
 
 import { addAiAccount } from './ai-accounts';
-import { createSession, deleteSession, sessionFolderTrustFailure, sessionHistory, stopSession } from './sessions';
+import { createSession, deleteSession, sessionFolderTrustFailure, sessionHistory, sessionUntrustedSource, stopSession } from './sessions';
 
 // 복사 모드 세션의 폴더를 claude의 폴더 신뢰에 적고 지운다(ADR-222). 모든 설정 파일은 임시 폴더 안의 것이다 — 실제 ~/.claude.json은 읽지도 쓰지도 않는다
 const keys = ['HOME', 'XDG_CONFIG_HOME', 'CLAUDE_CONFIG_DIR', 'JANGSEUNG_CLAUDE_CONFIG_DIR', 'JANGSEUNG_MODE', 'JANGSEUNG_AUTH', 'JANGSEUNG_BACKENDS', 'JANGSEUNG_SESSIONS_DIR', 'JANGSEUNG_TERMINAL'] as const;
@@ -164,6 +164,7 @@ describe('복사 모드 세션의 폴더 신뢰', () => {
     const created = await createSession('trustproj', 'kim', 'copy');
     expect(await exists(defaultConfig)).toBe(false);
     expect(sessionFolderTrustFailure(created.id)).toContain('claude 설정 파일');
+    expect(sessionUntrustedSource(created.id)).toBe(fake.root);
     expect(sessionHistory(created.id).some((event) => event.type === 'notice' && event.text.includes('폴더 신뢰'))).toBe(false);
     await stopSession(created.id);
     await deleteSession(created.id);
@@ -175,6 +176,8 @@ describe('복사 모드 세션의 폴더 신뢰', () => {
     const created = await createSession('trustproj', 'kim', 'copy');
     expect(await readFile(defaultConfig, 'utf8')).toBe('{ broken');
     expect(sessionFolderTrustFailure(created.id)).toContain('claude 설정 파일');
+    // 원본을 믿어도 고쳐지지 않는 까닭이면 믿으라고 하지 않는다
+    expect(sessionUntrustedSource(created.id)).toBeUndefined();
     // 파일은 있는데 못 쓴 경우는 사용자가 알 수 있게 알림을 남긴다
     expect(sessionHistory(created.id).some((event) => event.type === 'notice' && event.text.includes('폴더 신뢰를 적지 못했습니다'))).toBe(true);
     await stopSession(created.id);
@@ -214,6 +217,8 @@ describe('복사 모드 세션의 폴더 신뢰', () => {
     const created = await createSession('trustproj', 'kim', 'copy');
     expect(await readFile(defaultConfig, 'utf8')).toBe(before);
     expect(sessionFolderTrustFailure(created.id)).toContain('믿은 적이 없어');
+    // 레인의 안내가 어느 폴더에서 한 번 믿으면 되는지 말한다
+    expect(sessionUntrustedSource(created.id)).toBe(fake.root);
     // 흔한 경우라 세션 알림은 내지 않는다. 터미널 레인이 신뢰 창 안내를 사유와 함께 보인다
     expect(sessionHistory(created.id).some((event) => event.type === 'notice' && event.text.includes('폴더 신뢰'))).toBe(false);
     await stopSession(created.id);
@@ -231,6 +236,7 @@ describe('복사 모드 세션의 폴더 신뢰', () => {
     const lane = await createSession('trustproj', 'kim', 'copy', { seedFromSessionId: first.id });
     expect((await readJson(defaultConfig)).projects[await realpath(lane.workDir)]).toBeUndefined();
     expect(sessionFolderTrustFailure(lane.id)).toContain('이어받은');
+    expect(sessionUntrustedSource(lane.id)).toBeUndefined();
     for (const id of [lane.id, first.id]) {
       await stopSession(id);
       await deleteSession(id);
@@ -253,6 +259,7 @@ describe('복사 모드 세션의 폴더 신뢰', () => {
     const created = await createSession('trustproj', 'kim', 'copy');
     expect(await readFile(defaultConfig, 'utf8')).toBe(before);
     expect(sessionFolderTrustFailure(created.id)).toContain('믿은 적이 없어');
+    expect(sessionUntrustedSource(created.id)).toBe(repo);
     await stopSession(created.id);
     await deleteSession(created.id);
   });

@@ -72,6 +72,17 @@ describe('attention 판정', () => {
     expect(totals).toMatchObject({ total: 1, attention: 1, working: 0 });
   });
 
+  it('명세 파일의 작업이 시작 전 승인을 기다리면 도는 중인 계획도 approval로 올리고 레인 세션은 그대로 보인다 (#2047)', () => {
+    const task = (status: 'waiting_approval' | 'running') => ({ id: 'a', title: 'a', request: 'a', paths: ['a'], dependsOn: [], status });
+    const lanes = (status: 'waiting_approval' | 'running') => [{ id: 'lane-1', paths: ['a'], status, tasks: [task(status)], sessionId: 's1' }];
+    const sessions = [source()];
+    const waiting = overview({ sessions, plans: [plan({ id: 'p1', status: 'running', lanes: lanes('waiting_approval') })] });
+    expect(waiting.items.map((item) => [item.id, item.attention])).toEqual([['plan:p1', 'approval'], ['s1', undefined]]);
+    expect(overview({ sessions, plans: [plan({ id: 'p1', status: 'running', lanes: lanes('running') })] }).items.map((item) => item.id)).toEqual(['s1']);
+    // 끝난 계획에 남은 상태로는 부르지 않는다
+    expect(overview({ sessions, plans: [plan({ id: 'p1', status: 'failed', lanes: lanes('waiting_approval') })] }).items.map((item) => item.id)).toEqual(['s1']);
+  });
+
   it('마지막 실행이 failed면 gate_failed, 세션 오류면 error', () => {
     const failed = overview({ sessions: [source({ snapshot: snapshot(), recent: [finished('r1', 'failed')] })] });
     expect(failed.items[0]!.attention).toBe('gate_failed');

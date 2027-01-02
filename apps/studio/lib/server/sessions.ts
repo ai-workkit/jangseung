@@ -155,6 +155,7 @@ import { agentRows, capabilitiesOf, newAgentLedger, noteAgentSignal, noteAgentUs
 import { decideTurnLimit, modelCallsFromOtlp, usageUnverifiable, type ModelCall } from './session-terminal-telemetry';
 import { agentSignalsFromOtlp, type ApiRequestUsage } from './terminal-telemetry';
 import type { TaskCardDone } from './task-cards';
+import { planTaskProblems, type PlanTaskChecks } from './plan-task-checks';
 import {
   AGENT_HOOK_EVENTS,
   agentCleanupCommand,
@@ -363,7 +364,7 @@ interface Session {
    * 이 세션의 터미널 카드 실행 맥락(#B6a). 터미널 도구의 쓰기 검사(terminalToolStarting)와 턴 끝 검사
    * (finishTerminalTurn)가 이 값을 본다. 걸 때 기억한 원래 workflow도 함께 두어 지우면 그 값으로 돌린다
    */
-  terminalTaskContext?: { writableScope: readonly string[]; doneTests: readonly TaskCardDone[]; original: LoadedProject['spec']['workflow'] };
+  terminalTaskContext?: TerminalTaskContext & { original: LoadedProject['spec']['workflow'] };
   /** 같은 requestId의 텔레메트리를 두 번 세지 않게 최근 것만 기억한다(#726) */
   seenUsageIds?: Set<string>;
   /**
@@ -398,7 +399,7 @@ interface Session {
    * 폴더 신뢰 기록의 결과(ADR-222). 이 컴퓨터 방식 터미널의 claude가 쓰는 복사 모드 세션만 적는다. 기억에만 둔다
    * (스튜디오를 다시 띄우면 비고, 그러면 안내를 보이지 않는다)
    */
-  folderTrust?: { recorded: true } | { recorded: false; reason: string };
+  folderTrust?: { recorded: true } | { recorded: false; reason: string; /** 사람이 claude에서 한 번 믿으면 되는 원본 폴더. 다른 까닭이면 없다 */ source?: string };
   /** 에이전트 실행을 시작한 횟수. 테스트 탭 실행이 도는 사이에 에이전트 실행이 있었는지 가리는 데 쓴다(ADR-152) */
   runsStarted?: number;
   /**
@@ -603,6 +604,11 @@ export async function createSession(
      * (원본 세션이 로컬 폴더이거나 git 저장소가 아니면 조용히 무시하고 지금처럼 프로젝트 원본에서 시작한다)
      */
     seedFromSessionId?: string;
+    /**
+     * 서버 안에서만 넘긴다(명세 파일 계획을 이어서 돌릴 때, #2047). 적어 둔 작업 폴더의 이 커밋에서 시작한다.
+     * `seedFromSessionId`와 달리 세션이 기억에 없어도 되고, 그 커밋에서 시작하지 못하면 원본으로 돌아가지 않고 실패한다
+     */
+    seedFromCheckpoint?: { workDir: string; sha: string };
     /** 이 세션에 쓸 AI 계정(#885). 없거나 기본 계정이면 지금처럼 CLI의 기본 설정 폴더다. 목록에 없거나 다른 CLI의 계정이면 400 */
     accountId?: string;
   } = {},
@@ -622,7 +628,7 @@ export async function createSession(
   try {
     // 기본은 eager(지금과 같다). 사람이 만든 일반 세션의 라우트만 on-demand를 넘긴다
     const boot = options.boot ?? 'eager';
-    const seed = options.seedFromSessionId ? await resolveSessionSeed(options.seedFromSessionId) : undefined;
+    const seed = options.seedFromCheckpoint ?? (options.seedFromSessionId ? await resolveSessionSeed(options.seedFromSessionId) : undefined);
     return await startSession({
       projectId,
       owner,
@@ -6273,7 +6279,7 @@ async function recordFolderTrust(session: Session, seeded: boolean, folders: rea
     for (const [, original] of pairs) {
       const source = await sourceFolderTrusted(original, { sessionsRoot: sessionsRoot(), ...(configDir ? { configDir } : {}) });
       if (source.trusted) continue;
-      session.folderTrust = { recorded: false, reason: source.reason };
+      session.folderTrust = { recorded: false, reason: source.reason, ...(source.notTrusted || source.missing ? { source: original } : {}) };
       if (!source.missing && !source.notTrusted) {
         emit(session, { type: 'notice', text: `claude의 폴더 신뢰를 적지 못했습니다. 터미널에서 claude가 폴더 신뢰를 물으면 직접 고르세요 (${source.reason})`, at: new Date().toISOString() });
       }
@@ -6313,6 +6319,12 @@ async function recordFolderTrust(session: Session, seeded: boolean, folders: rea
 export function sessionFolderTrustFailure(id: string): string | undefined {
   const trust = store.sessions.get(id)?.folderTrust;
   return trust && !trust.recorded ? trust.reason : undefined;
+}
+
+/** 사람이 claude에서 한 번 믿으면 다음 세션부터 신뢰를 묻지 않는 원본 폴더. 이어받은 세션처럼 믿어도 다시 묻는 경우는 undefined */
+export function sessionUntrustedSource(id: string): string | undefined {
+  const trust = store.sessions.get(id)?.folderTrust;
+  return trust && !trust.recorded ? trust.source : undefined;
 }
 
 /**
@@ -6623,13 +6635,20 @@ function terminalSessionAlive(session: Session): boolean {
   return !session.stop.signal.aborted && session.snapshot.status !== 'stopped';
 }
 
+/** 터미널 실행 하나 동안 거는 것. `plan`은 명세 파일의 작업에만 있다(#2047) */
+export interface TerminalTaskContext {
+  writableScope: readonly string[];
+  doneTests: readonly TaskCardDone[];
+  plan?: PlanTaskChecks;
+}
+
 /**
  * 터미널 실행 하나 동안 걸 카드의 쓰기 범위와 완료 검사(#B6a). undefined면 지운다.
  * 처음 걸 때 세션 프로젝트의 원래 workflow를 기억하고, 걸 때마다 원래 값 + 이 카드의 완료 검사로 바꾼다.
  * 세션 프로젝트 객체는 세션마다 따로라 다른 세션에 새지 않는다(createSession의 extraPageChecks와 같은 이유).
  * 게이트는 실행할 때 session.project.spec.workflow를 읽으므로(미리 복사해 두지 않는다) 이 값이 그대로 쓰인다.
  */
-export function setTerminalTaskContext(id: string, context: { writableScope: readonly string[]; doneTests: readonly TaskCardDone[] } | undefined): void {
+export function setTerminalTaskContext(id: string, context: TerminalTaskContext | undefined): void {
   const session = requireSession(id);
   if (context === undefined) {
     if (session.terminalTaskContext) {
@@ -6640,7 +6659,12 @@ export function setTerminalTaskContext(id: string, context: { writableScope: rea
   }
   const original = session.terminalTaskContext ? session.terminalTaskContext.original : session.project.spec.workflow;
   session.project.spec.workflow = withDoneTests(original, context.doneTests);
-  session.terminalTaskContext = { writableScope: context.writableScope, doneTests: context.doneTests, original };
+  session.terminalTaskContext = { ...context, original };
+}
+
+/** 이 실행이 통과하지 못하고 돌려보내질 수 있는 횟수. 명세 파일의 작업은 자기 상한(`max_attempts`)을 쓴다 */
+function maxVerifyAttempts(session: Session): number {
+  return session.terminalTaskContext?.plan?.maxAttempts ?? TERMINAL_MAX_VERIFY_ATTEMPTS;
 }
 
 /**
@@ -7718,7 +7742,7 @@ function terminalVerification(session: Session, run: ActiveRun & { terminal: Ter
       secretFinder: () => gateFindSecrets(session),
       workspace,
       allowBreaking: false,
-      maxVerifyAttempts: TERMINAL_MAX_VERIFY_ATTEMPTS,
+      maxVerifyAttempts: maxVerifyAttempts(session),
       ...(declarationBaseline ? { declarationBaseline } : {}),
       // 사람이 켜 둔 확인 선언 변경 허용(#916, ADR-164). 켜면 게이트가 시도마다 studio.yaml의 선언을 다시 읽고, 시험 파일의 삭제·건너뛰기 표시도 받아들인다
       ...(state.allowCheckChanges ? { allowCheckChanges: true } : {}),
@@ -8341,6 +8365,8 @@ export async function applyServerChanges(
     writableScope: readonly string[];
     /** 합친 결과에서 다시 돌릴 완료 검사(레인 카드의 doneCommand). 게이트의 test 단계에 더해지고 하나라도 실패하면 실패로 닫는다. 없으면 빈 목록 */
     doneTests?: readonly TaskCardDone[];
+    /** 명세 파일의 계획: 합친 결과에서도 계약 파일과 나와야 하는 파일을 본다 */
+    plan?: PlanTaskChecks;
   },
 ): Promise<ServerChangesResult> {
   const session = requireSession(id);
@@ -8380,7 +8406,7 @@ export async function applyServerChanges(
     };
     try {
       // 쓰기 범위(허용 목록)를 건다. 턴 끝의 카드 범위 검사(`need_card_scope`)가 도구 밖 변경도 이 범위로 본다. 끝나면 아래 finally가 푼다
-      setTerminalTaskContext(id, { writableScope: input.writableScope, doneTests: input.doneTests ?? [] });
+      setTerminalTaskContext(id, { writableScope: input.writableScope, doneTests: input.doneTests ?? [], ...(input.plan ? { plan: input.plan } : {}) });
       await opening.terminal.serial(async () => {
         const problem = await writeServerChanges(session, opening, input);
         if (problem !== undefined) {
@@ -8588,6 +8614,8 @@ interface TurnEndReads {
   card: CardCheck;
   /** 카드 쓰기 범위 밖으로 바뀐 파일(정렬) */
   outside: string[];
+  /** 명세 파일의 작업이 아직 채우지 못한 것(계약 파일, 나와야 하는 파일) */
+  unmet: string[];
 }
 
 function turnEndFacts(session: Session, run: ActiveRun & { terminal: TerminalRunState }, reads: TurnEndReads): TurnEndFacts {
@@ -8609,7 +8637,7 @@ function turnEndFacts(session: Session, run: ActiveRun & { terminal: TerminalRun
     card: reads.card,
     unsettledAttempts: state.unsettledAttempts,
     gateAttempts: state.gate?.attempts ?? 0,
-    maxAttempts: TERMINAL_MAX_VERIFY_ATTEMPTS,
+    maxAttempts: maxVerifyAttempts(session),
   };
 }
 
@@ -8621,7 +8649,7 @@ function turnEndFacts(session: Session, run: ActiveRun & { terminal: TerminalRun
  */
 async function finishTerminalTurn(session: Session, run: ActiveRun & { terminal: TerminalRunState }, text: string, arrivedMs: number): Promise<{ feedback?: string; message?: string }> {
   const state = run.terminal;
-  const reads: TurnEndReads = { git: 'unread', gitSummary: '', fingerprint: 'unread', unchanged: 'unread', card: 'unread', outside: [] };
+  const reads: TurnEndReads = { git: 'unread', gitSummary: '', fingerprint: 'unread', unchanged: 'unread', card: 'unread', outside: [], unmet: [] };
   // 사유 글이 이미 `[b-studio]`로 시작하면 다시 붙이지 않는다(이슈 #1303). `hookMessage`가 개행을 접고 앞머리를 한 번만 붙인다
   const closeMessage = (summary: string): { message: string } => ({ message: hookMessage(summary) });
   /** 감시가 담아 둔 위반을 그때는 열린 실행이 없었다면, 그 뒤 처음 끝나는 이 실행이 가져가 실패로 닫고 되돌린다 */
@@ -8630,6 +8658,9 @@ async function finishTerminalTurn(session: Session, run: ActiveRun & { terminal:
     session.pendingViolation = undefined;
     return failTerminalRunForViolation(session, run, reason);
   };
+
+  // 명세 파일의 작업: 에이전트가 끝났다고 했다. 확인된 것과 다른 상태로 적게 알린다
+  if (!terminalRunClosed(session.life, run.ticket)) session.terminalTaskContext?.plan?.onClaimed?.();
 
   // 감시를 믿을 수 있는지 먼저 묻는다(N17, ADR-219). 마지막 검사가 실패했거나 아직 한 번도 돌지 않았거나 pid를 모르면 감시는 그 자리에서 한 번 더 검사하고,
   // 그래도 믿을 수 없으면 통과로 닫지 않는다. 막는 쪽으로 정했다: 에이전트가 고칠 수 없는 감시의 문제라 피드백(재시도)은 같은 자리를 돌게 한다
@@ -8709,6 +8740,11 @@ async function finishTerminalTurn(session: Session, run: ActiveRun & { terminal:
         case 'fail_violation':
           return failTerminalRunForViolation(session, run, state.violation ?? '감지된 위반');
         case 'need_unchanged':
+          // 명세 파일의 작업은 바뀐 것이 없어도 지름길로 끝내지 않는다: 계약 파일과 나와야 하는 파일을 본 뒤에만 끝난다
+          if (session.terminalTaskContext?.plan !== undefined) {
+            reads.unchanged = 'no';
+            continue;
+          }
           reads.unchanged = (await session.checkpoints.pendingFiles()).length === 0 && (await session.checkpoints.pendingExcludedFiles()).length === 0 ? 'yes' : 'no';
           continue;
         case 'settle_unchanged':
@@ -8739,7 +8775,7 @@ async function finishTerminalTurn(session: Session, run: ActiveRun & { terminal:
             violation: state.violation !== undefined,
             unsettledAttempts: state.unsettledAttempts,
             gateAttempts: 0,
-            maxAttempts: TERMINAL_MAX_VERIFY_ATTEMPTS,
+            maxAttempts: maxVerifyAttempts(session),
           });
           if (done.kind === 'pass') {
             await settleTerminalRun(session, run, { status: 'done', summary: text || '완료 조건을 통과했습니다.' });
@@ -8759,7 +8795,8 @@ async function finishTerminalTurn(session: Session, run: ActiveRun & { terminal:
           const card = session.terminalTaskContext;
           const changed = await changesOutsideTools(session);
           reads.outside = card ? changed.filter((file) => !isInScope(file, card.writableScope)).sort() : [];
-          reads.card = reads.outside.length > 0 ? 'outside' : 'inside';
+          reads.unmet = card?.plan ? planTaskProblems(session.project.root, card.plan, changed) : [];
+          reads.card = reads.outside.length > 0 || reads.unmet.length > 0 ? 'outside' : 'inside';
           continue;
         }
         case 'card_retry':
@@ -8767,6 +8804,11 @@ async function finishTerminalTurn(session: Session, run: ActiveRun & { terminal:
           // 게이트를 돌리지 않고 돌려보내며, 게이트 실패와 같은 재시도 셈에 넣어 무한히 돌지 않게 한다
           const scope = session.terminalTaskContext?.writableScope ?? [];
           state.unsettledAttempts += 1;
+          if (reads.unmet.length > 0) {
+            const unmet = [...(reads.outside.length > 0 ? [`고쳐도 되는 경로(${scope.join(', ')}) 밖 파일을 바꿨습니다: ${reads.outside.slice(0, 20).join(', ')}. 되돌리세요.`] : []), ...reads.unmet];
+            if (step.kind === 'card_exhausted') return closeMessage(await abandonTerminalRun(session, run, { status: 'failed', reason: `명세를 ${state.unsettledAttempts + (state.gate?.attempts ?? 0)}번 채우지 못했습니다: ${unmet.join(' ')}` }));
+            return await retryOrClose(session, run, `[jangseung] 아직 끝나지 않았습니다.\n${unmet.map((line) => `- ${line}`).join('\n')}\n고친 뒤 턴을 끝내세요.`);
+          }
           if (step.kind === 'card_exhausted') {
             return closeMessage(await abandonTerminalRun(session, run, { status: 'failed', reason: `이 카드의 쓰기 범위(${scope.join(', ')}) 밖 파일을 바꿨습니다: ${reads.outside.slice(0, 5).join(', ')}` }));
           }
@@ -8924,7 +8966,7 @@ async function finishTerminalTurn(session: Session, run: ActiveRun & { terminal:
       violation: state.violation !== undefined,
       unsettledAttempts: state.unsettledAttempts,
       gateAttempts: gate.attempts,
-      maxAttempts: TERMINAL_MAX_VERIFY_ATTEMPTS,
+      maxAttempts: maxVerifyAttempts(session),
     });
     switch (gated.kind) {
       case 'throw_cancel':
@@ -8947,7 +8989,7 @@ async function finishTerminalTurn(session: Session, run: ActiveRun & { terminal:
                   gate.attempts,
                   state.unsettledAttempts,
                   clipText(outcome.kind === 'retry' ? outcome.feedback : '', 800),
-                  TERMINAL_MAX_VERIFY_ATTEMPTS,
+                  maxVerifyAttempts(session),
                 )) + lastFailure
             : outcome.kind === 'exhausted'
               ? outcome.summary + lastFailure
@@ -9034,13 +9076,13 @@ async function finishTerminalTurn(session: Session, run: ActiveRun & { terminal:
       violation: false,
       unsettledAttempts: state.unsettledAttempts,
       gateAttempts: gate.attempts,
-      maxAttempts: TERMINAL_MAX_VERIFY_ATTEMPTS,
+      maxAttempts: maxVerifyAttempts(session),
     });
     if (again.kind === 'retry') return await retryOrClose(session, run, outcome.kind === 'retry' ? outcome.feedback : '[jangseung 검증 게이트] 검증을 통과하지 못했습니다.');
     if (again.kind === 'exhaust') {
       const summary =
         unsettledSummaries.get(outcome) ??
-        attemptsExhaustedSummary(gate.attempts, state.unsettledAttempts, clipText(outcome.kind === 'retry' ? outcome.feedback : '', 800), TERMINAL_MAX_VERIFY_ATTEMPTS);
+        attemptsExhaustedSummary(gate.attempts, state.unsettledAttempts, clipText(outcome.kind === 'retry' ? outcome.feedback : '', 800), maxVerifyAttempts(session));
       const result = terminalResult(run, verification, 'failed', summary, 'exhausted', started);
       onEvent({ type: 'failed', result });
       return closeMessage(await abandonTerminalRun(session, run, { status: 'failed', reason: summary, platformFailure: gate.platformFailure }));
@@ -9303,7 +9345,10 @@ async function terminalTurnFailed(id: string, input: HookInput): Promise<void> {
  */
 async function retryOrClose(session: Session, run: ActiveRun & { terminal: TerminalRunState }, feedback: string): Promise<{ feedback?: string; message?: string }> {
   run.terminal.lastFeedback = feedback;
-  if (retryRoute(session.life, run.ticket) === 'feedback') return { feedback };
+  if (retryRoute(session.life, run.ticket) === 'feedback') {
+    session.terminalTaskContext?.plan?.onReturned?.(feedback);
+    return { feedback };
+  }
   const summary = await abandonTerminalRun(session, run, { status: 'failed', reason: cliEndedReasonOf(clipText(feedback, 4000)) });
   return { message: hookMessage(summary) };
 }

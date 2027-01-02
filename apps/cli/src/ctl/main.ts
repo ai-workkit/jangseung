@@ -10,10 +10,11 @@ import { DEFAULT_TIMING, events, exitFor, keys, ls, newSession, read, send, stat
 import { finishSendText, readFileText, readStdinText, sendSourceOf, type StdinLike } from './send-input';
 import { EXIT, WAIT_TARGETS, type WaitTarget } from './phase';
 import { EXEC_DEFAULTS, execCommand } from './exec';
+import { planAnswer, planCheck, planResume, planRun, planStatusCommand } from './plan';
 import { deskExecDirs } from '../desk/exec-socket';
 import { commandLine, LIMITS } from '../desk/shell-exec';
 
-export const CTL_COMMANDS: readonly string[] = ['ls', 'new', 'send', 'keys', 'wait', 'read', 'status', 'events', 'exec'];
+export const CTL_COMMANDS: readonly string[] = ['ls', 'new', 'send', 'keys', 'wait', 'read', 'status', 'events', 'exec', 'plan'];
 
 export const CTL_USAGE = `스크립트로 세션 제어:
   jangseung ls [--project <p>] [--json]
@@ -28,6 +29,11 @@ export const CTL_USAGE = `스크립트로 세션 제어:
   jangseung stop --session <세션> [--json]
   jangseung events [--session <세션>] [--json]
   jangseung exec [--pane <칸 id>] [--desk <pid>] [--timeout <초>] [--max-bytes <N>] [--json] -- <명령> [인자...]
+  jangseung plan check <명세 파일> [--json]
+  jangseung plan run <명세 파일> [--project <p>] [--no-wait] [--json]
+  jangseung plan status [<계획>] [--json]
+  jangseung plan resume <계획> [--no-wait] [--json]
+  jangseung plan approve <계획> [<작업>] [--reject] [--reason "<까닭>"] [--json]
   모든 명령: --port <n>(적지 않아도 떠 있는 스튜디오에 붙는다)
 
   <세션>은 id 전체나 겹치지 않는 앞부분이다. <프로젝트>는 id나 이름이다
@@ -59,10 +65,19 @@ export const CTL_USAGE = `스크립트로 세션 제어:
           프롬프트에서 입력을 기다리는 것이 셸 통합 표지로 확인될 때만 넣고, 앞 명령이 돌거나(12) 입력줄에 글이 있거나(12) 셸 통합이 없으면(13) 아무것도 넣지 않는다.
           칸은 기본으로 닫혀 있고 사람이 desk에서 Ctrl-b k로 연 칸에만 넣는다(닫힌 칸 16). 에이전트 세션 칸에는 넣지 않는다(14). --pane을 안 주면 셸 칸이 하나일 때 그 칸. --timeout 기본 300초(1~3600), 넘으면 3(명령은 셸에서 계속 돈다). --max-bytes 기본 1048576(상한 8388608), 넘는 출력은 잘라 알린다.
           성공하면 stdout에 명령의 출력만 쓴다. 명령이 0이 아닌 종료 코드로 끝나면 11(--json의 exitCode가 그 값). 끝을 확인하지 못하면 15
+  plan    저장소에 둔 작업 명세 파일을 그대로 돌린다(실험 기능). 형식은 docs/configuration.md의 「작업 명세 파일」, 예시는 examples/orders/plans/
+          check    파일만 검사한다(스튜디오 없이 된다). 틀린 곳을 모두 찍고 1로 끝난다. 맞으면 작업마다 강제하는 것과 모델에게 전하기만 하는 것을 나눠 보인다
+          run      검사하고 바로 시작한 뒤, 끝날 때까지 작업마다 상태가 바뀔 때 한 줄씩 낸다. 사람이 허락해야 하는 작업과 실패한 작업은 다음에 칠 명령을 함께 알린다
+                   --no-wait  시작만 하고 계획 id를 stdout에 쓴다. Ctrl-c는 지켜보기만 그만두고 계획은 계속 돈다
+                   --project  프로젝트를 직접 고른다(기본은 명세 파일이 든 등록 프로젝트). 이때 <명세 파일>이 이 컴퓨터에 없으면 프로젝트 안 상대 경로로 본다
+          status   계획 목록, 또는 계획 하나의 작업별 상태. 「끝났다고 함」은 에이전트의 말이고 「확인됨」만 통과다
+          resume   멈추거나 실패한 계획을 이어서 돌린다. 확인된 작업은 다시 돌지 않고, 명세는 처음 시작할 때의 내용이다
+          approve  시작 전 승인을 기다리는 작업을 시작하게 한다. 작업을 안 적으면 승인을 기다리는 계획을 승인한다. --reject면 거절한다
+          run·resume --json은 끝난 계획을 한 줄 JSON으로 stdout에, 진행은 stderr에 쓴다
 
 종료 코드:
   0 성공 · 조건 맞음(게이트를 기다렸다면 통과)       6 세션이 끝났는데 기다리던 조건이 아니다
-  1 게이트 실패 · 세션 오류 · 스튜디오가 거절함        7 스튜디오에 붙지 못했다 · 인증 실패
+  1 게이트 실패 · 세션 오류 · 스튜디오가 거절함 · 명세의 문제나 확인되지 않은 계획  7 스튜디오에 붙지 못했다 · 인증 실패
   2 사용법                                           8 세션·프로젝트가 없다
   3 시간 초과                                        9 send: 보냈지만 CLI가 받았다는 확인을 못 했다
   4 권한 확인에서 기다린다                            10 gate: 쉬는 중인데 게이트 판정이 없다
@@ -98,6 +113,9 @@ const options = {
   pane: { type: 'string' },
   desk: { type: 'string' },
   'max-bytes': { type: 'string' },
+  'no-wait': { type: 'boolean', default: false },
+  reject: { type: 'boolean', default: false },
+  reason: { type: 'string' },
   help: { type: 'boolean', short: 'h', default: false },
 } as const;
 
@@ -132,6 +150,12 @@ export interface CtlDeps {
   execDir?: string;
   /** --stdin이 읽는 곳(기본: process.stdin). 테스트가 끼운다 */
   stdin?: StdinLike;
+  /** plan이 명세 파일의 상대 경로를 푸는 폴더(기본: 지금 폴더) */
+  cwd?: string;
+  /** 이 컴퓨터의 Docker가 답하는가. plan이 시작하기 전에 묻는다. 없으면 묻지 않는다 */
+  dockerReady?: () => Promise<boolean>;
+  /** 사람이 보고 있는 터미널인가. 그러면 사람이 필요할 때 벨을 울린다 */
+  tty?: boolean;
 }
 
 /** argv는 명령 이름부터다(예: ['wait', 's1', '--for', 'idle']). 종료 코드를 돌려준다 */
@@ -194,6 +218,7 @@ export async function ctlMain(argv: string[], deps: CtlDeps): Promise<number> {
     }
     if (values.changed && command !== 'wait') throw new CtlError('--changed는 jangseung wait에서만 씁니다', EXIT.usage);
     if ((values.stdin || values['from-file'] !== undefined) && command !== 'send') throw new CtlError('--stdin·--from-file은 jangseung send에서만 씁니다', EXIT.usage);
+    if ((values['no-wait'] || values.reject || values.reason !== undefined) && command !== 'plan') throw new CtlError('--no-wait·--reject·--reason은 jangseung plan에서만 씁니다', EXIT.usage);
     let sendText: { text: string; fromArg: boolean } | undefined;
     switch (command) {
       case 'ls':
@@ -253,14 +278,52 @@ export async function ctlMain(argv: string[], deps: CtlDeps): Promise<number> {
         need(0, 'jangseung events [--session <세션>] [--json]');
         run = (ctx) => events(ctx, { ...(values.session === undefined ? {} : { session: values.session }) });
         break;
+      case 'plan': {
+        const [verb, ref, task] = rest;
+        const cwd = deps.cwd ?? process.cwd();
+        const only = (flag: boolean, name: string, verbs: string[]): void => {
+          if (flag && !verbs.includes(verb ?? '')) throw new CtlError(`${name}은(는) jangseung plan ${verbs.join('·')}에서만 씁니다`, EXIT.usage);
+        };
+        only(values['no-wait'], '--no-wait', ['run', 'resume']);
+        only(values.reject, '--reject', ['approve']);
+        only(values.project !== undefined, '--project', ['run']);
+        if (values.reason !== undefined && !values.reject) throw new CtlError('--reason은 --reject와 함께 줍니다', EXIT.usage);
+        const follow = { wait: !values['no-wait'], tty: deps.tty ?? false };
+        switch (verb) {
+          case 'check':
+            need(2, 'jangseung plan check <명세 파일> [--json]');
+            // 파일만 보는 명령이라 스튜디오에는 붙지 않는다
+            return await planCheck(ref!, { env: deps.env, cwd, json: values.json, out: deps.out, err: deps.err });
+          case 'run':
+            need(2, 'jangseung plan run <명세 파일> [--project <p>] [--no-wait] [--json]');
+            run = (ctx) => planRun(ctx, ref!, { ...follow, cwd, ...(values.project === undefined ? {} : { project: values.project }) });
+            break;
+          case 'status':
+            if (rest.length > 2) need(2, 'jangseung plan status [<계획>] [--json]');
+            run = (ctx) => planStatusCommand(ctx, ref);
+            break;
+          case 'resume':
+            need(2, 'jangseung plan resume <계획> [--no-wait] [--json]');
+            run = (ctx) => planResume(ctx, ref!, follow);
+            break;
+          case 'approve':
+            if (rest.length !== 2) need(3, 'jangseung plan approve <계획> [<작업>] [--reject] [--reason "<까닭>"] [--json]');
+            run = (ctx) => planAnswer(ctx, ref!, task, { approve: !values.reject, ...(values.reason === undefined ? {} : { reason: values.reason }) });
+            break;
+          default:
+            throw new CtlError('사용법: jangseung plan check|run|status|resume|approve ...', EXIT.usage);
+        }
+        break;
+      }
       default:
         return usageError();
     }
 
     const client = await (deps.connect ?? connectStudio)(deps.env, { ...(port === undefined ? {} : { port }), ...(values.url === undefined ? {} : { url: values.url }), ...(values.user === undefined ? {} : { user: values.user }), ...(values.token === undefined ? {} : { token: values.token }) });
     // 이 컴퓨터의 스튜디오일 때만 포트를 다른 프로그램이 쓰는지 본다
-    if (!deps.connect && !values.url && !readEnv(deps.env, 'JANGSEUNG_URL')) local = client.origin;
-    return await run({ client, json: values.json, out: deps.out, err: deps.err, timing: { ...DEFAULT_TIMING, ...deps.timing }, ...(deps.signal ? { signal: deps.signal } : {}) });
+    const remote = Boolean(values.url || readEnv(deps.env, 'JANGSEUNG_URL'));
+    if (!deps.connect && !remote) local = client.origin;
+    return await run({ client, json: values.json, out: deps.out, err: deps.err, timing: { ...DEFAULT_TIMING, ...deps.timing }, ...(deps.dockerReady && !remote ? { dockerReady: deps.dockerReady } : {}), ...(deps.signal ? { signal: deps.signal } : {}) });
   } catch (error) {
     const { code, message } =
       local !== undefined && !(error instanceof CtlError) && (await usedByOther(local))

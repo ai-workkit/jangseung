@@ -69,7 +69,7 @@ beforeEach(() => {
 });
 
 /** 첫 요청으로 연 터미널. 시작 창 판정의 시계는 연 시각에서 later만큼 지난 때로 둔다 */
-async function opened(foreground: (() => HostForeground) | undefined, options: { initialPrompt?: string } = { initialPrompt: '주문 화면 고쳐 줘' }) {
+async function opened(foreground: (() => HostForeground) | undefined, options: { initialPrompt?: string; awaitCli?: boolean } = { initialPrompt: '주문 화면 고쳐 줘' }) {
   const { backend, terminals } = fakeBackend(foreground);
   await openSessionTerminal(id, target, {}, backend, options);
   const since = sessionTerminalPresence(id)?.startPendingSince ?? Date.now();
@@ -84,6 +84,19 @@ describe('시작 창에 보내는 키(#1873)', () => {
     const { terminal, at } = await opened(() => 'cli');
     await expect(send([DOWN, ENTER], at(START_PENDING_MS))).resolves.toEqual({ sent: 2 });
     expect(terminal.written).toEqual([DOWN, ENTER]);
+  });
+
+  it('레인이 첫 요청 없이 연 터미널도 같은 확인을 거쳐 받는다(#2047). 앞 프로세스가 셸이거나 모르면 보내지 않는다', async () => {
+    const lane = await opened(() => 'cli', { awaitCli: true });
+    await expect(send([DOWN, ENTER], lane.at(START_PENDING_MS - 1))).rejects.toMatchObject({ status: 409 });
+    await expect(send([DOWN, ENTER], lane.at(START_PENDING_MS))).resolves.toEqual({ sent: 2 });
+    expect(lane.terminal.written).toEqual([DOWN, ENTER]);
+    for (const front of ['shell', 'other', 'unknown'] as const) {
+      id = `${id}-${front}`;
+      const other = await opened(() => front, { awaitCli: true });
+      await expect(send([ENTER], other.at(START_PENDING_MS))).rejects.toMatchObject({ status: 409 });
+      expect(other.terminal.written).toEqual([]);
+    }
   });
 
   it('상태와 같은 판정을 쓴다: 상태가 시작 창을 알리기 전(8초 전)에는 보내지 않고, 알리는 순간부터 보낸다', async () => {

@@ -18,7 +18,7 @@ import type { ChangeSizeView } from './session-change-size';
 import type { GateRepeatView } from './session-gate-repeat';
 import { sessionTerminalPresence } from './session-terminal';
 import { cleanDraftText } from './session-terminal-draft';
-import { START_PENDING_MESSAGE, startScreenPending } from './start-screen';
+import { START_PENDING_MESSAGE, startScreenShown } from './start-screen';
 import type { ActivityContext, ActivityNow, ActivitySubagent, ActivityTodos, ActivityUsage, TerminalActivityView } from './terminal-activity';
 import type { AgentCapabilities, TerminalAgentRow } from './terminal-agents';
 import { overviewSessions, sessionBackend, sessionCapabilities, sessionBranch, sessionChangeSize, sessionGateRepeat, sessionPendingFiles, sessionHistory, sessionTerminalActivity, sessionTerminalAgents } from './sessions';
@@ -362,9 +362,11 @@ export function buildAgentOverview(input: AgentOverviewInput): { items: AgentIte
   const consumed = new Set<string>();
   const rows: AgentRow[] = [];
 
-  // 작업 분해: 승인 대기 중이면 레인 세션이 아직 없다. 계획 하나를 항목으로 올려 승인을 기다린다고 알린다
+  // 작업 분해: 승인 대기 중이면 레인 세션이 아직 없다. 계획 하나를 항목으로 올려 승인을 기다린다고 알린다.
+  // 명세 파일의 작업이 시작 전 승인을 기다릴 때도 같다(도는 중인 계획이라 레인 세션도 함께 올린다, #2047)
   for (const plan of input.plans) {
-    if (plan.status === 'awaiting_approval') {
+    const awaiting = plan.status === 'awaiting_approval';
+    if (awaiting || (plan.status === 'running' && plan.lanes.some((lane) => lane.tasks.some((task) => task.status === 'waiting_approval')))) {
       rows.push({
         kind: 'lane',
         id: `plan:${plan.id}`,
@@ -378,8 +380,8 @@ export function buildAgentOverview(input: AgentOverviewInput): { items: AgentIte
         tokens: plan.planning?.usage,
         group: planGroup(plan.id),
       });
-      continue;
     }
+    if (awaiting) continue;
     for (const lane of plan.lanes) {
       if (!lane.sessionId) continue;
       const source = byId.get(lane.sessionId);
@@ -632,7 +634,7 @@ function agentsOf(ledger: readonly TerminalAgentRow[] | undefined, instances: re
 /** 이 프로세스에서 연 세션 터미널의 사정(session-terminal의 sessionTerminalPresence) */
 export interface TerminalPresence {
   cliAlive: boolean;
-  /** 첫 요청을 CLI 실행 인자로 넘겨 연 시각(ms, #966). CLI가 뜨면 없다 */
+  /** CLI가 스스로 뜨기를 기다리기 시작한 시각(ms, #966, #2047). CLI가 뜨면 없다 */
   startPendingSince?: number;
   /** 입력창에 되살리지 못한 "쓰다 만 글"(ADR-237) */
   draft?: string;
@@ -646,22 +648,13 @@ function draftOf(text: string | undefined): string | undefined {
   return clean.trim() === '' ? undefined : clean;
 }
 
-/** 앞 프로세스가 셸이라고 확인되는가(#1873). 판정이 던지면 모름이다 */
-function foregroundIsShell(terminal: TerminalPresence): boolean {
-  try {
-    return terminal.foreground?.() === 'shell';
-  } catch {
-    return false;
-  }
-}
-
 /** CLI가 떠 있고 사람을 기다리면 그 까닭과 문구(#920). 모르는 알림 종류는 기다림으로 보지 않는다 */
 export function terminalStatusOf(terminal: TerminalPresence, snapshot: SessionSnapshot | undefined, now: number = Date.now()): AgentTerminalStatus {
-  // 첫 요청을 넘겼는데 CLI가 뜨지 않았다(#966): 시작하며 묻는 창(폴더 신뢰 등)에서 사람을 기다린다. 막 연 터미널은 CLI가 뜨는 중이다.
+  // 첫 요청을 넘겼거나 레인이 열었는데 CLI가 뜨지 않았다(#966, #2047): 시작하며 묻는 창(폴더 신뢰 등)에서 사람을 기다린다. 막 연 터미널은 CLI가 뜨는 중이다.
   // 시작 창 키 보내기(writeStartScreenKeys)와 같은 판정을 쓴다(#1873). 여기는 표시일 뿐이다(막지도 열지도 않는다).
   // CLI가 시작 창에서 끝나면 시작 훅이 오지 않아 판정은 시작 창으로 남는다: 앞 프로세스가 셸이라고 **확인되면** CLI가 떠 있지 않다고만 알린다.
   // 모르면(읽지 못함·다른 프로그램·백엔드가 주지 않음·던짐) 끝났다고 단정하지 않고 시작 창 알림을 그대로 둔다
-  if (startScreenPending(terminal, now) && !foregroundIsShell(terminal)) {
+  if (startScreenShown(terminal, now)) {
     return { cli: 'down', waiting: 'input', message: START_PENDING_MESSAGE, ...(draftOf(terminal.draft) ? { draft: draftOf(terminal.draft) } : {}) };
   }
   const attention = terminal.cliAlive ? snapshot?.terminalAttention : undefined;

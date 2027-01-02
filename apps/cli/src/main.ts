@@ -5,6 +5,7 @@ import { authToken } from './commands/auth';
 import { bootProbe } from './commands/boot-probe';
 import { deskConfigDir } from './desk/config';
 import { desk } from './desk/desk';
+import { dockerReady } from './desk/docker';
 import { logoutRemote } from './desk/remote-desk';
 import { launch, LAUNCH_MODES, type LaunchMode } from './commands/launch';
 import { notes } from './commands/notes';
@@ -27,6 +28,7 @@ const USAGE = `사용법:
   jangseung stop [--json]
   jangseung update [--check [--json]] [--yes]
   jangseung ls|new|send|keys|wait|read|status|events ... · jangseung stop --session <세션>  (스크립트로 세션 제어, 아래)
+  jangseung plan check|run|status|resume|approve ...  (저장소의 작업 명세 파일을 그대로 돌리기, 아래)
   jangseung desk [--port <n> | --url <주소>] [--no-notify] [--no-mouse]
   jangseung desk logout --url <주소>
   jangseung notes [show <id>]
@@ -62,7 +64,7 @@ desk:
                  l 칸 수 1→2→4 · x 칸 비우기 · p 세션 멈추기 · r 이어서 작업 · , 이름 바꾸기 · ? 도움말 · q 나가기
                  g 설정(계정 더하기·로그인·그림, 라우팅 규칙, 화면, 키·알림)
                  h 기록(AI·계정별 결과, 토큰 보고서) · i 고른 세션 자세히(체크포인트·확인·리뷰·올리기)
-                 t 작업 나누기(계획 목록·새 계획·단계별 레인 카드, 승인 대기면 레인 AI·계정 바꾸기와 승인)
+                 t 작업 나누기(계획 목록·새 계획·작업 명세 파일로 시작·단계별 레인 카드, 승인 대기면 레인 AI·계정 바꾸기와 승인)
                  e 요구사항·문서(명세, 이 요구사항으로 작업, 편집기로 고치기, 테스트, 문서 읽기, 현황)
                  f 여러 AI 비교(같은 요청을 계정·모델까지 고른 2~4개 AI에 보내 카드로 나란히 보고 승자 고르기, 참가자를 칸에 나란히)
                  v 실행(고른 세션의 서비스·자원, 로그 찾기, 미리보기 주소를 브라우저로, 저장소 점검·이슈·PR, 탐색형 QA)
@@ -143,7 +145,7 @@ async function main(argv: string[]): Promise<number> {
     const controller = new AbortController();
     process.once('SIGINT', () => controller.abort());
     process.once('SIGTERM', () => controller.abort());
-    const code = await ctlMain(argv, { env: process.env, out: (line) => console.log(line), err: (line) => console.error(line), signal: controller.signal });
+    const code = await ctlMain(argv, { env: process.env, out: (line) => console.log(line), err: (line) => console.error(line), signal: controller.signal, tty: process.stdout.isTTY === true, dockerReady });
     // 끝난 뒤 남은 연결이 프로세스를 붙잡지 않게 한다(출력이 다 나간 뒤에 끝난다)
     setTimeout(() => process.exit(code), 2_000).unref();
     return code;

@@ -75,6 +75,7 @@ export const routes: RouteEntry[] = [
   { pattern: "/api/task-plans/[id]/delete", load: () => import("../app/api/task-plans/[id]/delete/route") },
   { pattern: "/api/task-plans/[id]/lanes/[laneId]/backend", load: () => import("../app/api/task-plans/[id]/lanes/[laneId]/backend/route") },
   { pattern: "/api/task-plans/[id]/resume", load: () => import("../app/api/task-plans/[id]/resume/route") },
+  { pattern: "/api/task-plans/[id]/tasks/[taskId]/approval", load: () => import("../app/api/task-plans/[id]/tasks/[taskId]/approval/route") },
   { pattern: "/api/task-plans/lane-backends", load: () => import("../app/api/task-plans/lane-backends/route") },
   { pattern: "/api/terminals/stream", load: () => import("../app/api/terminals/stream/route") },
   { pattern: "/api/usage/limits", load: () => import("../app/api/usage/limits/route") },

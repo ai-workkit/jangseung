@@ -2,6 +2,7 @@ import { mkdir, mkdtemp, readFile, symlink, writeFile } from 'node:fs/promises';
 import { createServer, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { contentSha256 } from '@jangseung/agent';
 import type { Sandbox } from '@jangseung/sandbox';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { StudioEvent } from '../studio-events';
@@ -379,6 +380,17 @@ describe('applyServerChanges: 서버가 쓴 레인 결과를 터미널 턴 끝�
       expect(await apply(session, { doneTests: done, writes: [{ path: 'api/src/Order.java', content: 'class Order { int n; }\n' }] })).toMatchObject({ status: 'done' });
     }, 60_000);
   });
+
+  it('명세 파일의 계획은 합친 결과에서도 계약 파일과 나와야 하는 파일을 본다(#2047)', async () => {
+    const session = await open();
+    const contract = { path: 'compose.yaml', sha256: contentSha256(await read(session, 'compose.yaml')) };
+    const plan = { contracts: [contract], expectedFiles: ['api/src/Order.java'], expectedChanged: false, maxAttempts: 1 };
+    const missing = await apply(session, { plan: { ...plan, expectedFiles: ['api/src/New.java'] } });
+    expect(missing).toMatchObject({ status: 'failed', summary: expect.stringContaining('api/src/New.java') });
+    const broken = await apply(session, { plan: { ...plan, contracts: [{ ...contract, sha256: '0'.repeat(64) }] } });
+    expect(broken).toMatchObject({ status: 'failed', summary: expect.stringContaining('compose.yaml') });
+    expect(await apply(session, { plan })).toMatchObject({ status: 'done' });
+  }, 60_000);
 
   it('게이트가 정체 감시 시간보다 오래 돌아도 "터미널이 움직이지 않는다"는 경고를 내지 않는다(서버가 쓰는 실행에는 CLI가 없다)', async () => {
     const saved = process.env.JANGSEUNG_TERMINAL_STALL_SECONDS;

@@ -363,6 +363,19 @@ export class StudioClient {
     return this.#request('POST', '/api/task-plans', { projectId, request, runner: 'terminal' });
   }
 
+  /**
+   * 프로젝트 폴더의 명세 파일로 계획을 만든다. 경로만 보내고 읽기와 검사는 스튜디오가 한다(문제는 400의 글에 줄마다 온다).
+   * start면 승인까지 마친 것으로 보고 곧바로 시작한다. 아니면 승인 대기다
+   */
+  createFilePlan(projectId: string, planFile: string, start: boolean): Promise<DeskPlan> {
+    return this.#request('POST', '/api/task-plans', { projectId, planFile, start, runner: 'terminal' });
+  }
+
+  /** 시작하기 전에 사람을 기다리는 명세 파일의 작업을 시작하게 하거나 거절한다 */
+  answerPlanTask(id: string, taskId: string, approve: boolean, reason?: string): Promise<DeskPlan> {
+    return this.#request('POST', `/api/task-plans/${encodeURIComponent(id)}/tasks/${encodeURIComponent(taskId)}/approval`, { approve, ...(reason === undefined ? {} : { reason }) });
+  }
+
   approvePlan(id: string, publishIssues: boolean): Promise<DeskPlan> {
     return this.#request('POST', `/api/task-plans/${encodeURIComponent(id)}/approval`, { approve: true, publishIssues });
   }
@@ -375,7 +388,7 @@ export class StudioClient {
     await this.#request('POST', `/api/task-plans/${encodeURIComponent(id)}/delete`);
   }
 
-  /** 재시작으로 멈춘 계획의 통합을 다시 시작한다(레인은 다시 돌리지 않는다) */
+  /** 멈춘 계획을 이어서 한다. 명세 파일의 계획은 확인되지 않은 작업부터, 그 밖의 계획은 재시작으로 멈춘 통합만 다시 한다 */
   resumePlan(id: string): Promise<DeskPlan> {
     return this.#request('POST', `/api/task-plans/${encodeURIComponent(id)}/resume`);
   }

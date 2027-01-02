@@ -59,7 +59,7 @@ import { DraftKeeper, readDraftFile, settleDraftStops, writeDraftFile } from './
 import { draftSealFor } from './session-terminal-draft-key';
 import { loadScrollbackReplay, ScrollbackKeeper, settleScrollbackStops, type TerminalScrollbackConfig } from './session-terminal-scrollback';
 import { armModClock, disarmModClock } from './session-terminal-mod';
-import { isStartAnswerKey, isTerminalReply, startKeysProblem, startScreenPending } from './start-screen';
+import { isStartAnswerKey, isTerminalReply, startKeysProblem, startScreenPending, startScreenShown } from './start-screen';
 import { newWatchState, registerWatch, unregisterWatch, watchRound, watchView, type WatchControl, type WatchFileCheck, type WatchPsCheck } from './session-terminal-watch';
 
 /**
@@ -759,14 +759,16 @@ function remember(state: TerminalState, chunk: Buffer): void {
  * 세션의 터미널을 연다. 이미 열려 있으면 크기만 맞추고 그대로 쓴다. 동시에 여러 번 불려도 컨테이너와 터미널은 하나만 만든다.
  * 컨테이너를 띄우거나 `.git` 보호를 확인하지 못하면 던지고, 그 사유를 연결된 화면에도 알린다.
  * initialPrompt(#836)는 이 부름이 터미널을 새로 열고 백엔드가 받을 때만 CLI 실행 인자로 넘긴다. 넘겼는지를 돌려준다
- * (이미 열려 있었거나, 다른 부름이 여는 중이었거나, 받지 않는 백엔드면 false)
+ * (이미 열려 있었거나, 다른 부름이 여는 중이었거나, 받지 않는 백엔드면 false).
+ * awaitCli(#2047)는 부르는 쪽(레인)이 CLI가 뜨기를 기다린다는 뜻이다. 첫 요청을 넘긴 것처럼 시작 창 판정을 받게 기다린 시각을 적는다.
+ * 사람이 칸을 여는 길은 주지 않는다: 셸만 쓰려고 연 터미널을 시작 창으로 보이지 않게 한다
  */
 export async function openSessionTerminal(
   sessionId: string,
   target: TerminalTarget,
   size: { cols?: unknown; rows?: unknown },
   backend: TerminalBackend = terminalBackend(),
-  options: { initialPrompt?: string } = {},
+  options: { initialPrompt?: string; awaitCli?: boolean } = {},
 ): Promise<{ initialPromptUsed: boolean }> {
   const wanted = clampTerminalSize(size);
   const state = stateFor(sessionId);
@@ -785,11 +787,13 @@ export async function openSessionTerminal(
     await state.terminal.resize(wanted);
     state.draft?.resize(wanted);
     state.scrollback?.resize(wanted);
+    if (options.awaitCli) awaitStart(state);
     return { initialPromptUsed: false };
   }
   const current = state;
   if (current.opening) {
     await current.opening;
+    if (options.awaitCli) awaitStart(current);
     return { initialPromptUsed: false };
   }
   const initialPrompt = backend.acceptsInitialPrompt === true ? options.initialPrompt : undefined;
@@ -837,8 +841,8 @@ export async function openSessionTerminal(
       current.terminal = terminal;
       current.opened = true;
       chosen?.opened?.();
-      if (initialPrompt !== undefined && !current.cli) current.startPendingSince = Date.now();
-      else delete current.startPendingSince;
+      delete current.startPendingSince;
+      if (initialPrompt !== undefined || options.awaitCli) awaitStart(current);
       // 새 터미널의 시작 창에는 아직 답하지 않았다. 앞 프로세스는 이 터미널의 것을 읽는다(#1873)
       delete current.startAnswered;
       delete current.humanTyped;
@@ -949,6 +953,11 @@ export function subscribeSessionTerminal(sessionId: string, listener: Listener):
   return () => unsubscribe(sessionId, state, listener);
 }
 
+/** CLI가 스스로 뜨기를 기다린다고 적는다. 이미 떠 있으면 적지 않고, 기다리던 중이면 처음 시각을 그대로 둔다 */
+function awaitStart(state: TerminalState): void {
+  if (!state.cli) state.startPendingSince ??= Date.now();
+}
+
 function setCli(state: TerminalState, alive: boolean): void {
   // 떴거나(답을 받았다) 끝났으면(닫혔다) 더는 시작을 기다리지 않는다
   delete state.startPendingSince;
@@ -1018,6 +1027,12 @@ export async function clearSessionTerminalDraftLeftover(sessionId: string): Prom
   notifyAgentsChanged();
 }
 
+/** CLI가 시작 창(폴더 신뢰 등)에서 사람의 답을 기다린다고 보이는가. 상태(terminalStatusOf)와 같은 판정이다 */
+export function sessionTerminalAtStartScreen(sessionId: string): boolean {
+  const presence = sessionTerminalPresence(sessionId);
+  return presence !== undefined && startScreenShown(presence, Date.now());
+}
+
 /** 터미널 안에 에이전트 CLI가 떠 있는가. 열린 적 없는 세션이면 없다(거짓) */
 export function sessionTerminalCliAlive(sessionId: string): boolean {
   return terminals.get(sessionId)?.cli ?? false;
@@ -1061,7 +1076,7 @@ function startKeyRefusal(reason: string, sent: number): StudioError {
  * CLI 시작 창(폴더 신뢰 등)에 스크립트가 키를 보낸다(#1873). **여는 쪽(허용 목록)**이다: CLI가 떠 있지 않은 터미널에는 원래 아무것도 보내지 않는데,
  * 아래를 모두 확인한 때에만 연다. 모르면 보내지 않는다(409).
  *  1. 키 묶음: 옮기는 키와 답하는 키 하나(맨 끝)만(startKeysProblem). 글은 받지 않는다
- *  2. 상태와 같은 시작 창 판정(startScreenPending): 첫 요청을 넘겨 연 터미널에서 CLI가 시작 훅을 보내지 않은 채 정해진 시간이 지났다
+ *  2. 상태와 같은 시작 창 판정(startScreenPending): 첫 요청을 넘겨 열었거나 레인이 연 터미널에서 CLI가 시작 훅을 보내지 않은 채 정해진 시간이 지났다
  *  3. 이 시작 창에 아직 답하지 않았다(startAnswered). 답한 뒤 CLI가 끝나는 동안 보낸 키가 셸에 쌓이지 않게 한다
  *  4. 사람이 이 터미널에 입력하지 않았다(humanTyped). 사람이 답해 CLI가 끝나는 동안 스크립트의 키가 뒤따르지 않게 한다
  *  5. 터미널의 앞(전경) 프로세스가 우리 설정으로 뜬 CLI다(backend.foreground가 cli). 2만으로는 CLI가 끝나 셸로 떨어진 것을 가르지 못한다
