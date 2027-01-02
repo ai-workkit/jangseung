@@ -67,7 +67,7 @@ flowchart TB
 | `apps/cli/src/desk` | 터미널 작업대(`desk`). 스튜디오 API의 손님으로 붙어 세션 터미널을 칸에 띄우고, 카드·사용량·기록·요구사항·작업 나누기·AI 비교·실행·설정 화면을 그린다. 화면 코드는 여기에만 있다 |
 | `apps/studio` | 화면 없는 스튜디오 서버. 세션·체크포인트·복구, Fleet 비교, 세션 터미널과 그 관문(훅·jangseung 도구·텔레메트리), 요청마다 AI를 고르는 규칙표와 AI별 결과, 계정·사용량. 벤치(`bench/`)와 E2E(`e2e/`)도 여기에 있다 |
 | `apps/studio/server` | 스튜디오 서버(node:http, tsx로 바로 실행, Next를 쓰지 않음). `app/**/route.ts` 라우트 표(코드젠, 처음 불릴 때 불러옴), 인증 판단(`lib/server/auth.ts`의 `decideRequest`, 앞단이 먼저 같은 판단을 하고 이쪽은 다시 본다), Node 요청·응답과 Web 표준 Request·Response 잇기(스트림·SSE·끊김). `pnpm studio`는 이 서버를 Rust 앞단의 자식으로 띄운다(ADR-188, ADR-195) |
-| `crates/jangseung-server` | Rust 앞단(axum). 공개 포트를 열고 요청을 바꾸지 않고 유닉스 소켓의 Node 서버로 넘긴다. 인증 판단과 계정 목록 응답은 직접 처리한다(아래 "Rust 앞단") |
+| `crates/jangseung-server` | Rust 앞단(axum). 공개 소켓(`launch/run/jangseung.sock`, ADR-381)과 필요하면 포트를 열고 요청을 바꾸지 않고 유닉스 소켓의 Node 서버로 넘긴다. 인증 판단과 계정 목록 응답은 직접 처리한다(아래 "Rust 앞단") |
 | `crates/jangseung-guard` | 막는 검사와 그 밖의 판정 코드(경로 정책, 컨테이너 정책, 게이트 보조 판정, edge 설정, compose override 등). Node를 모르는 순수 Rust(ADR-191) |
 | `crates/jangseung-io` | `jangseung-guard`가 정한 일을 실제로 하는 I/O: 자식 프로세스, 파일, 소켓, PTY, 게이트 check·선언한 검사·화면 확인 러너(CDP). napi를 모른다(ADR-193) |
 | `crates/jangseung-node` | `jangseung-guard`·`jangseung-io`를 Node에 붙이는 napi 접착 층. 형 변환과 비동기·취소 접착만 하고 판정은 하지 않는다. `pnpm install`의 `postinstall`(`scripts/build-native.mjs`)이 빌드해 `packages/sandbox/native/`에 둔다. TS 쪽 껍데기는 `packages/sandbox/src/native.ts` |
@@ -79,7 +79,7 @@ flowchart TB
 
 백엔드는 Rust로 단계적으로 옮기는 중입니다(ADR-191, 범위는 ADR-192가 CLI와 desk까지 넓힘). 방식은 "판정과 I/O를 크레이트로 옮겨 napi로 Node에 붙이고, 옮긴 PR에서 TS 구현을 지운다"입니다. 옮긴 곳은 옛 TS 구현과 같은 입력에 같은 결과가 나오는지 차등 시험으로 견주고, 막는 검사를 옮긴 변경은 커밋 보안 검토를 본 뒤 병합합니다.
 
-**앞단(ADR-195).** `studio launch`는 `cargo build --release --locked -p jangseung-server`로 앞단을 빌드하고 실행합니다. 빌드하지 못하면 Node가 공개 포트를 직접 여는 옛 방식으로 돌아가지 않고 멈춥니다. 앞단이 공개 포트를 열고, Node 서버(`apps/studio/server/main.ts`)는 그 자식으로 떠서 jangseung 상태 폴더 아래 권한 0700 폴더의 유닉스 소켓에서만 듣습니다.
+**앞단(ADR-195).** `studio launch`는 `cargo build --release --locked -p jangseung-server`로 앞단을 빌드하고 실행합니다. 빌드하지 못하면 Node가 공개 포트를 직접 여는 옛 방식으로 돌아가지 않고 멈춥니다. 앞단이 공개 소켓과 필요하면 포트를 열고(ADR-381), Node 서버(`apps/studio/server/main.ts`)는 그 자식으로 떠서 jangseung 상태 폴더 아래 권한 0700 폴더의 유닉스 소켓에서만 듣습니다.
 
 - 넘길 때 요청을 바꾸지 않습니다. 메서드, 경로·쿼리 원문, Host, 쿠키, Origin, 손님이 보낸 `x-forwarded-*`를 그대로 넘기고 `x-forwarded-*`를 더하지 않습니다. 본문은 모으지 않고 흘리며(SSE 포함) Node에 닿지 못하면 502를 줍니다.
 - 인증 판단(`decideRequest`)은 앞단이 먼저 하고 거절만 직접 응답합니다. 통과한 요청도 Node가 다시 판단합니다(같은 규칙을 두 번 보는 것은 막는 쪽으로만 틀린다는 이유, 4c).

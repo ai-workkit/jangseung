@@ -33,6 +33,6 @@ it('ls·status가 --port 없이 기록한 포트에 붙고, 주소는 세션 없
   const session = studio.addSession();
   expect(await run(['ls'])).toMatchObject({ code: 0, out: expect.stringContaining(session.item.id) });
   expect(await run(['status'])).toEqual({ code: 0, out: `스튜디오 http://127.0.0.1:${studio.port} · 세션 1개` });
-  expect(JSON.parse((await run(['status', '--json'])).out)).toEqual({ origin: `http://127.0.0.1:${studio.port}`, sessions: 1 });
+  expect(JSON.parse((await run(['status', '--json'])).out)).toEqual({ address: `http://127.0.0.1:${studio.port}`, sessions: 1 });
   expect((await run(['status', session.item.id])).code).toBe(0);
 });

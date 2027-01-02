@@ -114,6 +114,12 @@ function positiveInt(raw: string | undefined, name: string, min: number): number
   return value;
 }
 
+/** 그 주소에서 아무도 듣지 않는다(fetch가 연결을 거절당했거나 소켓 파일이 없다) */
+function refused(error: unknown): boolean {
+  const code = error instanceof TypeError ? (error.cause as NodeJS.ErrnoException | undefined)?.code : undefined;
+  return code === 'ECONNREFUSED' || code === 'ENOENT';
+}
+
 export interface CtlDeps {
   env: Record<string, string | undefined>;
   out: (line: string) => void;
@@ -259,7 +265,10 @@ export async function ctlMain(argv: string[], deps: CtlDeps): Promise<number> {
     const { code, message } =
       local !== undefined && !(error instanceof CtlError) && (await usedByOther(local))
         ? { code: EXIT.unreachable, message: `스튜디오가 꺼져 있습니다. 그 포트(${new URL(local).port})는 다른 프로그램이 쓰고 있습니다. 켭니다: jangseung` }
-        : exitFor(error);
+        : // 주소를 고르지 않았으면 처음 보는 포트 번호 대신 꺼져 있다고만 말한다
+          local !== undefined && values.port === undefined && refused(error)
+          ? { code: EXIT.unreachable, message: '스튜디오가 꺼져 있습니다. 켭니다: jangseung' }
+          : exitFor(error);
     if (values.json) deps.out(JSON.stringify({ ok: false, code, error: message }));
     else deps.err(message);
     return code;

@@ -22,7 +22,8 @@ use hyper::client::conn::http1;
 use hyper::server::conn::http1 as server_http1;
 use hyper_util::rt::{TokioIo, TokioTimer};
 use hyper_util::service::TowerToHyperService;
-use tokio::net::{TcpListener, UnixStream};
+use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::net::{TcpListener, UnixListener, UnixStream};
 use tokio::task::JoinHandle;
 
 use crate::auth::{self, Decision, Env, RequestView};
@@ -145,27 +146,62 @@ pub async fn serve(listener: TcpListener, router: Router, shutdown: impl Future<
 }
 
 pub async fn serve_with_header_timeout(listener: TcpListener, router: Router, shutdown: impl Future<Output = ()>, header_timeout: Duration) {
+    accept_loop(Listening::Tcp(listener), router, shutdown, header_timeout).await;
+}
+
+/// 유닉스 소켓에서 듣는다. 이 프로세스와 같은 사용자(`uid`)의 연결만 받는다. 그 뒤의 인증 판단은 포트로 온 요청과 같다:
+/// 같은 사용자의 다른 프로세스도 붙을 수 있으므로 소켓으로 왔다고 토큰을 묻지 않는 일은 없다
+pub async fn serve_unix(listener: UnixListener, router: Router, shutdown: impl Future<Output = ()>, uid: u32) {
+    accept_loop(Listening::Unix { listener, uid }, router, shutdown, HEADER_TIMEOUT).await;
+}
+
+enum Listening {
+    Tcp(TcpListener),
+    Unix { listener: UnixListener, uid: u32 },
+}
+
+impl Listening {
+    /// 연결 하나를 받아 따로 도는 작업으로 답한다. 받지 않을 연결은 버린다
+    async fn accept(&self, router: &Router, header_timeout: Duration) -> std::io::Result<()> {
+        match self {
+            Listening::Tcp(listener) => {
+                let (stream, _) = listener.accept().await?;
+                let _ = stream.set_nodelay(true);
+                spawn_connection(stream, router, header_timeout);
+            }
+            Listening::Unix { listener, uid } => {
+                let (stream, _) = listener.accept().await?;
+                match stream.peer_cred().map(|peer| peer.uid()) {
+                    Ok(peer) if peer == *uid => spawn_connection(stream, router, header_timeout),
+                    peer => eprintln!("[b-studio 앞단] 다른 사용자의 소켓 연결을 받지 않습니다({peer:?})"),
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+fn spawn_connection(stream: impl AsyncRead + AsyncWrite + Unpin + Send + 'static, router: &Router, header_timeout: Duration) {
+    let service = TowerToHyperService::new(router.clone());
+    tokio::spawn(async move {
+        // 업그레이드(`with_upgrades`)는 켜지 않는다. 지금 Node도 받지 않는다
+        let connection = server_http1::Builder::new().timer(TokioTimer::new()).header_read_timeout(header_timeout).serve_connection(TokioIo::new(stream), service);
+        let _ = connection.await;
+    });
+}
+
+async fn accept_loop(listening: Listening, router: Router, shutdown: impl Future<Output = ()>, header_timeout: Duration) {
     tokio::pin!(shutdown);
     loop {
-        let stream = tokio::select! {
+        let accepted = tokio::select! {
             _ = &mut shutdown => return,
-            accepted = listener.accept() => match accepted {
-                Ok((stream, _)) => stream,
-                Err(error) => {
-                    // 파일 기술자 부족 같은 일시 오류에 바쁜 루프가 되지 않게 잠깐 쉰다
-                    eprintln!("[b-studio 앞단] 연결을 받지 못했습니다: {error}");
-                    tokio::time::sleep(Duration::from_millis(100)).await;
-                    continue;
-                }
-            },
+            accepted = listening.accept(&router, header_timeout) => accepted,
         };
-        let _ = stream.set_nodelay(true);
-        let service = TowerToHyperService::new(router.clone());
-        tokio::spawn(async move {
-            // 업그레이드(`with_upgrades`)는 켜지 않는다. 지금 Node도 받지 않는다
-            let connection = server_http1::Builder::new().timer(TokioTimer::new()).header_read_timeout(header_timeout).serve_connection(TokioIo::new(stream), service);
-            let _ = connection.await;
-        });
+        if let Err(error) = accepted {
+            // 파일 기술자 부족 같은 일시 오류에 바쁜 루프가 되지 않게 잠깐 쉰다
+            eprintln!("[b-studio 앞단] 연결을 받지 못했습니다: {error}");
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
     }
 }
 

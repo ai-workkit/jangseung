@@ -9,7 +9,7 @@ afterEach(() => {
 interface Harness {
   deps: StudioDeps;
   launches: LaunchOptions[];
-  desks: Array<{ port: number; notify?: boolean; mouse?: boolean }>;
+  desks: Array<{ port?: number; notify?: boolean; mouse?: boolean }>;
   writes: string[];
 }
 
@@ -24,6 +24,7 @@ function harness(options: { launchCode?: number; health?: ProbeResult; deskCode?
       if (options.usedPort !== undefined) launchOptions.onPort?.(options.usedPort);
       return options.launchCode ?? 0;
     },
+    socket: '/run/jangseung.sock',
     probe: async () => options.health ?? { reachable: true, status: 200, body: '{"status":"ok","app":"b-studio","terminal":true}' },
     desk: async (deskOptions) => {
       desks.push(deskOptions);
@@ -57,6 +58,32 @@ describe('pnpm studio(인자 없이): 서버는 화면 없이 뒤에서, 바로 
     expect(h.launches[0]!.port).toBeUndefined();
     expect(h.launches[0]).toMatchObject({ dockerOptional: true, hidePort: true });
     expect(h.desks).toEqual([{ port: 3101 }]);
+  });
+
+  it('launch가 포트를 알려 주지 않으면 소켓에 묻고, desk에도 포트를 주지 않는다', async () => {
+    const h = harness();
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    const asked: unknown[] = [];
+    h.deps.probe = async (...args) => {
+      asked.push(args);
+      return { reachable: true, status: 200, body: '{"app":"b-studio","terminal":true}' };
+    };
+    expect(await runStudio({ mode: 'local' }, h.deps)).toBe(0);
+    // desk를 열기 전과 나간 뒤에 한 번씩 묻는다
+    expect(asked).toEqual([
+      ['http://localhost/api/health', '/run/jangseung.sock'],
+      ['http://localhost/api/health', '/run/jangseung.sock'],
+    ]);
+    expect(h.desks).toEqual([{}]);
+  });
+
+  it('desk를 연 사이 스튜디오가 꺼졌으면 뒤에서 돈다고 말하지 않는다', async () => {
+    const h = harness();
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const probe = h.deps.probe;
+    h.deps.probe = async (...args) => (h.desks.length === 0 ? probe(...args) : { reachable: false, status: 0, body: '' });
+    expect(await runStudio({ mode: 'local' }, h.deps)).toBe(0);
+    expect(log.mock.calls.flat()).toEqual(['스튜디오가 꺼져 있습니다. 켭니다: jangseung']);
   });
 
   it('세션 터미널을 켜고(실험 기능) Codex도 고를 수 있게 서버 환경을 채운다', async () => {

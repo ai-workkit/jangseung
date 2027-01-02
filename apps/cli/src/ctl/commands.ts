@@ -141,9 +141,9 @@ export async function ls(ctx: Ctx, options: { project?: string }): Promise<numbe
 /** 붙은 스튜디오의 주소와 세션 수. 포트를 몰라도 쓰게 하려고 평소 안내에는 적지 않으므로 여기서 본다 */
 export async function studioStatus(ctx: Ctx): Promise<number> {
   const sessions = (await sessionsOf(ctx)).filter((item) => item.kind === 'session').length;
-  const { origin } = ctx.client;
-  if (ctx.json) emitJson(ctx, { origin, sessions });
-  else ctx.out(`스튜디오 ${origin} · 세션 ${sessions}개`);
+  const { address } = ctx.client;
+  if (ctx.json) emitJson(ctx, { address, sessions });
+  else ctx.out(`스튜디오 ${address} · 세션 ${sessions}개`);
   return EXIT.ok;
 }
 
@@ -656,6 +656,6 @@ export function exitFor(error: unknown): { code: number; message: string } {
     return { code: EXIT.failed, message: error.message };
   }
   // fetch가 연결하지 못했다(스튜디오가 꺼져 있다)
-  if (error instanceof TypeError) return { code: EXIT.unreachable, message: `스튜디오에 붙지 못했습니다: ${error.cause instanceof Error ? error.cause.message : error.message}. 먼저 \`jangseung launch\`로 띄우세요` };
+  if (error instanceof TypeError) return { code: EXIT.unreachable, message: `스튜디오에 붙지 못했습니다: ${error.cause instanceof Error ? error.cause.message : error.message}. 켭니다: jangseung` };
   return { code: EXIT.failed, message: error instanceof Error ? error.message : String(error) };
 }

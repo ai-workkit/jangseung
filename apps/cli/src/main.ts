@@ -53,7 +53,7 @@ launch:
   스튜디오를 화면 없이 백그라운드로 띄운다. 이미 떠 있으면 새로 띄우지 않는다. 화면은 desk다
   준비 로그는 ~/.cache/jangseung/launch/studio.log, PID는 studio.pid에 남는다
   --mode      local(기본, 이 PC의 Claude Code) | commandcode | codex
-  --port      적으면 그 포트만 쓴다. 적지 않으면 떠 있는 스튜디오에 붙고, 없으면 3000(다른 프로그램이 쓰면 3100부터 빈 포트)에 띄운다
+  --port      적으면 그 포트를 연다. 적지 않으면 떠 있는 스튜디오에 붙고, 없으면 포트 없이 유닉스 소켓으로 띄운다(인증을 켰으면 3000이나 3100부터 빈 포트도 연다)
 
 desk:
   터미널 하나에서 여러 AI CLI를 나란히 쓴다. 왼쪽은 스페이스(프로젝트), 오른쪽은 세션 카드 화면(Ctrl-b w) 또는 터미널 칸 1·2·4개
@@ -71,7 +71,7 @@ desk:
   세션이 권한·답을 기다리거나 검증이 끝나면 사이드바에 !를 붙이고 벨과 OS 알림(OSC 9)을 낸다
   마우스로 칸·사이드바를 고르고 휠로 지난 출력을 본다. 칸 배치는 나갈 때 기억해 다음에 되살린다
   설정은 ~/.config/jangseung/desk.json({"prefix":"C-a","notify":false,"mouse":false,"color":"256"}). 인자가 설정보다 앞선다
-  --port      스튜디오 포트(기본: launch가 남긴 포트, 없으면 3000)
+  --port      스튜디오 포트(적지 않으면 유닉스 소켓, 없으면 launch가 남긴 포트)
   --url       인증을 켠 원격 스튜디오(token 방식)의 주소(http(s)://주소:포트, 또는 JANGSEUNG_URL). 이 컴퓨터의 로컬 토큰 대신 로그인한다
               이름·접근 토큰은 JANGSEUNG_USER·JANGSEUNG_TOKEN이 있으면 그것을, 없으면 묻는다(토큰은 화면에 찍지 않는다). 토큰을 인자로 받지 않는다
               받은 세션 쿠키만 설정 폴더(~/.config/jangseung/remote/)에 서버별로 저장해 다음에 다시 쓴다. 접근 토큰은 저장하지 않는다
