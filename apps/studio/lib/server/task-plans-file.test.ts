@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -345,7 +345,8 @@ describe('명세 파일을 돌린다', () => {
     fake.agent = async (task, turn, work) => (task === 'a' ? good(task, turn, work) : undefined);
     const created = await start(header + A + B);
     const failed = await until(created.id, ended);
-    await rm(failed.lanes[0]!.workDir!, { recursive: true, force: true });
+    // 뒤에서 도는 git이 아직 쓰고 있으면 지우기는 ENOTEMPTY로 실패한다. 이름을 바꿔 한 번에 치운다
+    await rename(failed.lanes[0]!.workDir!, path.join(fake.root, '..', 'gone'));
     fake.turns = [];
     plans.resumeTaskPlan(created.id, 'kim');
     expect(await until(created.id, ended)).toMatchObject({ status: 'failed' });

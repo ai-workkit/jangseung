@@ -680,7 +680,8 @@ describe('Fleet의 시작 순서(#1317)', () => {
     });
     return { fleet, ids: fleet.members.map((member) => member.sessionId) };
   }
-  const opened = () => fake.calls.filter((call) => call.startsWith('open:')).map((call) => call.slice('open:'.length));
+  /** 이 Fleet의 세션만, 연 순서대로. 앞 시험에서 기다리던 멤버가 늦게 풀려도 같은 기록에 남는다 */
+  const opened = (ids: string[]) => fake.calls.filter((call) => call.startsWith('open:')).map((call) => call.slice('open:'.length)).filter((id) => ids.includes(id));
   const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
   it('하나를 먼저 띄우고 그 첫 응답 뒤에 나머지를 띄운다', async () => {
@@ -688,7 +689,7 @@ describe('Fleet의 시작 순서(#1317)', () => {
     const { fleet, ids } = await sameFleetOf(3, 'ord');
     await until(() => getFleet(fleet.id, 'ord').members[0]!.status === 'running', '첫 멤버가 뜨지 않았습니다');
     await pause(50);
-    expect(opened()).toEqual([ids[0]]);
+    expect(opened(ids)).toEqual([ids[0]]);
     expect(getFleet(fleet.id, 'ord').members.map((member) => [member.status, member.waiting])).toEqual([
       ['running', undefined],
       ['booting', '먼저 띄운 세션의 첫 응답을 기다립니다.'],
@@ -697,7 +698,7 @@ describe('Fleet의 시작 순서(#1317)', () => {
 
     harness.emit(ids[0]!, { type: 'run_usage', runId: `trun-${ids[0]}`, model: 'm', usage: USAGE });
     await until(() => getFleet(fleet.id, 'ord').members.every((member) => member.status === 'running'), '나머지가 뜨지 않았습니다');
-    expect(opened()).toEqual(ids);
+    expect(opened(ids)).toEqual(ids);
     expect(getFleet(fleet.id, 'ord').members.every((member) => member.waiting === undefined)).toBe(true);
   });
 
@@ -728,7 +729,7 @@ describe('Fleet의 시작 순서(#1317)', () => {
       harness.emit(ids[0]!, { type: 'run_finished', runId: `trun-${ids[0]}`, status: finish, summary: '끝' });
     }
     await until(() => getFleet(fleet.id, 'fail').members[1]!.status === 'running', '나머지가 뜨지 않았습니다');
-    expect(opened()).toEqual(ids);
+    expect(opened(ids)).toEqual(ids);
   });
 
   it('첫 세션이 구독할 때 이미 실패해 있으면 기다리지 않고 나머지를 띄운다', async () => {
@@ -736,7 +737,7 @@ describe('Fleet의 시작 순서(#1317)', () => {
     const { fleet, ids } = await sameFleetOf(2, 'snap');
     expect(getFleet(fleet.id, 'snap').members[0]!.status).toBe('error');
     await until(() => getFleet(fleet.id, 'snap').members[1]!.status === 'running', '나머지가 뜨지 않았습니다');
-    expect(opened()).toEqual([ids[1]]);
+    expect(opened(ids)).toEqual([ids[1]]);
   });
 
   it('첫 세션을 만들지 못하면 다음 후보가 먼저 뜬다', async () => {
@@ -748,18 +749,21 @@ describe('Fleet의 시작 순서(#1317)', () => {
 
   it('첫 응답이 없으면 정해진 시간 뒤에 나머지를 띄운다', async () => {
     setFirstResponseTimeoutForTest(150);
+    const at = new Map<string, number>();
+    terminalHarness({ openFails: (id) => !at.set(id, performance.now()) });
     const { fleet, ids } = await sameFleetOf(2, 'silent');
-    await until(() => getFleet(fleet.id, 'silent').members[0]!.status === 'running', '첫 멤버가 뜨지 않았습니다');
-    await pause(50);
-    expect(opened()).toEqual([ids[0]]);
     await until(() => getFleet(fleet.id, 'silent').members[1]!.status === 'running', '상한이 지나도 뜨지 않았습니다');
+    expect(opened(ids)).toEqual(ids);
+    // 쉬었다가 아직 안 떴는지 보면 바쁜 컴퓨터에서 상한이 먼저 지난다. 두 시작의 간격을 잰다(타이머는 1ms까지 일찍 울릴 수 있다)
+    expect(at.get(ids[1]!)! - at.get(ids[0]!)!).toBeGreaterThanOrEqual(149);
   });
 
   it.each([
     ['실행 취소', { type: 'run_cancelling', runId: 'any' }],
     ['세션 멈춤', { type: 'status', status: 'stopped' }],
   ] as const)('기다리는 동안 첫 세션을 사람이 취소하면(%s) 나머지를 띄우지 않는다', async (_name, event) => {
-    setFirstResponseTimeoutForTest(150);
+    // 취소가 상한보다 먼저 닿아야 하므로 바쁜 컴퓨터에서도 넉넉하게 둔다
+    setFirstResponseTimeoutForTest(1_000);
     const harness = terminalHarness();
     const { fleet, ids } = await sameFleetOf(3, 'cancel');
     await until(() => getFleet(fleet.id, 'cancel').members[0]!.status === 'running', '첫 멤버가 뜨지 않았습니다');
@@ -767,8 +771,8 @@ describe('Fleet의 시작 순서(#1317)', () => {
     harness.emit(ids[0]!, { type: 'run_finished', runId: `trun-${ids[0]}`, status: 'cancelled', summary: '취소' });
     await until(() => getFleet(fleet.id, 'cancel').members.every((member) => member.finishedAt !== undefined), '멤버가 닫히지 않았습니다');
     // 상한이 지난 뒤에도 뜨지 않는다
-    await pause(200);
-    expect(opened()).toEqual([ids[0]]);
+    await pause(1_100);
+    expect(opened(ids)).toEqual([ids[0]]);
     expect(getFleet(fleet.id, 'cancel').members.slice(1).map((member) => [member.status, member.summary, member.waiting])).toEqual([
       ['cancelled', '먼저 띄운 세션이 취소돼 시작하지 않았습니다.', undefined],
       ['cancelled', '먼저 띄운 세션이 취소돼 시작하지 않았습니다.', undefined],
@@ -784,6 +788,6 @@ describe('Fleet의 시작 순서(#1317)', () => {
     expect(getFleet(fleet.id, 'one').members[1]!.waiting).toBeUndefined();
     harness.emit(ids[0]!, { type: 'run_usage', runId: `trun-${ids[0]}`, model: 'm', usage: USAGE });
     await until(() => getFleet(fleet.id, 'one').members[2]!.status === 'running', '나머지가 뜨지 않았습니다');
-    expect(opened()).toEqual([ids[0], ids[2]]);
+    expect(opened(ids)).toEqual([ids[0], ids[2]]);
   });
 });
