@@ -26,7 +26,7 @@
 - 서버 모드(`JANGSEUNG_MODE`)는 언제나 쓸 수 있습니다(계획 기본·통합 세션의 백엔드).
 - desk의 새 요청(`Ctrl-b n`)이 규칙표로 고르는 AI도 이 목록 안에서만 고릅니다(`route: 'rules'`, 이번만 다른 AI는 `route: 'direct'`, [시작하기](getting-started.md#규칙으로-ai-골라-보내기)). 규칙표는 `JANGSEUNG_BACKEND_RULES_FILE`(기본 `~/.cache/jangseung/backend-rules.json`)에 둡니다. 파일을 쓸 수 없으면(깨진 JSON·형식 오류·허용 목록 밖 AI·읽기 오류) 규칙으로 보내는 요청은 409로 거절하고, 파일을 고치면 다시 시작하지 않아도 다시 읽습니다.
 - 세션을 만들 때 `POST /api/sessions`의 `backend`로 고릅니다. `commandcode`·`opencode` 백엔드일 때는 `modelId`가 그 CLI의 모델 id입니다(서버 모드가 아니라 이 세션의 백엔드를 봅니다).
-- **CLI 백엔드는 세션을 만들기 전에 기존 로그인 사전 확인을 합니다.** 실패하면 샌드박스를 띄우지 않고 이유를 돌려줍니다(요청마다 러너도 한 번 더 확인합니다).
+- **CLI 백엔드는 세션을 만들기 전에 기존 로그인 사전 확인을 합니다.** 실패하면 샌드박스를 띄우지 않고 이유를 돌려줍니다.
 - 작업 분해(고정 계획, 서버 안에서만)의 레인마다 backend·model을 실을 수 있습니다. 한 레인의 작업은 같은 backend·model이어야 합니다(레인은 한 세션). 모델이 만든 계획(API 모드)은 backend를 쓰지 않습니다.
 - **한계:** 백엔드마다 토큰·캐시를 세는 방식이 다릅니다(로컬 CLI 구독은 청구가 없고, API는 단가가 다릅니다). 백엔드를 섞은 실행을 비교할 때는 합계가 아니라 **모델별 사용량**(세션 이벤트·토큰 탭)으로 보세요.
 
@@ -37,11 +37,11 @@
 
 > **실제 계정 확인 범위**: 2026-10-28에 실제 ChatGPT 구독으로 러너를 직접 실행 5번·러너 6번 돌려 [#54](https://github.com/ai-workkit/jangseung/issues/54)의 항목(토큰이 턴별인지 누적인지, 캐시 포함 여부, 노출 도구 목록, 격리된 설정에서 로그인 유지, 사용 한도 오류 모양)을 확인했고, E1을 Codex로 24회 재현했습니다([실측](experiments.md#2026-10-28-codex-실측), [E1-b](experiments.md#2026-10-28-e1-b-codex-재현)). 계정 기본 모델 하나와 SDK 0.157.0으로만 봤고 첫 실측은 가짜 샌드박스였습니다. 다른 모델, API 키 경로, 한도에 닿지 않는 긴 사용은 확인하지 않았습니다.
 
-`codex` 모드는 `pnpm studio launch --mode codex`(`JANGSEUNG_MODE=codex`)로 켭니다. 쓸 모델은 `JANGSEUNG_CODEX_MODEL`로 고정하고, 비우면 로그인 계정의 기본 모델을 씁니다. Codex SDK에는 대화를 갈라 이어받는 경로가 없어 **이전 대화를 이어받지 않습니다**. 대신 세션에 최근 3개 요청의 요약(요청 앞 200자·결과 앞 300자, 블록 전체 2,000자 상한)만 남겨 다음 요청 앞에 붙입니다. 격리는 세 겹입니다: 실행마다 만드는 빈 작업 폴더 + 읽기 전용 샌드박스 + 빈 `CODEX_HOME`(로그인 파일 `auth.json`만 심볼릭 링크로 빌려오고 사용자 `~/.codex`의 설정·스킬·MCP 서버는 읽지 않음). 다른 사람이 쓰는 서버가 아니라 **본인 PC 전용**입니다.
+`codex` 모드는 `pnpm studio launch --mode codex`(`JANGSEUNG_MODE=codex`)로 켭니다. 쓸 모델은 `JANGSEUNG_CODEX_MODEL`로 고정하고, 비우면 로그인 계정의 기본 모델을 씁니다. 세션은 세션 터미널에서 이 컴퓨터의 `codex`로 돌고 사용자의 로그인과 설정을 그대로 씁니다([설정](configuration.md)). 빈 `CODEX_HOME`으로 격리하던 옛 러너는 지웠습니다(ADR-251). 다른 사람이 쓰는 서버가 아니라 **본인 PC 전용**입니다.
 
-`commandcode` 모드는 `pnpm studio launch --mode commandcode`(`JANGSEUNG_MODE=commandcode`)로 켭니다. 모델은 세션을 만들 때(`POST /api/sessions`의 `modelId`, desk 새 요청의 AI·계정 선택) 고르거나 `JANGSEUNG_CMD_MODEL`로 고정하고, 비우면 로그인 계정의 기본 모델(보통 DeepSeek)을 씁니다. `JANGSEUNG_CMD_FREE_ONLY=1`이면 무료 모델만 쓰도록 강제합니다(고른 모델이 무료가 아니면 세션을 만들지 않습니다). 실제로 쓴 모델 이름은 세션 이벤트로 기록됩니다. 격리는 실행마다 만드는 빈 작업 폴더 + 프로젝트 `.commandcode/settings.json`의 `permissions.allow: ["mcp__b_studio__*"]`(그 밖의 내장 도구는 헤드리스 기본에서 거부) + 빈 임시 HOME(로그인 파일 `~/.commandcode/auth.json`만 심볼릭 링크로 빌려오고 사용자 설정·스킬·mods·MCP 서버는 읽지 않음) 세 겹입니다. Command Code는 대화를 갈라(fork) 이어받으므로 이전 대화를 이어서 작업할 수 있습니다. 다른 사람이 쓰는 서버가 아니라 **본인 PC 전용**입니다.
+`commandcode` 모드는 `pnpm studio launch --mode commandcode`(`JANGSEUNG_MODE=commandcode`)로 켭니다. 모델은 세션을 만들 때(`POST /api/sessions`의 `modelId`, desk 새 요청의 AI·계정 선택) 고르거나 `JANGSEUNG_CMD_MODEL`로 고정하고, 비우면 로그인 계정의 기본 모델(보통 DeepSeek)을 씁니다. `JANGSEUNG_CMD_FREE_ONLY=1`이면 무료 모델만 쓰도록 강제합니다(고른 모델이 무료가 아니면 세션을 만들지 않습니다). 실제로 쓴 모델 이름은 세션 이벤트로 기록됩니다. 세션은 세션 터미널에서 이 컴퓨터의 `commandcode`로 돌고(실험, ADR-233), 임시 HOME으로 격리하던 옛 러너는 지웠습니다(ADR-251). 다른 사람이 쓰는 서버가 아니라 **본인 PC 전용**입니다.
 
-`opencode` 모드는 `pnpm studio:opencode`(`JANGSEUNG_MODE=opencode`)로 켭니다. **모델을 반드시 골라야 합니다**(CLI·벤치·스튜디오 모두 기본 모델을 추측하지 않습니다). 로그인한 제공자의 모델을 고르고, 로그인 파일(`~/.local/share/opencode/auth.json`)이 있으면 실행마다 임시 HOME에 심볼릭 링크로만 빌려옵니다(내용을 읽거나 복사하지 않습니다). `JANGSEUNG_OPENCODE_FREE_ONLY=1`이면 무료 모델만 보여줍니다(기본은 꺼짐). 실제로 쓴 모델 이름은 세션 이벤트로 기록됩니다.
+`opencode` 모드는 `pnpm studio:opencode`(`JANGSEUNG_MODE=opencode`)로 켭니다. **모델을 반드시 골라야 합니다**(CLI·벤치·스튜디오 모두 기본 모델을 추측하지 않습니다). 로그인한 제공자의 모델을 고릅니다. `JANGSEUNG_OPENCODE_FREE_ONLY=1`이면 무료 모델만 보여줍니다(기본은 꺼짐). 실제로 쓴 모델 이름은 세션 이벤트로 기록됩니다.
 
 **무료 Zen 거절(중요).** 무료 Zen 티어(`opencode` 제공자의 free 모델)는 jangseung처럼 내장 도구를 좁힌 구성을 거절합니다. 조건을 나눠 잰 결과입니다(무료 모델, 요청 "reply with the single word ok").
 
@@ -51,9 +51,9 @@
 | 전용 에이전트 `b-studio`(`*: deny`, `read: allow`), MCP 없음 | 403 `OpenCode's free tier can only be used from within OpenCode` |
 | 내장 `build` 에이전트 권한만 덮어씀(`*: deny`, `read: allow`), MCP 없음 | 같은 403 |
 
-원인은 격리 HOME도 MCP도 아니라 **내장 도구 구성을 좁힌 것**입니다. jangseung 경계("모델은 jangseung 도구만")를 풀어 이 검사를 통과시키지 않습니다 — 보안 후퇴이고 제공자 정책 우회입니다. 대신 무료 Zen 모델을 `usable: false`로 표시해 고를 수 없게 하고, 러너는 이 오류를 `provider_gate`로 분류해 재시도하지 않고 한 번만 알립니다(게이트 재시도·fork 포함). 그 오류 뒤 `opencode run`이 멈출 수 있어, 러너는 오류 이벤트를 받으면 자식을 죽이고 제한 시간 안에 실패로 끝냅니다. 쓸 수 있는 모델이 하나도 없으면 화면이 `opencode auth login` 안내를 보여줍니다.
+원인은 격리 HOME도 MCP도 아니라 **내장 도구 구성을 좁힌 것**입니다. jangseung 경계("모델은 jangseung 도구만")를 풀어 이 검사를 통과시키지 않습니다 — 보안 후퇴이고 제공자 정책 우회입니다. 대신 무료 Zen 모델을 `usable: false`로 표시해 고를 수 없게 합니다. 위 표는 세션 터미널이 아니라 지운 러너의 격리 구성에서 잰 것입니다. 쓸 수 있는 모델이 하나도 없으면 화면이 `opencode auth login` 안내를 보여줍니다.
 
-격리는 세 겹입니다: 실행마다 만드는 빈 작업 폴더 + 그 폴더의 `opencode.json`에 정의한 전용 에이전트 `b-studio`(`permission`에서 넓은 `*: deny`를 먼저, 좁은 `b_studio_*: allow`를 나중에 둡니다 — opencode는 마지막으로 맞는 규칙이 이기고, 허용 키는 MCP 도구 이름 글롭입니다) + 빈 임시 HOME(XDG 경로까지 임시 HOME 아래로 돌리고, `OPENCODE_CONFIG`로 실행별 설정만 싣고 `OPENCODE_DISABLE_PROJECT_CONFIG`로 상위 폴더 설정을 막습니다). OpenCode는 대화를 갈라(fork) 이어받으므로 이전 대화를 이어서 작업할 수 있습니다. 다른 사람이 쓰는 서버가 아니라 **본인 PC 전용**입니다.
+세션은 세션 터미널에서 이 컴퓨터의 `opencode`로 돕니다(실험, ADR-241). `OPENCODE_CONFIG`로 훅 플러그인을 적은 설정 파일을 붙이고, 전용 에이전트와 임시 HOME으로 격리하던 옛 러너는 지웠습니다(ADR-251). 다른 사람이 쓰는 서버가 아니라 **본인 PC 전용**입니다.
 
 ## API 인증
 
