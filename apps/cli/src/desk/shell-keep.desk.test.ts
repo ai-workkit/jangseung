@@ -123,7 +123,7 @@ describe('desk를 나가도 셸이 돈다', () => {
     const pid = /pid=(\d+)/.exec(first.io.text)![1]!;
     expect(await first.quit()).toBe(0);
 
-    const second = await desk();
+    const second = await desk({ app: { openHere: true } });
     expect(second.app.state.slots[1]).toBe('shell:1');
     expect(second.app.state.view).toBeUndefined();
     await second.shows(`pid=${pid} 한글`);

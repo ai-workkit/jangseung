@@ -176,6 +176,16 @@ describe('폴더 열기 화면(#916)', () => {
     expect(folderPaste(blank, 'npm test\n').state.custom).toBe('npm test');
   });
 
+  it('결과를 브랜치로 받을 수 없는 폴더면 어느 화면에서든 등록하기 전에 알린다', () => {
+    const detection = { folder: '/w/app', name: 'app', hasSpec: false, services: [], infra: [], defaultInfra: [], warnings: [] };
+    const workspace = { language: 'Node.js', image: 'node:22', candidates: [] };
+    for (const patch of [{}, { workspace }]) {
+      const proposal = { detection: { ...detection, ...patch }, files: [] };
+      const lines = stripAnsi(renderFolder({ ...opened(), proposal, repositoryNote: '아직 커밋이 없습니다' }, { w: 80, h: 24 }, DEFAULT_THEME).lines.join('\n'));
+      expect(lines).toContain('▲ 아직 커밋이 없습니다');
+    }
+  });
+
   it('후보가 없으면 직접 쓰기 칸부터 고른다(#946)', () => {
     const state: FolderState = {
       ...opened(),

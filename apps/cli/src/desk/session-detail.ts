@@ -22,7 +22,8 @@ export interface DetailSnapshot {
   checkpoints: DetailCheckpoint[];
   reverifications?: Array<{ sha: string; shortSha: string; ok: boolean; summary: string; finishedAt: string; platformFailure?: string }>;
   review?: DetailReview;
-  repository?: { remote: string; base: string; branch: string; pullRequestUrl?: string; compareUrl?: string; canCreatePullRequest: boolean };
+  /** kind가 local이면 원격이 없어 원본 폴더에 브랜치를 만든다 */
+  repository?: { remote: string; kind?: string; base: string; branch: string; pullRequestUrl?: string; compareUrl?: string; canCreatePullRequest: boolean };
 }
 
 export interface DetailCheckpoint {
@@ -435,7 +436,7 @@ export function detailKey(state: DetailState, key: string): { detail?: DetailSta
   }
 
   if (key === 'p' || key === 'b') {
-    if (!snapshot?.repository) return { detail: { ...base, message: '원본 프로젝트가 Git 저장소가 아니어서 올릴 곳이 없습니다' } };
+    if (!snapshot?.repository) return { detail: { ...base, message: NO_REPOSITORY } };
     if (snapshot.running) return { detail: { ...base, message: '작업이 끝난 뒤에 올릴 수 있습니다' } };
     return { detail: { ...base, confirm: { action: 'export', pullRequest: key === 'p' } } };
   }
@@ -608,10 +609,13 @@ function reviewBody(state: DetailState, theme: Theme): { lines: string[]; focus:
   return { lines, focus };
 }
 
+/** 세션을 만들 때 커밋이 없었거나, Git이 아니거나, 저장소의 하위 폴더다 */
+const NO_REPOSITORY = '원본이 Git 저장소가 아니거나 커밋이 없어 올릴 곳이 없습니다';
+
 function exportBody(state: DetailState, theme: Theme): string[] {
   const muted = fg(theme, 'muted');
   const repository = state.snapshot!.repository;
-  if (!repository) return [` ${muted}원본 프로젝트가 Git 저장소가 아니어서 올릴 곳이 없습니다${RESET}`];
+  if (!repository) return [` ${NO_REPOSITORY}`, ` ${muted}git init과 첫 커밋을 한 뒤 보낸 새 요청부터 브랜치로 받습니다${RESET}`, ` ${muted}저장소의 하위 폴더를 등록했으면 맨 위 폴더를 등록합니다${RESET}`];
   const lines = [` 브랜치 ${BOLD}${repository.branch}${RESET} → ${repository.base} ${muted}· ${repository.remote}${RESET}`];
   if (repository.pullRequestUrl) lines.push(` 열린 PR: ${osc8(repository.pullRequestUrl, repository.pullRequestUrl)}`);
   lines.push('');
@@ -624,17 +628,19 @@ function exportBody(state: DetailState, theme: Theme): string[] {
     if (preview.existingPullRequest && preview.existingPullRequest !== repository.pullRequestUrl) lines.push(` 같은 브랜치의 PR: ${osc8(preview.existingPullRequest, preview.existingPullRequest)}`);
     lines.push('');
     for (const check of preview.checks) {
-      const mark = check.ok === true ? `${fg(theme, 'green')}✓` : check.ok === false ? `${fg(theme, 'red')}✗` : `${fg(theme, 'yellow')}?`;
+      // 이슈 잇기는 선택 사항이라 실패로 보이지 않게 한다
+      const mark = check.id === 'issue_linked' && check.ok === false ? `${muted}–` : check.ok === true ? `${fg(theme, 'green')}✓` : check.ok === false ? `${fg(theme, 'red')}✗` : `${fg(theme, 'yellow')}?`;
       lines.push(`  ${mark} ${check.detail}${RESET}`);
     }
     if (!preview.canCreate) {
-      lines.push('', ` ${fg(theme, 'yellow')}토큰이 없거나 호스트가 지원하지 않아 PR은 만들 수 없습니다. b로 브랜치만 올립니다${RESET}`);
+      lines.push('', ` ${fg(theme, 'yellow')}${repository.kind === 'local' ? '원격 저장소가 없어 PR은 만들 수 없습니다. b로 원본 폴더에 브랜치를 만듭니다' : '토큰이 없거나 모르는 호스트라 PR은 만들 수 없습니다. b로 브랜치만 올립니다'}${RESET}`);
       if (repository.compareUrl) lines.push(` 비교 주소: ${osc8(repository.compareUrl, repository.compareUrl)}`);
     }
   }
   if (state.result) {
     lines.push('', ` ${BOLD}${state.result.text}${RESET}`);
     if (state.result.url) lines.push(` ${osc8(state.result.url, state.result.url)}`);
+    else lines.push(` ${muted}내 브랜치로 합치기(원본 폴더에서)${RESET}`, `   ${repository.kind === 'local' ? '' : `git fetch origin ${repository.branch} && `}git merge ${repository.kind === 'local' ? repository.branch : 'FETCH_HEAD'}`);
   }
   return lines;
 }

@@ -13,6 +13,7 @@ import { StudioClient, StudioRequestError, findStudio, launchDir, splitChoice } 
 import { connectRemote } from './remote-desk';
 import { colorDepth, deskConfigDir, loadDeskConfig, loadDeskLayout, loadFeatures, saveDeskConfig, saveDeskLayout, type DeskConfig, type DeskLayout, type DeskPrefix } from './config';
 import { dockerReady } from './docker';
+import { repositoryNote } from './repository-note';
 import { createDraftStore, draftFits, MAX_DRAFT_BYTES, MAX_DRAFTS, type DeskDraftStore } from './drafts';
 import { PrefixInputSource, systemInputSources, type InputSources } from './input-source';
 import { BROWSING, SHELL_ID, SHELL_TAKEN, flushPending, handleInput, initialState, prunePins, isShellId, openFolderScreen, pasteFor, promptProjects, reselect, setSidePast, sideAgentOf, sideFoldOf, sidePastOf, toInnerKeys, tabCommand, type DeskState, type Effect, type SessionAction } from './keys';
@@ -378,6 +379,8 @@ export interface DeskAppOptions {
   openHere?: boolean;
   /** Docker가 답하는가. 새 요청을 열 때마다 묻는다. 없으면 묻지 않는다 */
   dockerReady?: () => Promise<boolean>;
+  /** 등록할 폴더의 결과를 브랜치로 받을 수 없으면 그 까닭. 이 컴퓨터의 폴더일 때만 준다 */
+  repositoryNote?: (folder: string, hasSpec: boolean) => Promise<string | undefined>;
   /** jangseung exec가 붙는 소켓을 여는 폴더. 없으면 열지 않는다(테스트는 임시 폴더를 준다) */
   execDir?: string;
   /** 셸 통합용 임시 파일을 만드는 폴더(기본은 시스템 임시 폴더) */
@@ -609,7 +612,7 @@ export async function desk(options: DeskOptions, env: NodeJS.ProcessEnv = proces
     execDir: deskExecDir(env),
     firstShell: true,
     // 원격 스튜디오의 폴더와 Docker는 이 컴퓨터의 것이 아니다
-    ...(url ? {} : { openHere: true, dockerReady }),
+    ...(url ? {} : { openHere: true, dockerReady, repositoryNote }),
     ...(initialNotice ? { updateNotice: initialNotice } : {}),
   });
   // 기록이 낡았으면 뒤에서 한 번 확인한다(상한 3초). 화면을 막지 않고, 새 판이 새로 알려졌을 때만 아래 줄에 알린다
@@ -765,6 +768,7 @@ export class DeskApp {
   readonly #firstShell: boolean;
   readonly #openHere: boolean;
   readonly #dockerReady: (() => Promise<boolean>) | undefined;
+  readonly #repositoryNote: DeskAppOptions['repositoryNote'];
   readonly #settingsHost: SettingsHost | undefined;
   readonly #requirementsHost: RequirementsHost;
   /** 편집기를 띄운 동안(#894). 그사이 온 키는 편집기가 끝난 뒤의 desk로 가지 않게 버린다 */
@@ -819,6 +823,7 @@ export class DeskApp {
     this.#firstShell = options.firstShell === true;
     this.#openHere = options.openHere === true;
     this.#dockerReady = options.dockerReady;
+    this.#repositoryNote = options.repositoryNote;
     this.#execDir = options.execDir;
     this.#shellTmp = options.shellTmp;
     this.#catalog = options.spriteCatalog;
@@ -1645,7 +1650,10 @@ export class DeskApp {
       case 'propose':
         try {
           const proposal = await this.#call('proposeFolder')(effect.path);
-          this.#patchFolder((folder) => ({ ...folder, sending: false, proposal }));
+          this.#patchFolder((folder) => ({ ...folder, sending: false, proposal, repositoryNote: undefined }));
+          const note = await this.#repositoryNote?.(proposal.detection.folder, proposal.detection.hasSpec);
+          // 살피는 동안 다른 폴더로 갔으면 붙이지 않는다
+          if (note) this.#patchFolder((folder) => (folder.proposal === proposal ? { ...folder, repositoryNote: note } : folder));
         } catch (error) {
           this.#patchFolder((folder) => ({ ...folder, sending: false, error: `이 폴더를 열 수 없습니다: ${messageOf(error)}` }));
         }

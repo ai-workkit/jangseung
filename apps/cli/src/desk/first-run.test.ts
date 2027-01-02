@@ -209,6 +209,35 @@ describe('새 요청은 지금 폴더부터 본다', () => {
     expect(ctx.app.state.prompt).toMatchObject({ step: 'request' });
   });
 
+  it('결과를 브랜치로 받을 수 없는 폴더면 등록하기 전에 알리고, 다른 폴더를 살피면 그 말을 남기지 않는다', async () => {
+    const asked: unknown[] = [];
+    const ctx = setup([], { repositoryNote: async (...args) => (asked.push(args), args[0] === '/w/good' ? undefined : '아직 커밋이 없습니다') });
+    await tick();
+    ctx.io.type('\x02n');
+    await tick();
+    expect(asked).toEqual([[here, false]]);
+    expect(ctx.io.text).toContain('▲ 아직 커밋이 없습니다');
+    ctx.io.type('\x1b');
+    await tick(500);
+    // 프로젝트 고르기도 닫고 경로로 연다
+    ctx.io.type('\x1b');
+    await tick(500);
+    ctx.io.type('\x02a');
+    await tick();
+    for (const [folder, shown] of [['/w/bad', true], ['/w/good', false]] as const) {
+      for (let left = ctx.app.state.folder!.text.length; left > 0; left--) ctx.io.type('\x7f');
+      await tick();
+      ctx.io.type(folder);
+      await tick();
+      ctx.io.type('\r');
+      await tick();
+      expect([ctx.client.calls.at(-1), ctx.app.state.folder?.text]).toEqual([`propose ${folder}`, folder]);
+      expect(ctx.io.text.includes('아직 커밋이 없습니다')).toBe(shown);
+      ctx.io.type('\x1b');
+      await tick(500);
+    }
+  });
+
   it('Esc면 등록하지 않고 프로젝트 고르기로 간다', async () => {
     const ctx = setup();
     await tick();
