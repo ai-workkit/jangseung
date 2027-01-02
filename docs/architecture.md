@@ -133,7 +133,7 @@ sequenceDiagram
   end
 ```
 
-직접 만든 루프와 로컬 Claude Code 러너는 같은 `VerificationGate`로 완료를 판정합니다. 게이트는 모델이 턴을 끝낼 때마다 다음 순서로 돕니다.
+세션 터미널의 턴 끝 훅과 `jangseung verify`는 같은 `VerificationGate`로 완료를 판정합니다. 게이트는 모델이 턴을 끝낼 때마다 다음 순서로 돕니다.
 
 ```text
 run (바뀐 서비스 재시작·준비 판정)
