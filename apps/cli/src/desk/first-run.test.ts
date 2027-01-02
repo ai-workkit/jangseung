@@ -141,7 +141,30 @@ describe('첫 화면', () => {
     expect(ctx.spawned).toEqual([here]);
     expect(ctx.app.state.view).toBeUndefined();
     expect(ctx.io.text).toContain('셸 · 검증 밖');
-    expect(ctx.io.hint).toBe(' Ctrl-b 누르고 › n 새 요청(AI, 검증 있음) · c 셸(검증 밖) · ? 도움말');
+    expect(ctx.io.hint).toBe(' Ctrl-b 누르고 › n 새 요청(AI, 검증 있음) · c 셸 · q 나가기 · ? 도움말');
+    // 사이드바도 80칸에서 잘리지 않고, 셸에서 claude를 쳐도 된다고 알린다
+    expect(ctx.io.text).toContain(' Ctrl-b n 새 요청');
+    expect(ctx.io.text).toContain(' 또는 셸에서 claude');
+    expect(ctx.io.text).not.toContain('…');
+  });
+
+  it('도움말 첫 쪽에 처음 쓰는 사람이 할 일이 있다', async () => {
+    const ctx = setup();
+    await tick();
+    ctx.io.type('\x02?');
+    await tick();
+    for (const want of ['Ctrl-b n', 'claude', 'Ctrl-b i', 'Ctrl-b |', 'Ctrl-b q']) expect(ctx.io.text).toContain(`   ${want} `);
+  });
+
+  it('셸을 연 안내가 80칸에서 잘리지 않는다', async () => {
+    for (const keep of [false, true]) {
+      const ctx = setup([], keep ? { keep: { shells: [], open: () => new Promise(() => {}), place() {}, close() {} } as never } : {});
+      await tick();
+      ctx.io.type('\x02c');
+      await tick();
+      expect(ctx.io.hint).toContain('칸을 비우면 끝납니다');
+      expect(ctx.io.hint).not.toContain('…');
+    }
   });
 
   it('세션을 만든 적이 있으면 안내를 줄인다', async () => {
@@ -184,6 +207,35 @@ describe('새 요청은 지금 폴더부터 본다', () => {
     await tick();
     expect(ctx.client.calls).toContain(`register ${here}`);
     expect(ctx.app.state.prompt).toMatchObject({ step: 'request' });
+  });
+
+  it('결과를 브랜치로 받을 수 없는 폴더면 등록하기 전에 알리고, 다른 폴더를 살피면 그 말을 남기지 않는다', async () => {
+    const asked: unknown[] = [];
+    const ctx = setup([], { repositoryNote: async (...args) => (asked.push(args), args[0] === '/w/good' ? undefined : '아직 커밋이 없습니다') });
+    await tick();
+    ctx.io.type('\x02n');
+    await tick();
+    expect(asked).toEqual([[here, false]]);
+    expect(ctx.io.text).toContain('▲ 아직 커밋이 없습니다');
+    ctx.io.type('\x1b');
+    await tick(500);
+    // 프로젝트 고르기도 닫고 경로로 연다
+    ctx.io.type('\x1b');
+    await tick(500);
+    ctx.io.type('\x02a');
+    await tick();
+    for (const [folder, shown] of [['/w/bad', true], ['/w/good', false]] as const) {
+      for (let left = ctx.app.state.folder!.text.length; left > 0; left--) ctx.io.type('\x7f');
+      await tick();
+      ctx.io.type(folder);
+      await tick();
+      ctx.io.type('\r');
+      await tick();
+      expect([ctx.client.calls.at(-1), ctx.app.state.folder?.text]).toEqual([`propose ${folder}`, folder]);
+      expect(ctx.io.text.includes('아직 커밋이 없습니다')).toBe(shown);
+      ctx.io.type('\x1b');
+      await tick(500);
+    }
   });
 
   it('Esc면 등록하지 않고 프로젝트 고르기로 간다', async () => {
@@ -231,6 +283,8 @@ describe('새 요청은 지금 폴더부터 본다', () => {
     ctx.io.type('\x02n');
     await tick();
     expect(ctx.io.text).toContain('Docker가 꺼져 있습니다');
+    // 켜는 법까지 80칸에 들어온다
+    expect(ctx.io.text).toContain('Docker Desktop으로 켠 뒤 보내세요');
     const on = setup([], { shellCwd: home, dockerReady: async () => true });
     await tick();
     on.io.type('\x02n');
@@ -319,7 +373,7 @@ describe('셸 칸에서 claude', () => {
   it('세션을 열지 못하면 까닭을 말하고 검사 없는 claude로 바꾸지 않는다', async () => {
     const cases: Array<[string, (client: FakeClient) => void, DeskAppOptions, number]> = [
       ['스튜디오에 닿지 못했습니다', (client) => (client.failProjects = true), {}, 0],
-      ['Docker가 꺼져 있어', () => {}, { dockerReady: async () => false }, 0],
+      ['colima start나 Docker Desktop으로 켠 뒤 다시 칩니다', () => {}, { dockerReady: async () => false }, 0],
       ['CLI가 없습니다', (client) => (client.failOpen = 'CLI가 없습니다'), {}, 0],
       ['도는 작업 1개', () => {}, {}, 1],
       ['설정이 틀렸습니다', (client) => (client.projectList = [{ id: 'my-app', name: '내 앱', folder: here, error: '설정이 틀렸습니다' } as never]), {}, 0],

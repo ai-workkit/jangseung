@@ -234,13 +234,35 @@ describe('세션 자세히 그리기', () => {
   });
 
   it('올리기 탭은 점검 결과와 이미 열린 PR을, 올린 뒤에는 결과 주소를 링크(OSC 8)로 보인다', () => {
-    const preview = { title: '주문 모듈', canCreate: true, issues: [12], checks: [{ id: 'stages_passed', ok: true, detail: '검증 통과' }, { id: 'issue_linked', ok: false, detail: '이슈를 잇지 않았습니다' }] };
+    const preview = { title: '주문 모듈', canCreate: true, issues: [12], checks: [{ id: 'stages_passed', ok: true, detail: '검증 통과' }, { id: 'issue_linked', ok: false, detail: '이슈를 잇지 않았습니다' }, { id: 'clean', ok: false, detail: '체크포인트 밖 변경이 있습니다' }] };
     const out = text({ ...loaded(), tab: 'export', preview });
     expect(out).toContain('PR 제목: 주문 모듈');
     expect(out).toContain('✓ 검증 통과');
-    expect(out).toContain('✗ 이슈를 잇지 않았습니다');
+    // 선택 사항이라 실패 표시를 붙이지 않는다
+    expect(out).toContain('– 이슈를 잇지 않았습니다');
+    expect(out).toContain('✗ 체크포인트 밖 변경이 있습니다');
     const done = sessionDetailLines({ ...loaded(), tab: 'export', preview, result: { text: 'PR을 만들었습니다', url: 'https://example.test/pr/1' } }, { theme: DEFAULT_THEME, width: 100, height: 30, now: NOW });
     expect(done.join('\n')).toContain(osc8('https://example.test/pr/1', 'https://example.test/pr/1'));
+  });
+
+  it('브랜치로 올린 뒤에는 그것을 내 브랜치로 합치는 명령을 보인다', () => {
+    const result = { text: '브랜치를 올렸습니다(커밋 1개)' };
+    const at = (patch: object, done: object = result) => text({ ...loaded(), tab: 'export', preview: { title: 't', canCreate: false, issues: [], checks: [] }, result: done as never, snapshot: { ...snapshot, repository: { ...snapshot.repository!, ...patch } } });
+    expect(at({ kind: 'github' })).toContain('git fetch origin b-studio/s1 && git merge FETCH_HEAD');
+    // 원격이 없으면 원본 폴더에 브랜치가 생긴다
+    const local = at({ kind: 'local', remote: '/w/shop' });
+    expect(local).toContain('git merge b-studio/s1');
+    expect(local).not.toContain('git fetch');
+    expect(local).toContain('원격 저장소가 없어 PR은 만들 수 없습니다. b로 원본 폴더에 브랜치를 만듭니다');
+    expect(at({ kind: 'github' }, { text: 'PR을 만들었습니다', url: 'https://example.test/pr/1' })).not.toContain('git merge');
+  });
+
+  it('올릴 수 없으면 까닭과 다음에 할 일을 보인다', () => {
+    const none = { ...snapshot, repository: undefined };
+    const out = text({ ...loaded(), tab: 'export', snapshot: none });
+    expect(out).toContain('Git 저장소가 아니거나 커밋이 없어 올릴 곳이 없습니다');
+    expect(out).toContain('첫 커밋');
+    expect(detailKey({ ...loaded(), tab: 'export', snapshot: none }, 'b').detail!.message).toContain('커밋이 없어');
   });
 
   it('묻는 중이면 아래 줄에 무엇을 할지 보이고, 지우기 둘째 물음은 되돌릴 수 없다고 말한다', () => {

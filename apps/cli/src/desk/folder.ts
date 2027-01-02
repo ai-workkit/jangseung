@@ -65,6 +65,8 @@ export interface FolderState {
   row: number;
   /** 있으면 등록을 묻는 단계다 */
   proposal?: FolderProposalView;
+  /** 제안한 폴더의 결과를 브랜치로 받을 수 없으면 그 까닭과 할 일 */
+  repositoryNote?: string;
   /** 스튜디오에 제안·등록을 청하고 답을 기다리는 중 */
   sending?: boolean;
   /** 새 요청(Ctrl-b n)의 프로젝트 고르기에서 왔다. 등록하면 그 프로젝트로 새 요청을 이어 연다 */
@@ -372,6 +374,7 @@ function proposalPane(state: FolderState, proposal: FolderProposalView, width: n
     lines.push(fit(` 부가 서비스: ${detection.infra.map((service) => `${service.name}${on.has(service.name) ? '' : '(기본으로 끔)'}`).join(' · ')}`, width));
   }
   if (proposal.files.length) lines.push(fit(` 만들 파일: ${proposal.files.map((file) => file.path).join(' · ')} (git 추적에서 뺍니다)`, width));
+  if (state.repositoryNote) for (const line of wrapWords(`▲ ${state.repositoryNote}`, width)) lines.push(fitAnsi(`${fg(theme, 'yellow')}${line}${RESET}`, width));
   const workspace = workspaceOf(proposal);
   // 코드·테스트만 등록 단계는 "찾지 못했다"는 경고를 아래 안내가 대신한다
   if (!workspace) for (const warning of detection.warnings) lines.push(fitAnsi(`${fg(theme, 'yellow')} ▲ ${warning}${RESET}`, width));

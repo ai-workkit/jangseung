@@ -123,14 +123,27 @@ describe('desk를 나가도 셸이 돈다', () => {
     const pid = /pid=(\d+)/.exec(first.io.text)![1]!;
     expect(await first.quit()).toBe(0);
 
-    const second = await desk();
+    const second = await desk({ app: { openHere: true } });
     expect(second.app.state.slots[1]).toBe('shell:1');
     expect(second.app.state.view).toBeUndefined();
     await second.shows(`pid=${pid} 한글`);
     expect(second.io.text).toContain('셸 · 검증 밖');
     expect(second.io.text).toContain('돌고 있던 셸 1개에 다시 붙었습니다');
+    // 같은 폴더에서 켰으면 다른 말을 붙이지 않는다
+    expect(second.io.text).not.toContain('지금 폴더');
     second.io.type('\x022echo again=$$.\r');
     await second.shows(`again=${pid}.`);
+  });
+
+  it('다른 폴더에서 다시 켜면 보이는 셸이 그 폴더가 아니라고 알리고 여는 키를 보인다', async () => {
+    const first = await desk();
+    first.io.type('\x02c');
+    await first.shows('$ ');
+    expect(await first.quit()).toBe(0);
+    const other = path.join(home, '다른 \x1b[31m폴더');
+    mkdirSync(other);
+    const second = await desk({ cols: 80, app: { shellCwd: other, openHere: true } });
+    await second.shows('돌고 있던 셸 1개에 다시 붙었습니다 · 지금 폴더(다른 [31m폴더)는 Ctrl-b c');
   });
 
   it('가려진 탭의 셸은 그 탭을 열 때 붙고, 그사이 exit한 셸은 끝났다고 보인다', async () => {
