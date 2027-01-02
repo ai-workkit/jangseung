@@ -47,7 +47,7 @@ export interface StudioConnection {
   onUnauthorized?: () => void;
 }
 
-function launchDir(env: Record<string, string | undefined>): string {
+export function launchDir(env: Record<string, string | undefined>): string {
   return pickCachePath(env.HOME ?? homedir(), 'launch');
 }
 

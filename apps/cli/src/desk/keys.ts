@@ -41,6 +41,7 @@ import { folderKey, folderPaste, openFolder, openFolderHere, type FolderEffect, 
 import { insideKey, openInside, type InsideState } from './inside';
 import { isPinId, openPin, pinId, pinKey, type PinState } from './pinned';
 import type { KittyImages } from './kitty';
+import { isOff, type FeatureId, type FeatureView } from '../features';
 import { openPlans, plansKey, plansPaste, type PlansEffect, type PlansState } from './plans';
 import { openRecords, recordsKey, type RecordsLoad, type RecordsState } from './records';
 import { detailKey, openDetail, type DetailAction, type DetailState } from './session-detail';
@@ -277,6 +278,8 @@ export interface DeskState {
   changes?: ChangesState;
   /** 서버가 실험 기능을 켜고 떴는가(/api/health, ADR-200). false면 실험 화면(작업 나누기·여러 AI 비교)을 열지 않는다. 모르면 숨기지 않는다 */
   experimental?: boolean;
+  /** 켜고 끄는 기능(ADR-383). 있으면 experimental보다 앞선다 */
+  features?: readonly FeatureView[];
 }
 
 export interface UsageState {
@@ -366,6 +369,15 @@ export type Effect =
 /** 실험 기능을 끈 서버에서 실험 화면 키를 눌렀을 때의 알림(ADR-166·200) */
 function experimentalNote(screen: string): string {
   return `${screen}는 실험 기능입니다(JANGSEUNG_EXPERIMENTAL=1로 띄우세요)`;
+}
+
+/** 꺼 둔 실험 화면이면 그 까닭. 열어도 되면 없다 */
+function closedScreen(state: DeskState, id: FeatureId, screen: string): string | undefined {
+  const feature = state.features?.find((entry) => entry.id === id);
+  if (!feature) return state.experimental === false ? experimentalNote(screen) : undefined;
+  if (!isOff(feature)) return undefined;
+  if (feature.locked) return `${screen}는 꺼져 있습니다(${feature.locked}에서 정함)`;
+  return feature.on ? `${screen}는 스튜디오를 다시 띄운 뒤에 열립니다(jangseung stop 뒤 jangseung)` : `${screen}는 꺼져 있습니다. 설정(Ctrl-b g)의 기능 탭에서 켭니다`;
 }
 
 export function initialState(): DeskState {
@@ -954,7 +966,8 @@ function commandKey(start: DeskState, key: string, effects: Effect[]): DeskState
       effects.push({ type: 'plans', effect: { type: 'close' } });
       return { ...done, plans: undefined };
     }
-    if (state.experimental === false) return { ...done, message: experimentalNote('작업 나누기') };
+    const closed = closedScreen(state, 'plans', '작업 나누기');
+    if (closed) return { ...done, message: closed };
     effects.push({ type: 'plans-open' });
     // 덮는 화면은 하나만 둔다
     return { ...done, plans: openPlans(), prompt: undefined, settings: undefined, records: undefined, detail: undefined, requirements: undefined, fleets: undefined, folder: undefined, changes: undefined };
@@ -965,7 +978,8 @@ function commandKey(start: DeskState, key: string, effects: Effect[]): DeskState
       effects.push({ type: 'fleets', effect: { type: 'close' } });
       return { ...done, fleets: undefined };
     }
-    if (state.experimental === false) return { ...done, message: experimentalNote('여러 AI 비교') };
+    const closed = closedScreen(state, 'compare', '여러 AI 비교');
+    if (closed) return { ...done, message: closed };
     if (state.plans) effects.push({ type: 'plans', effect: { type: 'close' } });
     // 바로 연다(이어서 친 키가 비교 화면으로 가게). 목록은 desk가 받아 채운다. 덮는 화면은 하나만 둔다
     effects.push({ type: 'fleets-open' });

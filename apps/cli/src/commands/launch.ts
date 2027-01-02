@@ -5,6 +5,8 @@ import { access, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { connect, createServer } from 'node:net';
 import { homedir } from 'node:os';
 import path from 'node:path';
+import { deskConfigDir, loadFeatures } from '../desk/config';
+import { startingFeatures, writeFeatureRecord, type FeatureChoices } from '../features';
 import { ensureExamples, readInstallMarker, type InstallMarker } from '../install-mode';
 import { isOwnSocket, socketFetch, studioSocketPath } from '../studio-socket';
 import { autoNotice } from '../update-runtime';
@@ -124,6 +126,8 @@ export interface LaunchDeps {
   prepareExamples?: (dest: string) => Promise<void>;
   readyTimeoutMs?: number;
   readyIntervalMs?: number;
+  /** desk 설정 화면에서 켜고 끈 기능과 알릴 것(ADR-383). 없으면 고른 것이 없다 */
+  features?: () => { chosen: FeatureChoices; notes: readonly string[] };
   /** 새 판 알림 한 줄(하루 한 번 확인, 끄면 없음). 없으면 알리지 않는다. 던지지 않는다 */
   updateNotice?: () => Promise<string | undefined>;
   /**
@@ -350,7 +354,10 @@ export async function runLaunch(options: LaunchOptions, deps: LaunchDeps): Promi
 
   // 4. 띄우기 — 부모가 끝나도 살아 있게 분리하고, 로그·PID를 남긴다
   await mkdir(path.dirname(deps.paths.pid), { recursive: true });
-  const env: NodeJS.ProcessEnv = { ...withDefaults(deps.env, options.serverEnv), JANGSEUNG_MODE: envMode };
+  const picked = deps.features?.();
+  for (const note of picked?.notes ?? []) console.error(`설정: ${note}`);
+  const features = startingFeatures({ env: deps.env, defaults: options.serverEnv ?? {}, chosen: picked?.chosen ?? {}, mode: envMode });
+  const env: NodeJS.ProcessEnv = { ...withDefaults(deps.env, features.defaults), JANGSEUNG_MODE: envMode };
   if (installed && !readEnv(env, 'JANGSEUNG_PROJECTS_DIR')?.trim()) {
     // 기본 예제 폴더(`<cwd>/../../examples`)는 설치 폴더 안이다. 예제에서 세션을 열면 그 폴더에 git init이 일어나므로 사용자 데이터 폴더로 옮겨 쓴다.
     // 사용자가 폴더를 정했으면(JANGSEUNG_PROJECTS_DIR) 그대로 쓰고 복사하지 않는다
@@ -396,11 +403,22 @@ export async function runLaunch(options: LaunchOptions, deps: LaunchDeps): Promi
 
   // 5b. 같은 때에 다른 launch도 띄웠으면 잠금을 얻은 쪽은 하나다(진 앞단은 Node를 띄우지 않고 끝난다).
   // 이긴 쪽의 pid로 PID 파일을 바로잡는다(안 그러면 `jangseung stop`이 이미 끝난 pid를 찾는다)
+  let ours = true;
   if (lock.state === 'free') {
     const holder = await deps.probeLock(frontBinary, deps.paths.lock);
     if (holder.state === 'held' && holder.pid !== undefined && holder.pid !== child.pid) {
+      ours = false;
       await writeFile(deps.paths.pid, `${JSON.stringify({ pid: holder.pid, port: chosen ?? NO_PORT, mode: options.mode }, null, 2)}\n`, { mode: 0o600 });
       info(`같은 때에 다른 launch가 서버(PID ${holder.pid})를 먼저 띄워 그 서버를 씁니다.`);
+    }
+  }
+
+  // 5c. 어떤 기능을 왜 켜고 띄웠는지 남긴다. desk의 기능 탭이 읽는다. 남기지 못해도 서버는 쓸 수 있고, desk는 기록이 없는 서버로 본다
+  if (ours && spawnedPid !== undefined) {
+    try {
+      writeFeatureRecord(path.dirname(deps.paths.pid), { pid: spawnedPid, ...(chosen === undefined ? {} : { port: chosen }), started: features.started });
+    } catch (error) {
+      console.error(`켠 기능의 기록을 남기지 못했습니다: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
 
@@ -733,6 +751,7 @@ export function createLaunchDeps(env: NodeJS.ProcessEnv = process.env, platform:
     },
     // 설치본 모드: 표지가 있을 때만. 예제는 `~/.cache/jangseung/examples`(새 자리가 없고 옛 `~/.cache/b-studio/examples`가 있으면 그것)로 옮겨 쓴다(데이터 폴더는 launch와 같은 HOME 기준)
     ...(marker ? { installed: { marker, nodeBinary: process.execPath, examplesDest: pickCachePath(env.HOME ?? homedir(), 'examples') } } : {}),
+    features: () => loadFeatures(deskConfigDir(env)),
     updateNotice: () => autoNotice(env),
     // 입력과 출력이 모두 터미널일 때만 묻는다(#943)
     ...(process.stdin.isTTY && process.stderr.isTTY ? { ask: askYesNo } : {}),

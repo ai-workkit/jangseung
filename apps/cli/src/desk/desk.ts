@@ -9,9 +9,9 @@ import { execFile, spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
-import { StudioClient, StudioRequestError, findStudio, splitChoice } from './client';
+import { StudioClient, StudioRequestError, findStudio, launchDir, splitChoice } from './client';
 import { connectRemote } from './remote-desk';
-import { colorDepth, deskConfigDir, loadDeskConfig, loadDeskLayout, saveDeskConfig, saveDeskLayout, type DeskConfig, type DeskLayout, type DeskPrefix } from './config';
+import { colorDepth, deskConfigDir, loadDeskConfig, loadDeskLayout, loadFeatures, saveDeskConfig, saveDeskLayout, type DeskConfig, type DeskLayout, type DeskPrefix } from './config';
 import { dockerReady } from './docker';
 import { createDraftStore, draftFits, MAX_DRAFT_BYTES, MAX_DRAFTS, type DeskDraftStore } from './drafts';
 import { BROWSING, SHELL_ID, SHELL_TAKEN, flushPending, handleInput, initialState, prunePins, isShellId, openFolderScreen, pasteFor, promptProjects, reselect, setSidePast, sideAgentOf, sideFoldOf, sidePastOf, toInnerKeys, tabCommand, type DeskState, type Effect, type SessionAction } from './keys';
@@ -47,6 +47,7 @@ import { applyRuntimeEvent, type RuntimeEffect } from './runtime';
 import { fleetOptions, placeMembers, type FleetsEffect, type FleetsState } from './fleets';
 import { loaded, openRequirements, REQUIREMENTS_FILE, REQUIREMENTS_TEMPLATE, type RequirementsEffect, type RequirementsState, type RequirementsTab } from './requirements';
 import { qrLines } from './qr';
+import { featureViews, readFeatureRecord, type FeatureId, type FeatureView } from '../features';
 import { openSettings, type SettingsAccount, type SettingsEffect, type SettingsState } from './settings';
 import { DEFAULT_THEME, type ThemeName } from './theme';
 import type { DeskAccount, DeskAccountLimits, DeskItem, DeskLoginProgress, DeskTerminalMessage } from './types';
@@ -201,6 +202,8 @@ export interface SettingsHost {
   loadConfig(): DeskConfig;
   /** 받은 값만 desk.json에 쓴다. 실패하면 던진다 */
   saveConfig(patch: DeskConfig): void;
+  /** 켜고 끄는 기능의 지금 값과 알릴 것(ADR-383). experimental은 붙은 서버가 알려 준 값이다. 부를 때마다 파일을 다시 읽는다 */
+  features?(experimental: boolean | undefined): { rows: FeatureView[]; notes: string[] };
   /** 그림 폴더의 그림 파일(폴더 기준 상대 경로) */
   spriteFiles(): string[];
   /** 그림 폴더의 파일 하나를 읽는다. 목록에 없거나 읽지 못하면 던진다 */
@@ -498,6 +501,8 @@ export async function desk(options: DeskOptions, env: NodeJS.ProcessEnv = proces
   const url = options.url ?? readEnv(env, 'JANGSEUNG_URL')?.trim() ?? '';
   let client: StudioClient;
   let first: DeskState['items'];
+  /** 이 컴퓨터의 스튜디오에 붙었으면 그 자리. 켠 기능의 기록이 이 서버의 것인지 가린다 */
+  let local: { socket?: string; port?: number } | undefined;
   if (url) {
     if (options.port !== undefined) {
       console.error('--port는 --url과 함께 쓰지 않습니다(주소에 포트가 들어 있습니다)');
@@ -517,6 +522,7 @@ export async function desk(options: DeskOptions, env: NodeJS.ProcessEnv = proces
       return 1;
     }
     client = new StudioClient(found);
+    local = found.socket === undefined ? { port: Number(new URL(found.origin).port) } : { socket: found.socket };
     try {
       first = (await client.agents()).items;
     } catch (error) {
@@ -547,6 +553,18 @@ export async function desk(options: DeskOptions, env: NodeJS.ProcessEnv = proces
     client,
     loadConfig: () => loadDeskConfig(dir).config,
     saveConfig: (patch) => saveDeskConfig(dir, patch),
+    features: (experimental) => {
+      const { chosen, notes, missing } = loadFeatures(dir);
+      const record = local ? readFeatureRecord(launchDir(env), local) : undefined;
+      return {
+        rows: featureViews({ env, chosen, experimental, remote: !local, ...(record ? { record } : {}) }),
+        notes: [
+          ...(missing ? ['desk.json이 아직 없어 기본값입니다. 바꾸면 만듭니다.'] : []),
+          ...notes,
+          ...(!local || record ? [] : ['이 스튜디오는 켠 기능의 기록이 없어(옛 판이거나 직접 띄움) 그 서버의 값을 씁니다. 바꾼 값은 jangseung으로 다시 띄운 뒤부터 적용됩니다.']),
+        ],
+      };
+    },
     spriteFiles: () => (knownSprites = scanSprites(folder)),
     readSprite: (file) => {
       // 목록(링크·숨은 파일·폴더 밖은 들지 않는다)에 있는 파일만 읽는다
@@ -822,6 +840,8 @@ export class DeskApp {
       if (found !== undefined) selected = found;
     }
     this.#state = { ...initialState(), items: ordered, selected, ...(options.experimental === false ? { experimental: false } : {}), theme, sprites: options.sprites ?? {}, ...(options.firstShell ? { shellFirst: true } : {}), ...kitty, ...prefix, ...warnings, ...restored.state, ...(open ? {} : { view: 'space' as const }) };
+    const features = options.settings?.features?.(options.experimental);
+    if (features) this.#state = { ...this.#state, features: features.rows };
     if (restored.notices.length) this.#state = { ...this.#state, message: [this.#state.message, ...restored.notices].filter(Boolean).join(' / ') };
     this.#state = { ...this.#state, size: this.#size() };
     this.#shownTab = this.#state.tab;
@@ -2577,7 +2597,29 @@ export class DeskApp {
     // 여는 사이 이미 바꾼 값(같은 입력 조각에서 친 키)이 파일 값보다 앞선다
     const opened = this.#state.settings ?? openSettings({ config: {}, sprites: [] });
     this.#state = { ...this.#state, settings: { ...opened, config: { ...config, ...opened.config }, sprites }, help: false, message: undefined };
+    this.#refreshFeatures(host);
     void this.#loadSettings(host);
+  }
+
+  /** 기능의 지금 값을 다시 읽어 설정 화면과 키 처리에 함께 준다 */
+  #refreshFeatures(host: SettingsHost): void {
+    const features = host.features?.(this.#state.experimental);
+    if (!features) return;
+    this.#state = { ...this.#state, features: features.rows };
+    this.#patchSettings((settings) => ({ ...settings, features: features.rows, featureNotes: features.notes }));
+  }
+
+  #saveFeature(host: SettingsHost, id: FeatureId, on: boolean): void {
+    let note: string | undefined;
+    try {
+      host.saveConfig({ features: { [id]: on } });
+    } catch (error) {
+      note = `저장하지 못했습니다: ${messageOf(error)}`;
+    }
+    this.#refreshFeatures(host);
+    const row = this.#state.features?.find((feature) => feature.id === id);
+    const waits = row?.restart === true && row.running !== row.on;
+    this.#patchSettings((settings) => ({ ...settings, note: note ?? (waits ? '저장했습니다 · 스튜디오를 다시 띄우면 적용됩니다(jangseung stop 뒤 jangseung)' : '저장했습니다 · 바로 적용') }));
   }
 
   async #loadSettings(host: SettingsHost): Promise<void> {
@@ -2734,6 +2776,9 @@ export class DeskApp {
         }
         case 'config':
           this.#saveConfig(host, effect.config);
+          return;
+        case 'feature':
+          this.#saveFeature(host, effect.id, effect.on);
           return;
         case 'phone-load':
           await this.#phoneLoad(host);

@@ -1,12 +1,13 @@
 /**
  * desk에 붙은 설정 화면(#890): Ctrl-b g로 열고, 스튜디오 API·desk.json·그림 폴더와 주고받는 것을 가짜로 본다
  */
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { StudioRequestError } from './client';
-import type { DeskConfig } from './config';
+import { loadFeatures, saveDeskConfig, type DeskConfig } from './config';
+import { featureViews, startingFeatures, type FeatureRecord } from '../features';
 import { DeskApp, type DeskClient, type DeskIo, type SettingsHost, type SpriteCatalog } from './desk';
 import { stripAnsi } from './screen';
 import { spriteFromRows, type Sprite } from './sprite';
@@ -269,6 +270,131 @@ describe('화면과 키 설정', () => {
     ctx.io.type('\x02g\t\t\x1b[B\x1b[B\r');
     await tick();
     expect(ctx.app.state.settings?.note).toContain('읽기 전용');
+  });
+});
+
+describe('기능 탭(ADR-383)', () => {
+  let dir: string;
+  beforeEach(() => {
+    dir = mkdtempSync(path.join(tmpdir(), 'jangseung-features-app-'));
+  });
+  afterEach(() => {
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  /** 진짜 파일을 읽고 쓰는 desk. 서버는 jangseung으로 띄운 것이고, env는 그때와 desk를 열 때 적은 환경 변수다 */
+  function open(env: Record<string, string> = {}) {
+    const client = new FakeClient([item('a')]);
+    const io = new FakeIo();
+    const { started } = startingFeatures({ env, defaults: { JANGSEUNG_EXPERIMENTAL: '1', JANGSEUNG_BACKENDS: 'codex' }, chosen: loadFeatures(dir).chosen, mode: 'claude-code' });
+    const record: FeatureRecord = { pid: 1, started };
+    const settings: SettingsHost = {
+      ...host(client),
+      saveConfig: (patch) => saveDeskConfig(dir, patch),
+      features: (experimental) => {
+        const { chosen, notes } = loadFeatures(dir);
+        return { rows: featureViews({ env, chosen, record, experimental, remote: false }), notes };
+      },
+    };
+    const app = new DeskApp(client, [item('a')], io, { settings, experimental: started.JANGSEUNG_EXPERIMENTAL!.on });
+    void app.run();
+    return { io, app };
+  }
+  const toFeatures = async (ctx: ReturnType<typeof open>) => {
+    ctx.io.type('\x02g');
+    await tick();
+    ctx.io.type('\t\t\t\t');
+    await tick();
+  };
+
+  it('줄마다 켜짐과 꺼짐이 보이고, 끈 화면은 그 자리에서 열리지 않는다. 다시 켜면 열린다', async () => {
+    const ctx = open();
+    await toFeatures(ctx);
+    expect(screenText(ctx.io)).toMatch(/▸ 작업 나누기 +‹ 켜짐 › +바로 적용 · 기본값/);
+    expect(screenText(ctx.io)).toMatch(/Codex +‹ 켜짐 › +바꾸면 다시 띄워야 적용 · 기본값/);
+    ctx.io.type('\r');
+    await tick();
+    expect(screenText(ctx.io)).toMatch(/▸ 작업 나누기 +‹ 꺼짐 › +바로 적용/);
+    expect(ctx.app.state.settings?.note).toContain('바로 적용');
+    ctx.io.type('\x1b');
+    await tick();
+    ctx.io.type('\x02t');
+    await tick();
+    expect(ctx.app.state.plans).toBeUndefined();
+    expect(ctx.app.state.message).toContain('기능 탭에서 켭니다');
+    await toFeatures(ctx);
+    ctx.io.type('\r\x1b');
+    await tick();
+    ctx.io.type('\x02t');
+    await tick();
+    expect(ctx.app.state.message ?? '').not.toContain('꺼져 있습니다');
+  });
+
+  it('껐다 켜도 고른 값이 남는다', async () => {
+    const first = open();
+    await toFeatures(first);
+    first.io.type('\x1b[B\r');
+    await tick();
+    const second = open();
+    second.io.type('\x02f');
+    await tick();
+    expect(second.app.state.fleets).toBeUndefined();
+    expect(second.app.state.message).toContain('여러 AI 비교는 꺼져 있습니다');
+    await toFeatures(second);
+    expect(screenText(second.io)).toMatch(/여러 AI 비교 +‹ 꺼짐 ›/);
+  });
+
+  it('다시 띄워야 하는 기능은 그렇다고 알리고, 떠 있는 값을 함께 보인다. 다시 띄우면 바뀐다', async () => {
+    const ctx = open();
+    await toFeatures(ctx);
+    ctx.io.type('\x1b[B\x1b[B\r');
+    await tick();
+    expect(ctx.app.state.settings?.note).toContain('다시 띄우면 적용');
+    expect(screenText(ctx.io)).toMatch(/Codex +‹ 꺼짐 › +다시 띄우면 적용 · 지금 켜짐/);
+    const next = open();
+    await toFeatures(next);
+    expect(screenText(next.io)).toMatch(/Codex +‹ 꺼짐 › +바꾸면 다시 띄워야 적용/);
+  });
+
+  it('환경 변수로 정한 것은 그렇게 보이고 바꾸지 못한다', async () => {
+    saveDeskConfig(dir, { features: { plans: true } });
+    const ctx = open({ JANGSEUNG_EXPERIMENTAL: '0' });
+    await toFeatures(ctx);
+    expect(screenText(ctx.io)).toMatch(/작업 나누기 +‹ 꺼짐 › +환경 변수 JANGSEUNG_EXPERIMENTAL에서 정함/);
+    ctx.io.type('\r');
+    await tick();
+    expect(ctx.app.state.settings?.note).toContain('바꾸지 못합니다');
+    expect(loadFeatures(dir).chosen).toEqual({ plans: true });
+    ctx.io.type('\x1b');
+    await tick();
+    ctx.io.type('\x02t');
+    await tick();
+    expect(ctx.app.state.plans).toBeUndefined();
+    expect(ctx.app.state.message).toContain('JANGSEUNG_EXPERIMENTAL');
+  });
+
+  it('깨진 파일과 무시한 값의 까닭이 탭에 보인다', async () => {
+    writeFileSync(path.join(dir, 'desk.json'), '{ 깨짐');
+    const broken = open();
+    await toFeatures(broken);
+    expect(screenText(broken.io)).toContain('JSON으로 읽지 못해 기본 설정을 씁니다');
+    expect(screenText(broken.io)).toMatch(/작업 나누기 +‹ 켜짐 ›/);
+    writeFileSync(path.join(dir, 'desk.json'), '{"features":{"gate":false}}');
+    const unsafe = open();
+    await toFeatures(unsafe);
+    expect(screenText(unsafe.io)).toContain('"gate"는 여기서 켜고 끌 수 없어 무시합니다');
+    expect(screenText(unsafe.io)).not.toMatch(/gate +‹/);
+  });
+
+  it('저장하지 못하면 까닭을 보이고 값을 되돌린다', async () => {
+    const ctx = open();
+    await toFeatures(ctx);
+    rmSync(dir, { recursive: true });
+    writeFileSync(dir, '폴더가 아니다');
+    ctx.io.type('\r');
+    await tick();
+    expect(ctx.app.state.settings?.note).toContain('저장하지 못했습니다');
+    expect(ctx.app.state.settings?.features?.[0]?.on).toBe(true);
   });
 });
 

@@ -1,7 +1,7 @@
 /**
  * desk의 설정 화면(#890, 앞글쇠 다음 g). 웹의 계정 화면과 규칙표 편집을 터미널로 대신한다(ADR-186).
  *
- * 탭 넷: 계정(더하기·이름·그림·로그인·빼기), 라우팅 규칙(고치기·더하기·옮기기·지우기·기본값·저장·미리보기), 화면(팔레트·그림·움짤·색·마우스), 키·알림.
+ * 탭 여섯: 계정(더하기·이름·그림·로그인·빼기), 라우팅 규칙(고치기·더하기·옮기기·지우기·기본값·저장·미리보기), 화면(팔레트·그림·움짤·색·마우스), 키·알림, 기능(ADR-383), 휴대폰.
  * 여기는 상태와 받은 키로 다음 상태와 할 일(effects)을 돌려주는 순수 함수와 그리기뿐이다. 스튜디오 API와 desk.json 쓰기는 desk.ts가 한다.
  * 계정과 규칙은 스튜디오가 검사한다(이름 길이, 설정 폴더가 홈 아래인지, 규칙 꼴). 여기서는 빈 이름처럼 보내 볼 필요가 없는 것만 거른다
  */
@@ -14,16 +14,18 @@ import { backendLabel } from './sidebar';
 import { spriteLines, type Sprite } from './sprite';
 import { bg, BOLD, fg, RESET, type Theme } from './theme';
 import { qrWidth } from './qr';
-import { badge, box } from './widgets';
+import { badge, box, wrapWords } from './widgets';
+import type { FeatureId, FeatureView } from '../features';
 import type { DeskAccount, DeskAccountStatus, DeskPhonePairing, DeskPhoneView, DeskRule, DeskRules, DeskRuleTarget, DeskRuleWhen } from './types';
 
-export type SettingsTab = 'accounts' | 'rules' | 'screen' | 'keys' | 'phone';
+export type SettingsTab = 'accounts' | 'rules' | 'screen' | 'keys' | 'features' | 'phone';
 
 export const SETTINGS_TABS: ReadonlyArray<{ tab: SettingsTab; label: string }> = [
   { tab: 'accounts', label: '계정' },
   { tab: 'rules', label: '라우팅 규칙' },
   { tab: 'screen', label: '화면' },
   { tab: 'keys', label: '키·알림' },
+  { tab: 'features', label: '기능' },
   { tab: 'phone', label: '휴대폰' },
 ];
 
@@ -110,6 +112,10 @@ export interface SettingsState {
   login?: LoginView;
   /** 규칙 미리보기: 쓴 요청과 결과 한 줄 */
   preview?: { text: string; pending?: boolean; result?: string };
+  /** 기능 탭의 줄(ADR-383). desk가 채운다. 아직 없으면 없다 */
+  features?: FeatureView[];
+  /** 기능 탭 아래에 알릴 것: 파일이 깨졌거나, 무시한 값이 있거나, 기록이 없는 서버다 */
+  featureNotes?: readonly string[];
   /** 휴대폰 탭: 서버가 알려 준 상태와 보이는 QR */
   phone?: PhoneState;
   /** 아래 줄 알림(다음 키에서 지운다) */
@@ -138,6 +144,7 @@ export type SettingsEffect =
   | { type: 'rules-reload' }
   | { type: 'preview'; text: string }
   | { type: 'config'; config: DeskConfig }
+  | { type: 'feature'; id: FeatureId; on: boolean }
   | { type: 'sprite-preview'; file: string }
   | { type: 'phone-load' }
   | { type: 'phone-toggle'; enabled: boolean }
@@ -349,6 +356,7 @@ function rowCount(state: SettingsState): number {
   if (state.tab === 'accounts') return state.accounts.length;
   if (state.tab === 'rules') return state.rules ? state.rules.rules.length + 1 : 0;
   if (state.tab === 'phone') return 1 + (state.phone?.view?.devices.length ?? 0);
+  if (state.tab === 'features') return state.features?.length ?? 0;
   return optionRows(state.tab).length;
 }
 
@@ -508,6 +516,7 @@ export function settingsKey(start: SettingsState, key: string): { state: Setting
   if (DOWN.includes(key)) return { state: { ...state, row: Math.max(0, Math.min(count - 1, state.row + 1)) }, effects };
   if (state.tab === 'screen' || state.tab === 'keys') return { state: optionKey(state, key, effects), effects };
   if (state.tab === 'phone') return { state: phoneKey(state, key, effects), effects };
+  if (state.tab === 'features') return { state: featureKey(state, key, effects), effects };
   // 계정과 규칙은 받은 뒤에 다룬다
   if (state.loading) return { state, effects };
   if (state.tab === 'accounts') return { state: accountsKey(state, key, effects), effects };
@@ -641,6 +650,15 @@ function optionKey(state: SettingsState, key: string, effects: SettingsEffect[])
   const patch = { [row.key]: value } as DeskConfig;
   effects.push({ type: 'config', config: patch });
   return { ...state, config: { ...state.config, ...patch } };
+}
+
+function featureKey(state: SettingsState, key: string, effects: SettingsEffect[]): SettingsState {
+  const row = state.features?.[state.row];
+  if (!row || !(LEFT.includes(key) || RIGHT.includes(key) || ENTER.includes(key) || key === ' ')) return state;
+  if (row.locked) return { ...state, note: `${row.label}: ${row.locked}에서 정해져 여기서 바꾸지 못합니다` };
+  const on = !row.on;
+  effects.push({ type: 'feature', id: row.id, on });
+  return { ...state, features: state.features!.map((entry) => (entry === row ? { ...entry, on, isDefault: false } : entry)) };
 }
 
 function confirmKey(state: SettingsState, key: string, effects: SettingsEffect[]): SettingsState | undefined {
@@ -824,6 +842,11 @@ function submitForm(state: SettingsState, form: FormState, effects: SettingsEffe
 
 // ─── 그리기 ───
 
+/** 계정과 규칙을 받을 때까지 기다려 보이는 탭인가. 휴대폰은 따로 받고, 기능은 이 컴퓨터의 파일에 있다 */
+function waitsForServer(tab: SettingsTab): boolean {
+  return tab !== 'phone' && tab !== 'features';
+}
+
 /** 아래 줄 안내: 지금 하는 일을 따른다 */
 export function settingsHint(state: SettingsState): string {
   if (state.confirm) {
@@ -838,10 +861,11 @@ export function settingsHint(state: SettingsState): string {
   if (state.picker) return ' 글자로 거르기 · ↑↓ PgUp PgDn 고르기 · Enter 이 그림으로 · Esc 그만두기';
   if (state.login) return ' o 브라우저로 열기 · c 로그인 취소 · Esc 창 닫기(로그인은 뒤에서 계속)';
   if (state.phone?.pairing) return ' 휴대폰 앱의 "짝 맺기"로 이 QR을 비추세요 · 아무 키나 누르면 QR을 거둡니다(코드도 못 씁니다)';
-  if (state.loading && state.tab !== 'phone') return ' 설정 불러오는 중… · Esc 닫기';
+  if (state.loading && waitsForServer(state.tab)) return ' 설정 불러오는 중… · Esc 닫기';
   if (state.tab === 'accounts') return ' 계정 · ↑↓ 고르기 · l 로그인 · a 더하기 · p 그림 · Enter 이름 · x 빼기 · r 상태 다시 확인 · Tab 탭 · u 사용량 · w 카드 · Esc 닫기';
   if (state.tab === 'rules') return ' 규칙 · ↑↓ 고르기 · Enter 고치기 · a 더하기 · s 저장 · t 미리보기 · x 지우기 · K J 옮기기 · R 되돌리기 · Tab 탭 · u 사용량 · w 카드 · Esc 닫기';
   if (state.tab === 'phone') return ' 휴대폰 · ↑↓ 고르기 · Enter 켜고 끄기 · n 짝 맺기(QR) · x 기기 끊기 · r 새로 받기 · Tab 탭 · Esc 닫기';
+  if (state.tab === 'features') return ' 기능 · ↑↓ 고르기 · ←→ Enter 켜고 끄기(바로 저장) · Tab 탭 · u 사용량 · w 카드 · Esc 닫기';
   return ' 설정 · ↑↓ 고르기 · ←→ Enter 값 바꾸기(바로 저장) · Tab 탭 · u 사용량 · w 카드 · Esc 닫기';
 }
 
@@ -936,6 +960,34 @@ function optionsPane(state: SettingsState, width: number, height: number, theme:
   });
   const row = rows[state.row];
   if (row) lines.push('', `${muted}${row.help}${RESET}`);
+  return { lines: lines.slice(0, height) };
+}
+
+function onOff(on: boolean | undefined): string {
+  return on === undefined ? '모름' : on ? '켜짐' : '꺼짐';
+}
+
+/** 그 줄의 값이 언제, 무엇으로 정해지는가 */
+function featureWhen(row: FeatureView, theme: Theme): string {
+  const now = row.restart && row.running !== row.on ? ` · 지금 ${onOff(row.running)}` : '';
+  if (row.locked) return `${fg(theme, 'yellow')}${row.locked}에서 정함${now}${RESET}`;
+  const from = row.isDefault ? `${fg(theme, 'muted')} · 기본값${RESET}` : '';
+  if (!row.restart) return `${fg(theme, 'green')}바로 적용${RESET}${from}`;
+  return now ? `${fg(theme, 'yellow')}다시 띄우면 적용${now}${RESET}${from}` : `${fg(theme, 'muted')}바꾸면 다시 띄워야 적용${RESET}${from}`;
+}
+
+function featuresPane(state: SettingsState, width: number, height: number, theme: Theme): Pane {
+  const muted = fg(theme, 'muted');
+  const rows = state.features;
+  if (!rows) return { lines: [`${muted}이 desk에서는 기능을 켜고 끌 수 없습니다${RESET}`] };
+  const lines: string[] = [`${muted}바꾸면 desk.json에 바로 저장합니다${RESET}`, ''];
+  rows.forEach((row, index) => {
+    const selected = index === state.row;
+    lines.push(rowLine(`${selected ? `${fg(theme, 'accent')}▸${RESET}` : ' '} ${fit(row.label, LABEL_WIDTH)} ${selected ? fg(theme, 'accent') : ''}‹ ${onOff(row.on)} ›${RESET}  ${featureWhen(row, theme)}`, width, selected, theme));
+  });
+  const row = rows[state.row];
+  if (row) lines.push('', ...wrapWords(row.help, width).map((line) => `${muted}${line}${RESET}`));
+  for (const note of state.featureNotes ?? []) lines.push('', ...wrapWords(note, width).map((line) => `${fg(theme, 'yellow')}${line}${RESET}`));
   return { lines: lines.slice(0, height) };
 }
 
@@ -1079,13 +1131,14 @@ export function renderSettings(state: SettingsState, size: { w: number; h: numbe
   const muted = fg(theme, 'muted');
   let pane: Pane;
   if (state.phone?.pairing) pane = pairingPane(state.phone.pairing, contentWidth, inner.h, theme);
-  else if (state.loading && state.tab !== 'phone') pane = { lines: [`${muted}불러오는 중…${RESET}`] };
+  else if (state.loading && waitsForServer(state.tab)) pane = { lines: [`${muted}불러오는 중…${RESET}`] };
   else if (state.form) pane = formPane(state, state.form, contentWidth, theme);
   else if (state.picker) pane = pickerPane(state, state.picker, contentWidth, inner.h, theme);
   else if (state.login) pane = loginPane(state.login, contentWidth, theme);
   else if (state.tab === 'accounts') pane = accountsPane(state, contentWidth, inner.h, theme);
   else if (state.tab === 'rules') pane = rulesPane(state, contentWidth, inner.h, theme);
   else if (state.tab === 'phone') pane = phonePane(state, contentWidth, inner.h, theme);
+  else if (state.tab === 'features') pane = featuresPane(state, contentWidth, inner.h, theme);
   else pane = optionsPane(state, contentWidth, inner.h, theme);
 
   const rows: string[] = [];
