@@ -331,6 +331,17 @@ const KEY_ROWS: readonly OptionRow[] = [
     ],
     fallback: true,
   },
+  {
+    key: 'prefixAscii',
+    label: '앞글쇠 영문',
+    help: '앞글쇠를 누르면 macOS 입력 소스를 영문으로 바꾸고 명령이 끝나면 되돌립니다. 꺼도 한글 글쇠는 그 자리의 영문 명령으로 읽지만(ㅜ는 n), 조합이 끝나야 글자가 옵니다',
+    live: true,
+    options: [
+      { value: true, label: '켬' },
+      { value: false, label: '끔' },
+    ],
+    fallback: false,
+  },
 ];
 
 function optionRows(tab: SettingsTab): readonly OptionRow[] {
@@ -486,6 +497,11 @@ function previewEffect(file: string | undefined): SettingsEffect[] {
 
 function selectedAccount(state: SettingsState): SettingsAccount | undefined {
   return state.tab === 'accounts' ? state.accounts[state.row] : undefined;
+}
+
+/** 글을 쓰는 중인가. 이때는 한글 글쇠를 명령으로 읽지 않는다(hangul.ts) */
+export function settingsWriting(state: SettingsState): boolean {
+  return state.form !== undefined || state.picker !== undefined;
 }
 
 /** 키 하나. 닫으면 state가 없다 */

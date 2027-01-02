@@ -31,25 +31,28 @@
  * 그 화면이 받고(changes.ts), 앞글쇠 다음 다른 화면 키는 지금 변경을 닫고 그 일을 한다. 앞글쇠 다음 d는 닫는다
  * 메모(#1982, 앞글쇠 다음 b)는 어느 화면에서든 그 화면을 닫지 않고 아래 줄에 한 줄 입력을 연다. 열려 있는 동안 키·붙여넣기·마우스는 칸으로 가지 않는다.
  * 앞글쇠를 화면이 받는 곳(설정·기록·세션 자세히·요구사항·도움말·입력 줄·복사 모드)에서는 앞글쇠를 잠시 들고 있다가, b가 아니면 앞글쇠와 그 키를 그 화면에 그대로 넘긴다
+ * 한글 입력 상태에서 친 글쇠(ㅜ는 n)는 명령을 기다리는 자리에서만 영문으로 읽는다(readKey, hangul.ts). 글을 쓰는 중인지는 화면마다의 *Writing이 정한다.
+ * 글 쓰는 칸, 칸의 CLI로 가는 글자, 붙여넣기는 받은 그대로다
  * 탭(ADR-375, 앞글쇠 다음): T 새 탭, Tab·Shift-Tab 다음·앞 탭, N 이름, < > 옮기기, X 닫기, O 고른 세션을 지금 탭으로. 탭은 스페이스에 딸린다(tabs.ts)
  */
 import { openAgentTree, treeKey, type AgentTreeState } from './agent-tree';
 import { needsYou, passed, staleFailure } from './cards';
-import { changesKey, changesPaste, type ChangesEffect, type ChangesState } from './changes';
-import { fleetsKey, fleetsPaste, openFleets, type FleetsEffect, type FleetsState } from './fleets';
-import { folderKey, folderPaste, openFolder, openFolderHere, type FolderEffect, type FolderState } from './folder';
+import { changesKey, changesPaste, changesWriting, type ChangesEffect, type ChangesState } from './changes';
+import { fleetsKey, fleetsPaste, fleetsWriting, openFleets, type FleetsEffect, type FleetsState } from './fleets';
+import { folderKey, folderPaste, folderWriting, openFolder, openFolderHere, type FolderEffect, type FolderState } from './folder';
+import { commandLetter, isJoinedHangul } from './hangul';
 import { insideKey, openInside, type InsideState } from './inside';
 import { isPinId, openPin, pinId, pinKey, type PinState } from './pinned';
 import type { KittyImages } from './kitty';
 import { isOff, type FeatureId, type FeatureView } from '../features';
-import { openPlans, plansKey, plansPaste, type PlansEffect, type PlansState } from './plans';
+import { openPlans, plansKey, plansPaste, plansWriting, type PlansEffect, type PlansState } from './plans';
 import { openRecords, recordsKey, type RecordsLoad, type RecordsState } from './records';
-import { detailKey, openDetail, type DetailAction, type DetailState } from './session-detail';
+import { detailKey, detailWriting, openDetail, type DetailAction, type DetailState } from './session-detail';
 import { gridFor, neighborLeaf, presetOf, PRESET_GRIDS, type PaneGrid, type PaneLayout } from './screen';
 import { AT_LIMIT, equalizePanes, gatherShells, NARROW, narrowNow, nudge, removePane, splitPane, TOO_MANY_SHELLS } from './splits';
-import { openRuntime, runtimeKey, runtimePaste, type RuntimeEffect, type RuntimeState } from './runtime';
-import { requirementsKey, requirementsPaste, type RequirementsEffect, type RequirementsState } from './requirements';
-import { openSettings, settingsKey, settingsPaste, type SettingsEffect, type SettingsState } from './settings';
+import { openRuntime, runtimeKey, runtimePaste, runtimeWriting, type RuntimeEffect, type RuntimeState } from './runtime';
+import { requirementsKey, requirementsPaste, requirementsWriting, type RequirementsEffect, type RequirementsState } from './requirements';
+import { openSettings, settingsKey, settingsPaste, settingsWriting, type SettingsEffect, type SettingsState } from './settings';
 import { byUrgency, deskSessions, deskSpaces, endedLongAgo, sideAgents, sideSpace, sideTargets, urgencyRank, type PastView, type SideFold } from './sidebar';
 import { openSwitcher, switcherKey, switcherPaste, type SwitcherState } from './switcher';
 import type { Sprite } from './sprite';
@@ -400,6 +403,12 @@ function nextKey(input: string, at: number): string {
   return String.fromCodePoint(code);
 }
 
+/** 키 하나. 글을 쓰는 중이 아니면 한글 글쇠를 그 자리의 영문 글쇠로 읽는다. 바뀐 글자도 길이는 같다 */
+function readKey(input: string, at: number, writing = false): string {
+  const key = nextKey(input, at);
+  return writing ? key : commandLetter(key);
+}
+
 export function handleInput(start: DeskState, chunk: string, final = false): { state: DeskState; effects: Effect[] } {
   let state: DeskState = start.pending ? { ...start, pending: undefined } : start;
   let input = (start.pending ?? '') + chunk;
@@ -466,14 +475,14 @@ export function handleInput(start: DeskState, chunk: string, final = false): { s
         effects.push({ type: 'resize', done: true });
         continue;
       }
-      const key = nextKey(input, at);
+      const key = readKey(input, at);
       at += key.length;
       state = resizeKey(state, key, effects);
       continue;
     }
     if (state.heldPrefix) {
       state = { ...state, heldPrefix: undefined };
-      if (nextKey(input, at) === NOTE_KEY) {
+      if (readKey(input, at) === NOTE_KEY) {
         at += NOTE_KEY.length;
         state = openNote(state, effects);
         continue;
@@ -489,7 +498,7 @@ export function handleInput(start: DeskState, chunk: string, final = false): { s
       continue;
     }
     if (state.settings) {
-      const key = nextKey(input, at);
+      const key = readKey(input, at, settingsWriting(state.settings));
       at += key.length;
       const settings = state.settings;
       const browsing = !settings.form && !settings.picker && !settings.login && !settings.confirm;
@@ -512,7 +521,7 @@ export function handleInput(start: DeskState, chunk: string, final = false): { s
     }
     if (state.requirements) {
       // 요구사항 화면(#894)이 열려 있으면 키는 모두 그 화면이 받는다. 칸으로 가지 않는다
-      const key = nextKey(input, at);
+      const key = readKey(input, at, requirementsWriting(state.requirements));
       at += key.length;
       const result = requirementsKey(state.requirements, key);
       state = { ...state, requirements: result.state };
@@ -522,7 +531,7 @@ export function handleInput(start: DeskState, chunk: string, final = false): { s
     }
     if (state.help) {
       // 굴리는 키는 굴리고(#945: 좁은 화면에서 끝까지 보게), 그 밖의 키는 닫는다. 그 키는 다른 데로 보내지 않는다
-      const key = nextKey(input, at);
+      const key = readKey(input, at);
       at += key.length;
       const step = HELP_SCROLL[key];
       if (step !== undefined) {
@@ -533,7 +542,7 @@ export function handleInput(start: DeskState, chunk: string, final = false): { s
       continue;
     }
     if (state.records) {
-      const key = nextKey(input, at);
+      const key = readKey(input, at);
       at += key.length;
       const next = recordsKey(state.records, key, Date.now());
       state = { ...state, records: next.records };
@@ -541,7 +550,7 @@ export function handleInput(start: DeskState, chunk: string, final = false): { s
       continue;
     }
     if (state.detail) {
-      const key = nextKey(input, at);
+      const key = readKey(input, at, detailWriting(state.detail));
       at += key.length;
       const next = detailKey(state.detail, key);
       state = { ...state, detail: next.detail };
@@ -549,13 +558,13 @@ export function handleInput(start: DeskState, chunk: string, final = false): { s
       continue;
     }
     if (state.copy) {
-      const key = nextKey(input, at);
+      const key = readKey(input, at, state.copy.search !== undefined);
       at += key.length;
       state = copyKey(state, key, effects);
       continue;
     }
     if (state.confirm) {
-      const key = nextKey(input, at);
+      const key = readKey(input, at);
       at += key.length;
       state = confirmKey(state, key, effects);
       continue;
@@ -573,14 +582,14 @@ export function handleInput(start: DeskState, chunk: string, final = false): { s
       continue;
     }
     if (state.prompt) {
-      const key = nextKey(input, at);
+      const key = readKey(input, at, state.prompt.step === 'request' && !state.prompt.removing);
       at += key.length;
       state = promptKey(state, key, effects);
       continue;
     }
     if (state.changes && !state.prefix && input[at] !== prefixOf(state)) {
       // 지금 변경(#924): 앞글쇠가 아닌 키는 모두 그 화면이 받는다. 앞글쇠 다음 키는 commandKey가 받는다
-      const key = nextKey(input, at);
+      const key = readKey(input, at, changesWriting(state.changes));
       at += key.length;
       const result = changesKey(state.changes, key);
       state = { ...state, changes: result.state };
@@ -598,7 +607,7 @@ export function handleInput(start: DeskState, chunk: string, final = false): { s
     }
     if (state.inside && !state.prefix && input[at] !== prefixOf(state)) {
       // 에이전트 안(#1411): 앞글쇠가 아닌 키는 모두 그 화면이 받는다. 앞글쇠 다음 키는 commandKey가 받는다
-      const key = nextKey(input, at);
+      const key = readKey(input, at);
       at += key.length;
       const result = insideKey(state, key);
       // 방금 한 일의 알림(칸에 고정했다 등)은 다음 키에 지운다
@@ -613,7 +622,7 @@ export function handleInput(start: DeskState, chunk: string, final = false): { s
     }
     if (state.tree && !state.prefix && input[at] !== prefixOf(state)) {
       // 에이전트 나무 목록: 앞글쇠가 아닌 키는 모두 고르기다. 앞글쇠 다음 키는 commandKey가 받는다
-      const key = nextKey(input, at);
+      const key = readKey(input, at);
       at += key.length;
       const result = treeKey(state, key);
       state = { ...state, tree: result.state, ...(result.help ? { help: true } : {}) };
@@ -623,7 +632,7 @@ export function handleInput(start: DeskState, chunk: string, final = false): { s
     }
     if (state.folder && !state.prefix && input[at] !== prefixOf(state)) {
       // 폴더 열기(#916): 앞글쇠가 아닌 키는 모두 경로 입력이다. 앞글쇠 다음 키는 commandKey가 받는다
-      const key = nextKey(input, at);
+      const key = readKey(input, at, folderWriting(state.folder));
       at += key.length;
       const result = folderKey(state.folder, key);
       state = { ...state, folder: result.state };
@@ -632,7 +641,7 @@ export function handleInput(start: DeskState, chunk: string, final = false): { s
     }
     if (state.runtime && !state.prefix && input[at] !== prefixOf(state)) {
       // 실행 화면(#895): 앞글쇠가 아닌 키는 모두 그 화면이 받는다(l 로그, s 서비스, / 찾기 …). 앞글쇠 다음 키는 commandKey가 받는다
-      const key = nextKey(input, at);
+      const key = readKey(input, at, runtimeWriting(state.runtime));
       at += key.length;
       const result = runtimeKey(state.runtime, key);
       state = { ...state, runtime: result.state };
@@ -641,7 +650,7 @@ export function handleInput(start: DeskState, chunk: string, final = false): { s
     }
     if (state.fleets && !state.prefix && input[at] !== prefixOf(state)) {
       // 여러 AI 비교 화면(#892): 앞글쇠가 아닌 키는 모두 그 화면이 받는다(w는 승자 고르기다). 앞글쇠 다음 키는 commandKey가 받는다
-      const key = nextKey(input, at);
+      const key = readKey(input, at, fleetsWriting(state.fleets));
       at += key.length;
       const result = fleetsKey(state.fleets, key);
       state = { ...state, fleets: result.state };
@@ -649,7 +658,7 @@ export function handleInput(start: DeskState, chunk: string, final = false): { s
       continue;
     }
     if (state.plans && !state.prefix && input[at] !== prefixOf(state)) {
-      const key = nextKey(input, at);
+      const key = readKey(input, at, plansWriting(state.plans));
       at += key.length;
       const result = plansKey(state.plans, key);
       state = { ...state, plans: result.state };
@@ -657,27 +666,27 @@ export function handleInput(start: DeskState, chunk: string, final = false): { s
       continue;
     }
     if (state.prefix) {
-      const key = nextKey(input, at);
+      const key = readKey(input, at);
       at += key.length;
       state = commandKey(state, key, effects);
       if (!state.prefix && state.dismissed !== undefined) state = { ...state, dismissed: undefined };
       continue;
     }
     if (state.view === 'space' && input[at] !== prefixOf(state)) {
-      const key = nextKey(input, at);
+      const key = readKey(input, at);
       at += key.length;
       state = spaceKey(state, key, effects);
       continue;
     }
     if (state.view === 'usage' && input[at] !== prefixOf(state)) {
-      const key = nextKey(input, at);
+      const key = readKey(input, at);
       at += key.length;
       state = usageKey(state, key, effects);
       continue;
     }
     if (isPinId(state.slots[state.focus]) && input[at] !== prefixOf(state)) {
       // 활동 기록을 고정한 칸(#1411): 굴리는 키만 받고, 키는 터미널로 보내지 않는다. 앞글쇠 다음 키는 commandKey가 받는다
-      const key = nextKey(input, at);
+      const key = readKey(input, at);
       at += key.length;
       const id = state.slots[state.focus]!;
       const pin = state.pins?.[id];
@@ -889,6 +898,8 @@ function focusPane(state: DeskState, done: DeskState, slot: number, effects: Eff
 
 function commandKey(start: DeskState, key: string, effects: Effect[]): DeskState {
   let state = start;
+  // 글쇠 하나로 읽을 수 없는 한글은 아무것도 하지 않는다(덮는 화면도 닫지 않는다)
+  if (isJoinedHangul(key)) return { ...state, prefix: false, browsing: false, sidePastAt: undefined, message: `합쳐진 한글 ‹${key}›: 아무것도 하지 않았습니다. 글쇠를 하나만 누르거나 영문으로 바꿔 다시 누릅니다` };
   // 메모는 덮는 화면을 닫지 않는다(그때의 화면을 남긴다)
   if (key === NOTE_KEY) return openNote(state, effects);
   // 사이드바를 고르거나 고른 줄에 답하는 키가 아니면 지난 세션 줄에서 벗어난 것이다

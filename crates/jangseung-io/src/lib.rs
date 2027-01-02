@@ -29,6 +29,7 @@ mod stage_record;
 pub mod gate_state;
 pub mod git_mask_fs;
 pub mod host_port;
+pub mod input_source;
 pub mod lifecycle_io;
 pub mod live_changes;
 pub mod log_stream;

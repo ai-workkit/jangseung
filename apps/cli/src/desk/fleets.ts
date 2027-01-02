@@ -180,6 +180,11 @@ function selectedFleet(state: FleetsState): DeskFleet | undefined {
   return state.mode === 'detail' ? state.fleets.find((fleet) => fleet.id === state.detail) : state.fleets[state.row];
 }
 
+/** 글을 쓰는 중인가. 이때는 한글 글쇠를 명령으로 읽지 않는다(hangul.ts) */
+export function fleetsWriting(state: FleetsState): boolean {
+  return state.mode === 'new' && (state.form?.field === 'request' || state.form?.field === 'model');
+}
+
 export function fleetsKey(start: FleetsState, key: string): { state: FleetsState | undefined; effects: FleetsEffect[] } {
   const effects: FleetsEffect[] = [];
   const state: FleetsState = start.note ? { ...start, note: undefined } : start;

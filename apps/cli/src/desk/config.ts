@@ -21,6 +21,8 @@ export type ColorSetting = 'auto' | 'truecolor' | '256';
 
 export interface DeskConfig {
   prefix?: DeskPrefix;
+  /** 앞글쇠를 누른 동안 macOS 입력 소스를 영문으로 바꿨다가 되돌린다(기본 끔, input-source.ts) */
+  prefixAscii?: boolean;
   notify?: boolean;
   /** 작업이 끝났을 때의 벨·OS 알림(#922, 기본 켬). notify가 끄면 이것도 꺼진다 */
   notifyDone?: boolean;
@@ -128,6 +130,10 @@ export function loadDeskConfig(dir: string): { config: DeskConfig; warnings: str
     if (values[key] === undefined) continue;
     if (typeof values[key] === 'boolean') config[key] = values[key];
     else warnings.push(key === 'updateCheck' ? 'updateCheck는 true나 false여야 합니다. 설치본에서만 확인하는 기본값을 씁니다' : `${key}는 true나 false여야 합니다. 기본값(켬)을 씁니다`);
+  }
+  if (values.prefixAscii !== undefined) {
+    if (typeof values.prefixAscii === 'boolean') config.prefixAscii = values.prefixAscii;
+    else warnings.push('prefixAscii는 true나 false여야 합니다. 기본값(끔)을 씁니다');
   }
   if (values.sprites !== undefined) {
     if (SPRITE_SETTINGS.includes(values.sprites as SpriteSetting)) config.sprites = values.sprites as SpriteSetting;
