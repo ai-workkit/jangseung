@@ -405,9 +405,10 @@ describe('진짜 argv로 훅이 붙었는지 본다(ADR-219 후속)', () => {
     const watch = await watching(session);
     const settings = path.join(watch.place, 'settings.json');
     const faked = `--settings ${settings}`;
+    // 감시는 스스로도 검사한다. 위반을 먼저 두면 작업을 여는 사이에 걸려 쓰기가 거절될 수 있다
+    await startWork(session);
     fake.processes = [SHELL, { pid: 5200, ppid: PTY_PID, args: `/x/fake/claude-real ${faked}` }];
     fake.argv.set(5200, ['/x/fake/claude-real', faked]);
-    await startWork(session);
     await watch.scan();
     // 알림이 열려 있던 실행을 곧바로 실패로 닫는다
     expect((await finishedRuns(session, 1))[0]).toMatchObject({ status: 'failed' });
@@ -418,9 +419,10 @@ describe('진짜 argv로 훅이 붙었는지 본다(ADR-219 후속)', () => {
     const session = await open();
     const watch = await watching(session);
     const settings = path.join(watch.place, 'settings.json');
+    // 감시는 스스로도 검사한다. 위반을 먼저 두면 작업을 여는 사이에 걸려 쓰기가 거절될 수 있다
+    await startWork(session);
     fake.processes = [SHELL, { pid: 5500, ppid: PTY_PID, args: `/x/fake/claude-real --model --settings ${settings}` }];
     fake.argv.set(5500, ['/x/fake/claude-real', '--model', '--settings', settings]);
-    await startWork(session);
     await watch.scan();
     expect((await finishedRuns(session, 1))[0]).toMatchObject({ status: 'failed' });
     expect(session.ofType('agent').some((event) => event.event.type === 'warning' && event.event.message.includes('pid 5500'))).toBe(true);
