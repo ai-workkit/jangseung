@@ -43,6 +43,7 @@ use jangseung_guard::js_json::{self, JsValue};
 use jangseung_guard::node_path;
 use serde_json::{json, Map, Value};
 
+use crate::checkpoint_clone::Author;
 use crate::process_bytes::run_command_bytes;
 
 /// 가져오기 전에 원격 세션 브랜치를 받아 두는 곳. origin/*는 원본 폴더의 브랜치를 가리킬 수 있어 쓰지 않는다
@@ -368,7 +369,19 @@ impl Repo {
         // 작성자는 맨 뒤에 붙여 호출마다 더한 환경보다도 앞서게 한다(`exec_git`은 같은 이름을 뒤의 값으로 덮어쓴다)
         let identity = self.identity_env();
         let env: Vec<(&str, &str)> = extra_env.iter().copied().chain(identity.iter().map(|(name, value)| (*name, value.as_str()))).collect();
-        exec_git(&self.env, &self.git_bin, full, timeout_ms, &env).await
+        exec_git(&self.env, &self.git_bin, full, timeout_ms, &env).await.map_err(|error| self.with_author_hint(error))
+    }
+
+    /// 기본 작성자의 메일이 적힌 git 실패에 작성자를 정하는 법을 덧붙인다. 커밋 작성자를 검사하는 사용자의 훅이 체크포인트의 커밋이나 push를 거절하면
+    /// 훅의 글만으로는 장승에서 무엇을 바꿔야 하는지 알 수 없다. 작성자를 이미 정했으면 덧붙이지 않는다
+    fn with_author_hint(&self, error: Fail) -> Fail {
+        let default = Author::default_author().email;
+        match error {
+            Fail::Checkpoint(text) if self.author_email.as_deref() == Some(default.as_str()) && text.contains(&default) => Fail::Checkpoint(format!(
+                "{text}\n체크포인트의 기본 작성자({default})를 git 훅이 막은 것으로 보입니다. 스튜디오를 멈추고, 스튜디오를 띄우는 셸에 JANGSEUNG_GIT_AUTHOR_NAME과 JANGSEUNG_GIT_AUTHOR_EMAIL을 둘 다 정한 뒤 다시 켜세요. 이미 만든 체크포인트의 작성자는 바뀌지 않습니다"
+            )),
+            other => other,
+        }
     }
 
     /// 커밋을 만드는 git(체크포인트의 `commit`·`commit-tree`, 가져오기·따라잡기의 병합 커밋)이 쓸 작성자·커미터(#1835).
