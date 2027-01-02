@@ -149,6 +149,11 @@ function reload(state: RequirementsState, effects: RequirementsEffect[]): Requir
   return { ...state, loading: [...(state.loading ?? []).filter((tab) => tab !== state.tab), state.tab] };
 }
 
+/** 글을 쓰는 중인가. 이때는 한글 글쇠를 명령으로 읽지 않는다(hangul.ts) */
+export function requirementsWriting(state: RequirementsState): boolean {
+  return state.verify !== undefined;
+}
+
 /** 키 하나. 돌려준 state가 없으면 화면을 닫는다 */
 export function requirementsKey(start: RequirementsState, key: string): { state: RequirementsState | undefined; effects: RequirementsEffect[] } {
   const effects: RequirementsEffect[] = [];

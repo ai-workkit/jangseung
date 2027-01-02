@@ -288,6 +288,11 @@ export function plansPaste(state: PlansState, text: string): PlansState {
   return { ...state, form: { ...form, text: form.text + oneLine(text) } };
 }
 
+/** 글을 쓰는 중인가. 이때는 한글 글쇠를 명령으로 읽지 않는다(hangul.ts) */
+export function plansWriting(state: PlansState): boolean {
+  return state.mode === 'new' && state.form?.step === 'request';
+}
+
 export function plansKey(start: PlansState, key: string): { state: PlansState | undefined; effects: PlansEffect[] } {
   const effects: PlansEffect[] = [];
   const state: PlansState = start.note ? { ...start, note: undefined } : start;

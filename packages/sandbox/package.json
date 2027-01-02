@@ -6,7 +6,8 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./credential-shapes": "./src/credential-shapes.ts"
+    "./credential-shapes": "./src/credential-shapes.ts",
+    "./input-source": "./src/input-source.ts"
   },
   "scripts": {
     "test": "vitest run",

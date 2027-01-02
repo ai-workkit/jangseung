@@ -241,6 +241,11 @@ function loadRepoIfNeeded(state: RuntimeState, effects: RuntimeEffect[]): Runtim
   return { ...state, repo: { ...state.repo, loading: true } };
 }
 
+/** 글을 쓰는 중인가. 이때는 한글 글쇠를 명령으로 읽지 않는다(hangul.ts) */
+export function runtimeWriting(state: RuntimeState): boolean {
+  return state.search?.editing === true || state.qa?.form !== undefined;
+}
+
 /** 키 하나. state가 undefined면 화면을 닫았다 */
 export function runtimeKey(start: RuntimeState, key: string): { state: RuntimeState | undefined; effects: RuntimeEffect[] } {
   const effects: RuntimeEffect[] = [];

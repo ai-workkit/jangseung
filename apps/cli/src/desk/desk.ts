@@ -14,6 +14,7 @@ import { connectRemote } from './remote-desk';
 import { colorDepth, deskConfigDir, loadDeskConfig, loadDeskLayout, loadFeatures, saveDeskConfig, saveDeskLayout, type DeskConfig, type DeskLayout, type DeskPrefix } from './config';
 import { dockerReady } from './docker';
 import { createDraftStore, draftFits, MAX_DRAFT_BYTES, MAX_DRAFTS, type DeskDraftStore } from './drafts';
+import { PrefixInputSource, systemInputSources, type InputSources } from './input-source';
 import { BROWSING, SHELL_ID, SHELL_TAKEN, flushPending, handleInput, initialState, prunePins, isShellId, openFolderScreen, pasteFor, promptProjects, reselect, setSidePast, sideAgentOf, sideFoldOf, sidePastOf, toInnerKeys, tabCommand, type DeskState, type Effect, type SessionAction } from './keys';
 import { insideFailed, insideLoaded, type InsideState } from './inside';
 import { isPinId, pinFailed, pinLoaded, pinTitle, renderPin, scrollPin, type PinState } from './pinned';
@@ -350,6 +351,10 @@ export interface DeskAppOptions {
   graphics?: GraphicsMode;
   /** 설정한 앞글쇠(없으면 Ctrl-b) */
   prefix?: DeskPrefix;
+  /** 앞글쇠를 누른 동안 입력 소스를 영문으로 바꾼다(기본 끔) */
+  prefixAscii?: boolean;
+  /** 입력 소스를 바꾸는 곳을 연다. 켰을 때만 부르고, 쓸 수 없으면 던진다. 없으면 바꾸지 않는다 */
+  inputSources?: () => Promise<InputSources>;
   layoutStore?: DeskLayoutStore;
   /** 탭까지 읽고 쓰는 곳(ADR-375). 있으면 layoutStore 대신 쓴다(이 저장소가 옛 배치 파일도 함께 쓴다) */
   tabsStore?: DeskTabsStore;
@@ -594,6 +599,8 @@ export async function desk(options: DeskOptions, env: NodeJS.ProcessEnv = proces
     animate: config.animate ?? true,
     graphics: graphicsMode(env, config.graphics),
     ...(config.prefix ? { prefix: config.prefix } : {}),
+    prefixAscii: config.prefixAscii ?? false,
+    inputSources: () => systemInputSources(env),
     tabsStore: createTabsStore(dir, { load: () => loadDeskLayout(dir), save: (layout) => saveDeskLayout(dir, layout) }),
     draftStore: createDraftStore(dir),
     notes: { store: createNoteStore(dir), appRoot: join(import.meta.dirname, '../../../..'), version: cliVersion(join(import.meta.dirname, '../../../..')), env },
@@ -747,6 +754,10 @@ export class DeskApp {
   #animTimer: NodeJS.Timeout | undefined;
   /** 밖 터미널 창이 포커스를 가졌다(1004로 받는다. 받지 못하면 늘 가진 것으로 본다) */
   #windowFocused = true;
+  /** 앞글쇠 동안 입력 소스를 영문으로 바꾸는 설정이 켜졌다. 쓸 수 없으면 알리고 끈다 */
+  #prefixAscii: boolean;
+  readonly #openInputSources: (() => Promise<InputSources>) | undefined;
+  #inputSource: PrefixInputSource | undefined;
   /** 읽지 못한 그림을 이미 알렸다 */
   readonly #spriteWarned = new Set<string>();
   readonly #shellEnv: Record<string, string | undefined>;
@@ -813,6 +824,8 @@ export class DeskApp {
     this.#catalog = options.spriteCatalog;
     this.#animate = options.animate !== false;
     this.#settingsHost = options.settings;
+    this.#prefixAscii = options.prefixAscii === true;
+    this.#openInputSources = options.inputSources;
     this.#openUrl = options.openUrl;
     this.#requirementsHost = options.requirements ?? { editor: systemEditor(process.env) };
     this.#accounts = options.accounts ?? [];
@@ -1000,6 +1013,7 @@ export class DeskApp {
       clearTimeout(this.#resizeTimer);
       this.#resizeTimer = setTimeout(() => this.#syncPanes(), RESIZE_SETTLE_MS);
     });
+    if (this.#prefixAscii) void this.#startInputSource();
     this.#pollTimer = setInterval(() => void this.#poll(), POLL_MS);
     this.#clockTimer = setInterval(() => this.#scheduleRender(), CLOCK_MS);
     this.#openAgentsStream();
@@ -1104,10 +1118,50 @@ export class DeskApp {
   #take({ state, effects }: { state: DeskState; effects: Effect[] }): void {
     this.#state = state;
     for (const effect of effects) this.#apply(effect);
+    // 마우스로 사이드바를 고르는 중이 되기도 해서 할 일을 한 뒤의 상태를 본다
+    this.#syncInputSource();
     this.#clampRecords();
     this.#clampHelp();
     this.#clearSeen();
     this.#scheduleRender();
+  }
+
+  /** 입력 소스를 바꿀 준비를 한다. 쓸 수 없으면 한 번 알리고 끈다 */
+  async #startInputSource(): Promise<void> {
+    if (!this.#openInputSources || this.#inputSource) return;
+    try {
+      const sources = await this.#openInputSources();
+      if (this.#prefixAscii && !this.#restored) this.#inputSource ??= new PrefixInputSource(sources);
+    } catch (error) {
+      this.#dropInputSource(error);
+    }
+  }
+
+  #stopInputSource(): void {
+    try {
+      this.#inputSource?.release();
+      this.#inputSource = undefined;
+    } catch (error) {
+      this.#dropInputSource(error);
+    }
+  }
+
+  #syncInputSource(): void {
+    try {
+      this.#inputSource?.sync(this.#state.prefix || this.#state.heldPrefix === true);
+    } catch (error) {
+      this.#dropInputSource(error);
+    }
+  }
+
+  /** 입력 소스를 다루지 못했다: 까닭을 알리고 이 desk에서는 더 쓰지 않는다. 설정 파일은 그대로 둔다 */
+  #dropInputSource(error: unknown): void {
+    this.#inputSource = undefined;
+    this.#prefixAscii = false;
+    const text = `앞글쇠 동안 영문으로 바꾸기를 껐습니다: ${messageOf(error)}`;
+    if (this.#restored) this.#exitWarning = text;
+    else if (this.#state.settings) this.#patchSettings((settings) => ({ ...settings, note: text }));
+    else this.#say([this.#state.message, text].filter(Boolean).join(' / '));
   }
 
   /** 도움말을 끝보다 더 굴리지 않는다(#945). 끝에서 더 내린 만큼 다시 올려야 하는 일이 없게 */
@@ -2849,6 +2903,12 @@ export class DeskApp {
       this.#state = { ...this.#state, prefixKey: patch.prefix.key, prefixLabel: patch.prefix.label };
       live = true;
     }
+    if (patch.prefixAscii !== undefined) {
+      this.#prefixAscii = patch.prefixAscii;
+      if (patch.prefixAscii) void this.#startInputSource();
+      else this.#stopInputSource();
+      live = true;
+    }
     if (patch.notifyDone !== undefined) {
       this.#notifyDone = patch.notifyDone;
       live = true;
@@ -4519,6 +4579,7 @@ export class DeskApp {
   #restore(): void {
     if (this.#restored) return;
     this.#restored = true;
+    this.#stopInputSource();
     // 정상 종료·SIGTERM·SIGHUP·치명 오류 모두 여기를 지난다: 미룬 저장을 지금 쓴다
     this.#flushDrafts();
     clearInterval(this.#pollTimer);

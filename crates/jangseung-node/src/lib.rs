@@ -7434,3 +7434,21 @@ pub fn merge_preview_replay(env: Env, git_dir_a: String, head_a: String, git_dir
     })
     .build(&env)
 }
+
+// ── macOS 입력 소스(ADR-384). 세 함수 모두 동기다: 부른 JS 스레드(desk는 메인 스레드)에서 그대로 돌아야 한다. TS 껍데기: packages/sandbox/src/input-source.ts
+use jangseung_io::input_source;
+
+#[napi]
+pub fn input_source_current() -> Result<String> {
+    input_source::current().map_err(Error::from_reason)
+}
+
+#[napi]
+pub fn input_source_ascii() -> Result<String> {
+    input_source::ascii_capable().map_err(Error::from_reason)
+}
+
+#[napi]
+pub fn input_source_select(id: String) -> Result<()> {
+    input_source::select(&id).map_err(Error::from_reason)
+}

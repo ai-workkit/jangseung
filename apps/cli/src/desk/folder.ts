@@ -245,6 +245,13 @@ function workspaceKey(state: FolderState, proposal: FolderProposalView, workspac
   return { ...state, custom: custom + key };
 }
 
+/** 글을 쓰는 중인가. 이때는 한글 글쇠를 명령으로 읽지 않는다(hangul.ts) */
+export function folderWriting(state: FolderState): boolean {
+  if (!state.proposal) return true;
+  const workspace = workspaceOf(state.proposal);
+  return workspace !== undefined && pickOf(state, workspace) === workspace.candidates.length;
+}
+
 /** 키 하나. state가 undefined면 화면을 닫았다 */
 export function folderKey(state: FolderState, key: string): { state: FolderState | undefined; effects: FolderEffect[] } {
   const effects: FolderEffect[] = [];

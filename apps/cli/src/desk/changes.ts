@@ -177,6 +177,11 @@ function newId(comments: readonly DeskComment[], now: string): string {
   return id;
 }
 
+/** 글을 쓰는 중인가. 이때는 한글 글쇠를 명령으로 읽지 않는다(hangul.ts) */
+export function changesWriting(state: ChangesState): boolean {
+  return state.writing !== undefined;
+}
+
 /** 키 하나. state가 undefined면 화면을 닫았다. now는 의견에 남길 시각이다(테스트가 정한다) */
 export function changesKey(state: ChangesState, key: string, now: () => string = () => new Date().toISOString()): { state: ChangesState | undefined; effects: ChangesEffect[] } {
   const effects: ChangesEffect[] = [];

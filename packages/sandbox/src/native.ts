@@ -865,6 +865,10 @@ interface NativeGuard {
   sessionGitRealignFailureReason(which: string, errorText: string): string;
   sessionGitRealignRestoredReason(which: string, filesLen: number, backupId: string | null | undefined): string;
   sessionLandedPlan(committedSha: string | null | undefined, listed: boolean, latestSha: string | null | undefined): string;
+  // ── macOS 입력 소스(ADR-384). 메인 스레드에서만 부른다. macOS가 아니거나 못 하면 던진다
+  inputSourceCurrent(): string;
+  inputSourceAscii(): string;
+  inputSourceSelect(id: string): void;
 }
 
 export interface NativeWorkspaceFileRead {

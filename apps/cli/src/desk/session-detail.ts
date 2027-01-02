@@ -306,6 +306,11 @@ function evidenceLines(load: EvidenceLoad | undefined, sha: string, theme: Theme
   return lines;
 }
 
+/** 글을 쓰는 중인가. 이때는 한글 글쇠를 명령으로 읽지 않는다(hangul.ts) */
+export function detailWriting(state: DetailState): boolean {
+  return state.resolving !== undefined;
+}
+
 /** 세션 자세히의 키. detail이 없으면 닫는다. action이 있으면 desk가 서버에 보낸다 */
 export function detailKey(state: DetailState, key: string): { detail?: DetailState; action?: DetailAction } {
   const base: DetailState = state.message ? { ...state, message: undefined } : state;
