@@ -244,6 +244,18 @@ describe('아래 키 안내는 한 줄에 몇 개만(#935)', () => {
 describe('좁은 도움말과 보내는 중(#945)', () => {
   const small = { cols: 80, rows: 24 };
 
+  it('80칸의 새 요청 줄은 반쯤 잘린 글자 없이 닫는 키와 어느 AI로 가는지를 남긴다', () => {
+    const shown = (patch: object) => renderScreen(state({ prompt: { projects: [{ id: 'p1', name: 'shop', folder: '/w/shop' }], projectIndex: 0, text: '', choices: ['rules'], choice: 0, step: 'project', ...patch } as never }), small, []).lines.map(stripAnsi).slice(-2);
+    const [ai, pick] = shown({});
+    expect(pick).toContain('‹shop›');
+    expect(pick).toContain('Esc 닫기');
+    expect(pick).not.toContain('…');
+    expect(ai).toContain('요청을 쓰면 어느 AI로 갈지 여기 보입니다');
+    expect(ai).not.toContain('…');
+    // 확인 선언 변경을 허용했으면 그 사실이 먼저다
+    expect(shown({ step: 'request', allowCheckChanges: true })[0]).toContain('확인 선언 변경 허용 켬');
+  });
+
   it('80x24 도움말은 긴 설명을 줄을 바꿔 다 보이고(잘리지 않음), 굴려서 끝까지 볼 수 있다', () => {
     const text = (offset: number) => renderScreen(state({ help: true, helpOffset: offset }), small, []).lines.map(stripAnsi);
     const max = helpMaxOffset(small);
@@ -260,6 +272,12 @@ describe('좁은 도움말과 보내는 중(#945)', () => {
     // 넘치게 굴려도 마지막 쪽에 머문다
     expect(text(max + 50)).toEqual(text(max));
     for (const line of text(0)) expect(stringWidth(line)).toBe(small.cols);
+  });
+
+  it('좁은 빈 칸에도 셸 여는 키가 잘리지 않고 보인다', () => {
+    const lines = renderScreen(state({ layout: 2, slots: [undefined, undefined, undefined, undefined] }), small, [{ lines: [] }, { lines: [] }]).lines.map(stripAnsi);
+    expect(lines.some((line) => line.split('Ctrl-b c 셸 열기').length === 3)).toBe(true);
+    expect(lines.join('\n')).not.toContain('사이드바에…');
   });
 
   it('새 요청을 보내는 동안 요청 줄에도 보내는 중을 보이고 커서를 감춘다', () => {

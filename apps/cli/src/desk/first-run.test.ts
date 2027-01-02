@@ -141,7 +141,30 @@ describe('첫 화면', () => {
     expect(ctx.spawned).toEqual([here]);
     expect(ctx.app.state.view).toBeUndefined();
     expect(ctx.io.text).toContain('셸 · 검증 밖');
-    expect(ctx.io.hint).toBe(' Ctrl-b 누르고 › n 새 요청(AI, 검증 있음) · c 셸(검증 밖) · ? 도움말');
+    expect(ctx.io.hint).toBe(' Ctrl-b 누르고 › n 새 요청(AI, 검증 있음) · c 셸 · q 나가기 · ? 도움말');
+    // 사이드바도 80칸에서 잘리지 않고, 셸에서 claude를 쳐도 된다고 알린다
+    expect(ctx.io.text).toContain(' Ctrl-b n 새 요청');
+    expect(ctx.io.text).toContain(' 또는 셸에서 claude');
+    expect(ctx.io.text).not.toContain('…');
+  });
+
+  it('도움말 첫 쪽에 처음 쓰는 사람이 할 일이 있다', async () => {
+    const ctx = setup();
+    await tick();
+    ctx.io.type('\x02?');
+    await tick();
+    for (const want of ['Ctrl-b n', 'claude', 'Ctrl-b i', 'Ctrl-b |', 'Ctrl-b q']) expect(ctx.io.text).toContain(`   ${want} `);
+  });
+
+  it('셸을 연 안내가 80칸에서 잘리지 않는다', async () => {
+    for (const keep of [false, true]) {
+      const ctx = setup([], keep ? { keep: { shells: [], open: () => new Promise(() => {}), place() {}, close() {} } as never } : {});
+      await tick();
+      ctx.io.type('\x02c');
+      await tick();
+      expect(ctx.io.hint).toContain('칸을 비우면 끝납니다');
+      expect(ctx.io.hint).not.toContain('…');
+    }
   });
 
   it('세션을 만든 적이 있으면 안내를 줄인다', async () => {
@@ -231,6 +254,8 @@ describe('새 요청은 지금 폴더부터 본다', () => {
     ctx.io.type('\x02n');
     await tick();
     expect(ctx.io.text).toContain('Docker가 꺼져 있습니다');
+    // 켜는 법까지 80칸에 들어온다
+    expect(ctx.io.text).toContain('Docker Desktop으로 켠 뒤 보내세요');
     const on = setup([], { shellCwd: home, dockerReady: async () => true });
     await tick();
     on.io.type('\x02n');
@@ -319,7 +344,7 @@ describe('셸 칸에서 claude', () => {
   it('세션을 열지 못하면 까닭을 말하고 검사 없는 claude로 바꾸지 않는다', async () => {
     const cases: Array<[string, (client: FakeClient) => void, DeskAppOptions, number]> = [
       ['스튜디오에 닿지 못했습니다', (client) => (client.failProjects = true), {}, 0],
-      ['Docker가 꺼져 있어', () => {}, { dockerReady: async () => false }, 0],
+      ['colima start나 Docker Desktop으로 켠 뒤 다시 칩니다', () => {}, { dockerReady: async () => false }, 0],
       ['CLI가 없습니다', (client) => (client.failOpen = 'CLI가 없습니다'), {}, 0],
       ['도는 작업 1개', () => {}, {}, 1],
       ['설정이 틀렸습니다', (client) => (client.projectList = [{ id: 'my-app', name: '내 앱', folder: here, error: '설정이 틀렸습니다' } as never]), {}, 0],

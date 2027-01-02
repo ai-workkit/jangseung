@@ -32,10 +32,10 @@ import { LOST, ShellKeep, ShellLimitError, type KeptShell, type ShellScreen, typ
 import { placeShells } from './shell-places';
 import type { DeskPlan, LaneChoice, PlansEffect, PlansState } from './plans';
 import { clipWords, needsYou, spaceItems, spaceScreen, spriteFor } from './cards';
-import { projectHere, worthOpening } from './here';
+import { projectHere, sameFolder, worthOpening } from './here';
 import { helpMaxOffset, plusTabRect, previewLine, renderScreen, sidebarView, spaceRect, type PaneView } from './render';
 import { recordsScrollLimit, statsLoad, type RecordsLoad } from './records';
-import { gridFor, leafCount, placePanes, PRESET_GRIDS, tabBarShown, terminalSize, type GridPath, type PaneLayout } from './screen';
+import { fit, gridFor, leafCount, placePanes, PRESET_GRIDS, tabBarShown, terminalSize, type GridPath, type PaneLayout } from './screen';
 import { AT_LIMIT, gatherShells, moveDivider, splitSpots, TOO_MANY_SHELLS } from './splits';
 import { CLOSE_TAB, paneScreen, TAB_NAME_WIDTH, tabBarLayout } from './tab-bar';
 import { adoptOrphanTabs, allPanes, allSlots, closeTab, currentPanes, currentTab, dropTab, emptyPanes, newTabId, openSession, placeQuietly, removeSessions, replacePane, showTab, SLOT_COUNT, spaceTabs, type SavedTab, type TabsSnapshot } from './tabs';
@@ -3510,7 +3510,7 @@ export class DeskApp {
     if (auto) this.#state = { ...this.#state, freshShells: [...(this.#state.freshShells ?? []).filter((shell) => this.#shells.has(shell)), id] };
     const slots = [...this.#state.slots];
     slots[slot] = id;
-    this.#state = { ...this.#state, slots, message: `그냥 셸을 열었습니다. 이 칸은 검증 밖이고, ${this.#keep ? 'desk를 나가도 계속 돕니다. 칸을 비우면 끝납니다' : 'desk를 나가거나 칸을 비우면 끝납니다'}` };
+    this.#state = { ...this.#state, slots, message: `셸을 열었습니다(검증 밖). ${this.#keep ? 'desk를 나가도 계속 돌고, 칸을 비우면 끝납니다' : 'desk를 나가거나 칸을 비우면 끝납니다'}` };
     // 해석기를 먼저 만들어 칸 크기를 안다. 앞서 칸에 있던 셸은 여기서 끝난다
     this.#slotsChanged();
     this.#saveLayout();
@@ -3603,7 +3603,7 @@ export class DeskApp {
       if (project.error) return refuse(`프로젝트 설정을 읽지 못해 세션을 열지 못했습니다: ${project.error}`);
       if (ask.scripted) return refuse('스크립트가 친 claude로는 세션을 열지 않습니다. jangseung new를 씁니다.');
       if (ask.jobs > 0) return refuse(`이 셸에서 도는 작업 ${ask.jobs}개가 끝나게 되어 세션으로 바꾸지 않았습니다. ${prefix} c로 연 셸에서 칩니다.`);
-      if (this.#dockerReady && !(await this.#dockerReady())) return refuse('Docker가 꺼져 있어 세션을 열지 못했습니다. 켠 뒤 다시 칩니다.');
+      if (this.#dockerReady && !(await this.#dockerReady())) return refuse('Docker가 꺼져 있어 세션을 열지 못했습니다. colima start나 Docker Desktop으로 켠 뒤 다시 칩니다.');
       if (!this.#client.createSession) return refuse('이 스튜디오에서는 세션을 만들 수 없습니다.');
       if (!entry.exec?.asking(ask.q)) return;
       opening = `${project.name} 세션을 여는 중입니다 · Ctrl-c로 그만둡니다`;
@@ -3703,7 +3703,11 @@ export class DeskApp {
       this.#shellSeq = Math.max(this.#shellSeq, Number(id.slice(SHELL_ID.length)));
     }
     const left = keep.shells.length - placed.length;
-    const news = [placed.length ? `돌고 있던 셸 ${placed.length}개에 다시 붙었습니다` : '', left ? `놓을 칸이 없는 셸 ${left}개는 계속 돕니다. 칸을 비우고 desk를 다시 켜면 보입니다` : '', keep.notice ?? ''];
+    // 지난 칸이 그대로 보여, 다른 폴더에서 켠 사람이 그 폴더의 셸로 알고 명령을 칠 수 있다
+    const shown = this.#shells.get(this.#state.slots[this.#state.focus] ?? '')?.dir;
+    const elsewhere = this.#openHere && shown !== undefined && !sameFolder(shown, this.#shellCwd);
+    const folder = fit((basename(this.#shellCwd) || this.#shellCwd).replace(/[\u0000-\u001f\u007f-\u009f]/g, ''), 20).trimEnd();
+    const news = [placed.length ? `돌고 있던 셸 ${placed.length}개에 다시 붙었습니다${elsewhere ? ` · 지금 폴더(${folder})는 Ctrl-b c` : ''}` : '', left ? `놓을 칸이 없는 셸 ${left}개는 계속 돕니다. 칸을 비우고 desk를 다시 켜면 보입니다` : '', keep.notice ?? ''];
     const message = [this.#state.message, ...news].filter(Boolean).join(' / ');
     if (message) this.#state = { ...this.#state, message };
     // 저장된 세션이 없어 카드 화면으로 시작했어도 셸이 보이는 칸에 있으면 칸 화면부터 보인다

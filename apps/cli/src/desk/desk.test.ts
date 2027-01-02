@@ -613,7 +613,7 @@ describe('desk 작업대: 칸마다 통로, 복사 모드, 크게 보기, 도움
     await tick();
     expect(ctx.io.all).toContain('도움말');
     // 화면에 다 들어가지 않으면 굴려서 본다(#945). 끝을 넘겨 굴려도 마지막 쪽에 머문다
-    ctx.io.type('          ');
+    ctx.io.type(' '.repeat(20));
     await tick();
     expect(ctx.io.all).toContain('복사 모드');
     expect(ctx.app.state.help).toBe(true);

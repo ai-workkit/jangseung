@@ -13,6 +13,11 @@ function real(folder: string): string {
   }
 }
 
+/** 링크를 풀면 같은 폴더인가 */
+export function sameFolder(a: string, b: string): boolean {
+  return real(a) === real(b);
+}
+
 /** child가 parent이거나 그 안인가 */
 function within(child: string, parent: string): boolean {
   const rest = path.relative(parent, child);

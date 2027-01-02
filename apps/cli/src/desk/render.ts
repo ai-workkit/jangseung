@@ -74,7 +74,7 @@ export function previewLine(preview: DeskPreview): string {
 /** 칸 화면: 그 밖의 키는 고른 칸의 CLI로 간다. 늘 셋만 보이고, 나머지는 앞글쇠를 누르면 나온다 */
 const IDLE_HINT = ' Ctrl-b › n 새 요청 · c 셸 · ? 도움말';
 /** 세션을 아직 만들지 않았을 때: 키마다 무엇인지 적는다 */
-const FIRST_HINT = ' Ctrl-b 누르고 › n 새 요청(AI, 검증 있음) · c 셸(검증 밖) · ? 도움말';
+const FIRST_HINT = ' Ctrl-b 누르고 › n 새 요청(AI, 검증 있음) · c 셸 · q 나가기 · ? 도움말';
 /** 앞글쇠를 누른 뒤 */
 export const KEY_HINT = ' Ctrl-b › 숫자·o 칸 · Enter 열기 · j 다음 확인 · w 카드 · m 에이전트 · u 사용량 · n 새 요청 · ? 모든 키';
 const SPACE_HINT = ' 카드 화면 · ←→ 고르기 · Enter 칸에 열기 · s 에이전트 안 · i 자세히 · m 에이전트 · d 지금 변경 · Esc 칸 화면 · ? 모든 키';
@@ -85,6 +85,14 @@ export const COPY_HINT = ' 복사 모드 · ↑↓ 옮기기 · v 고르기 · y
 
 const RESIZE_HINT = ' 크기 바꾸기 · ←→ ↑↓ h j k l 선 옮기기 · = 고르게 · Enter Esc 끝';
 
+/** 도움말 맨 위: 처음 쓰는 사람이 할 일 차례 */
+const START_HELP: ReadonlyArray<readonly [string, string]> = [
+  ['Ctrl-b n', '이 폴더를 등록하고 AI에게 첫 요청 보내기(검사 있음, Docker 필요)'],
+  ['claude', '셸에서 그대로 치기. 등록한 폴더면 검사 있는 세션으로 바뀌고, 아니면 검사 없이 켜집니다'],
+  ['Ctrl-b i', '세션의 결과 받기: 올리기 탭에서 PR이나 브랜치로'],
+  ['Ctrl-b |', '칸 나누기(Ctrl-b - 는 위아래로). Ctrl-b 다음 숫자로 칸을 고릅니다'],
+  ['Ctrl-b q', '나가기. 세션과 셸은 계속 돌고, 다시 jangseung을 치면 돌아옵니다'],
+];
 /** 도움말 화면(Ctrl-b ?)의 키 표 */
 export const HELP: ReadonlyArray<readonly [string, string]> = [
   ['1 … 9', '그 칸 고르기'],
@@ -197,7 +205,11 @@ function helpLines(width: number): string[] {
   const row = ([key, text]: readonly [string, string]) => `   ${key}${' '.repeat(Math.max(1, 18 - stringWidth(key)))}${text}`;
   const indentOf = (line: string) => (/^   \S/.test(line) ? HELP_KEY_INDENT : 1);
   return [
-    ' desk 도움말: 앞글쇠 Ctrl-b 다음에 누르는 키',
+    ' desk 도움말: 처음이면',
+    '',
+    ...START_HELP.map(row),
+    '',
+    ' 앞글쇠 Ctrl-b 다음에 누르는 키',
     '',
     ...HELP.map(row),
     '',
@@ -463,10 +475,10 @@ function renderBody(state: DeskState, size: { cols: number; rows: number }, pane
       : choice !== 'rules'
         ? `${prompt.labels?.[choice] ?? backendLabel(choice)}로 바로 보냅니다(규칙을 건너뜀)`
         : (prompt.preview ?? '요청을 쓰면 어느 AI로 갈지 여기 보입니다');
-    const checks = prompt.allowCheckChanges ? ' · 확인 선언 변경 허용 켬(Ctrl-t 끄기)' : ' · Ctrl-t 확인 선언 변경 허용';
     lines[rows - 2] = prompt.dockerOff
-      ? fitAnsi(`${fg(theme, 'yellow')} Docker가 꺼져 있습니다. AI 작업에 필요합니다: colima start(또는 Docker Desktop)로 켠 뒤 보내세요${RESET}`, cols)
-      : fit(` AI: ${prompt.labels?.[choice] ?? CHOICE_LABEL(choice)} (Tab 바꾸기)${checks} · ${preview}`, cols);
+      ? fitAnsi(`${fg(theme, 'yellow')} Docker가 꺼져 있습니다. colima start나 Docker Desktop으로 켠 뒤 보내세요${RESET}`, cols)
+      : // 좁으면 뒤의 Ctrl-t 안내부터 빠진다. 허용을 켰으면 그 사실을 앞에 둔다
+        fitHint([` AI: ${prompt.labels?.[choice] ?? CHOICE_LABEL(choice)} (Tab 바꾸기)`, ...(prompt.allowCheckChanges ? ['확인 선언 변경 허용 켬(Ctrl-t 끄기)', preview] : [preview, 'Ctrl-t 확인 선언 변경 허용'])].join(' · '), cols);
     if (prompt.removing && project) {
       lines[rows - 2] = fit(' 목록에서만 뺍니다. 폴더 안의 파일과 세션 기록은 지우지 않습니다', cols);
       lines[rows - 1] = fit(` ‹${project.name}›을 프로젝트 목록에서 뺄까요? · y 빼기 · 다른 키 그만두기`, cols);
@@ -476,7 +488,7 @@ function renderBody(state: DeskState, size: { cols: number; rows: number }, pane
       const gone = prompt.projects.filter((entry) => entry.missing).length;
       const actions = project?.folder ? `${project.missing ? '' : 'Enter 다음 · '}m 다시 잇기 · x 빼기` : 'Enter 다음';
       // 좁은 화면에서 잘리지 않게 없어진 수는 키 안내보다 앞에 둔다
-      lines[rows - 1] = fit(` 새 요청 · 프로젝트: ${picked}${gone && !project?.missing ? ` · 폴더 없음 ${gone}개` : ''} (↑↓ 고르기 · ${actions} · Esc 닫기)`, cols);
+      lines[rows - 1] = fitHint(` 새 요청 프로젝트: ${picked}${gone && !project?.missing ? ` · 폴더 없음 ${gone}개` : ''} · ↑↓ 고르기 · ${actions} · Esc 닫기`, cols);
     } else {
       const head = ` ${project?.name ?? ''} 요청> `;
       // 보내는 동안은 요청 줄 끝에도 알리고 커서를 감춘다(#945: 보낸 뒤 몇 초 동안 아무 일 없어 보였다)
@@ -592,7 +604,7 @@ function paneLine(state: DeskState, slot: number, rect: Rect, row: number, view:
   }
   if (!id) {
     const middle = Math.floor((rect.h - 1) / 2);
-    return fit(row === middle ? relabel(state, '  Ctrl-b Enter 로 사이드바에서 고른 세션을, Ctrl-b c 로 그냥 셸을 엽니다') : '', rect.w);
+    return row === middle ? fitHint(relabel(state, '  Ctrl-b c 셸 열기 · Ctrl-b Enter 사이드바에서 고른 세션 열기'), rect.w) : ' '.repeat(rect.w);
   }
   const line = view?.lines[row - 1];
   if (line === undefined) return ' '.repeat(rect.w);

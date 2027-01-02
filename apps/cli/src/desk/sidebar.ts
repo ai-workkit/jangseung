@@ -490,7 +490,8 @@ export function sidebarRows(
   if (sessions.length === 0) {
     return [
       { text: fit(' 세션이 없습니다', width), selected: false },
-      { text: fit(' Ctrl-b n 으로 새 요청', width), selected: false },
+      { text: fit(' Ctrl-b n 새 요청', width), selected: false },
+      { text: fit(' 또는 셸에서 claude', width), selected: false },
       { text: fit('', width), selected: false },
       folder,
     ];
